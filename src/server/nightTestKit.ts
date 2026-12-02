@@ -1,0 +1,48 @@
+// Test helper: a started game with the given characters, every role already revealed.
+import { charactersForScript, getCharacter } from '@/lib/characters';
+import type { Db } from '@/server/db';
+import { createGame, joinGame, listSeats, type SeatRow } from '@/server/games';
+import { createGroup } from '@/server/groups';
+import { revealNext } from '@/server/phone';
+import { saveSetup, startGame } from '@/server/setup';
+
+export interface StartedGame {
+  gameId: string;
+  roomCode: string;
+  /** Seats in seat order; seat i holds characters[i]. Player names are P1, P2, … */
+  seats: SeatRow[];
+  /** The seat holding a character (the Drunk is found as 'drunk'). */
+  seatOf: (characterId: string) => SeatRow;
+}
+
+export async function startedGame(db: Db, characters: string[], opts: { drunkShown?: string; revealRoles?: boolean } = {}): Promise<StartedGame> {
+  const { groupId } = await createGroup(db, 'Night group');
+  const g = await createGame(db, { groupId, scriptId: 'trouble-brewing', playerCount: characters.length, storyteller: { newName: 'ST' }, isPractice: true });
+  for (let i = 0; i < characters.length; i++) await joinGame(db, { roomCode: g.roomCode, player: { newName: `P${i + 1}` } });
+  const before = await listSeats(db, g.gameId);
+  const drunkShown = characters.includes('drunk') ? (opts.drunkShown ?? 'monk') : null;
+  const bluffs = charactersForScript('trouble-brewing')
+    .filter(c => c.team === 'townsfolk' && !characters.includes(c.id) && c.id !== drunkShown)
+    .slice(0, 3)
+    .map(c => c.id);
+  const redHerringIndex = characters.findIndex(id => getCharacter(id).defaultAlignment === 'good');
+  await saveSetup(db, g.gameId, {
+    assignments: characters.map((characterId, i) => ({ seatId: before[i].id, characterId })),
+    drunkShownCharacterId: drunkShown,
+    bluffs,
+    redHerringSeatId: characters.includes('fortuneteller') ? before[redHerringIndex].id : null,
+  });
+  await startGame(db, g.gameId);
+  const seats = await listSeats(db, g.gameId);
+  if (opts.revealRoles !== false) for (const s of seats) await revealNext(db, s);
+  return {
+    gameId: g.gameId,
+    roomCode: g.roomCode,
+    seats,
+    seatOf: id => {
+      const i = characters.indexOf(id);
+      if (i < 0) throw new Error(`${id} is not in this game`);
+      return seats[i];
+    },
+  };
+}

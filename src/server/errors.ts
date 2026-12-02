@@ -8,7 +8,10 @@ export type ErrorCode =
   | 'ALREADY_SEATED'
   | 'INVALID_SETUP'
   | 'INVALID_STATE'
-  | 'BAD_REQUEST';
+  | 'BAD_REQUEST'
+  | 'PROMPT_CLOSED'
+  | 'INVALID_TARGETS'
+  | 'KILL_LOCKED';
 
 /** An expected failure that is safe to show to the caller. */
 export class AppError extends Error {
@@ -30,6 +33,7 @@ export function httpStatus(code: ErrorCode): number {
       return 403;
     case 'BAD_REQUEST':
     case 'INVALID_NAME':
+    case 'INVALID_TARGETS':
       return 400;
     default:
       return 409;
