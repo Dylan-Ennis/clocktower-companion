@@ -54,7 +54,11 @@ async function main() {
   }
   const dup = await new Phone('Anna2').call('POST', '/api/join', { roomCode, player: { newName: 'anna' } });
   assert(dup.status === 409 && dup.data.error === 'NAME_TAKEN', 'duplicate name refused');
-  const suggestions = await new Phone('x').call('GET', `/api/groups/${group.data.groupCode}/players?q=an`);
+  const suggestions = await new Phone('x').call('GET', `/api/rooms/${roomCode}/players?q=an`);
+  const room = await new Phone('y').call('GET', `/api/rooms/${roomCode}`);
+  assert(room.status === 200 && !JSON.stringify(room.data).includes(group.data.groupCode), 'room lookup does not reveal the group code');
+  const resumed = await phones[0].call('POST', '/api/join', { roomCode, player: { newName: 'Anna' } });
+  assert(resumed.status === 409, 'typing an existing name as new is still refused');
   assert(suggestions.data.players.some((p: { displayName: string }) => p.displayName === 'Anna'), 'name suggestions work');
 
   for (const p of phones) {
@@ -86,6 +90,13 @@ async function main() {
     assert(after.data.screen === 'waiting' && !leaksCharacter(after.data), `${p.name} is back to the shared waiting screen`);
   }
 
+  const annaId = suggestions.data.players.find((p: { displayName: string }) => p.displayName === 'Anna').id;
+  const back = await phones[0].call('POST', '/api/join', { roomCode, player: { playerId: annaId } });
+  assert(back.status === 200, 'a phone that already holds its seat can rejoin mid-game');
+  const laptop = new Phone('ST laptop');
+  assert((await laptop.call('POST', `/api/games/${gameId}/st/claim`, { stCode: 'wrong' })).status === 403, 'a wrong Storyteller link is refused');
+  assert((await laptop.call('POST', `/api/games/${gameId}/st/claim`, { stCode: game.data.stCode })).status === 200, 'the Storyteller link opens the grimoire on a second device');
+  assert((await laptop.call('GET', `/api/games/${gameId}/st`)).status === 200, 'second device sees the grimoire');
   const late = await new Phone('Late').call('POST', '/api/join', { roomCode, player: { newName: 'Late' } });
   assert(late.status === 404 || late.data.error === 'GAME_NOT_IN_LOBBY', 'joining after the start is refused');
   console.log('\nSMOKE PASSED');

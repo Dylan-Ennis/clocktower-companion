@@ -7,7 +7,7 @@ import { Button, Card, ErrorText, Input, Label, Select, Sigil, Title } from '@/c
 import { api, ApiError, storage } from '@/lib/client/api';
 
 interface SavedGroup { groupCode: string; name: string }
-interface RecentGame { gameId: string; roomCode: string; createdAt: number }
+interface RecentGame { gameId: string; roomCode: string; createdAt: number; stCode?: string }
 interface GroupInfo { id: string; name: string; groupCode: string; isAdmin: boolean }
 interface PlayerSummary { id: string; displayName: string }
 
@@ -63,8 +63,8 @@ export function StHome() {
       )}
 
       {group ? (
-        <NewGame group={group} onCreated={(gameId, roomCode) => {
-          const games = [{ gameId, roomCode, createdAt: Date.now() }, ...recent].slice(0, 8);
+        <NewGame group={group} onCreated={(gameId, roomCode, stCode) => {
+          const games = [{ gameId, roomCode, createdAt: Date.now(), stCode }, ...recent].slice(0, 8);
           storage.set(GAMES_KEY, games);
           router.push(`/st/${gameId}`);
         }} />
@@ -92,7 +92,7 @@ export function StHome() {
       )}
 
       {group && (
-        <button className="mt-auto text-center text-mist underline-offset-4 hover:underline" onClick={() => { storage.remove(GROUP_KEY); setGroup(null); }}>
+        <button className="mt-auto min-h-12 text-center text-mist underline-offset-4 hover:underline" onClick={() => { storage.remove(GROUP_KEY); setGroup(null); }}>
           Use a different group
         </button>
       )}
@@ -168,7 +168,7 @@ function OpenGroup({ onOpened }: { onOpened: (g: GroupInfo) => void }) {
   );
 }
 
-function NewGame({ group, onCreated }: { group: GroupInfo; onCreated: (gameId: string, roomCode: string) => void }) {
+function NewGame({ group, onCreated }: { group: GroupInfo; onCreated: (gameId: string, roomCode: string, stCode: string) => void }) {
   const [count, setCount] = useState(7);
   const [stName, setStName] = useState('');
   const [players, setPlayers] = useState<PlayerSummary[]>([]);
@@ -187,12 +187,12 @@ function NewGame({ group, onCreated }: { group: GroupInfo; onCreated: (gameId: s
     setBusy(true);
     setError('');
     try {
-      const r = await api<{ gameId: string; roomCode: string }>('/api/games', {
+      const r = await api<{ gameId: string; roomCode: string; stCode: string }>('/api/games', {
         method: 'POST',
         body: { groupCode: group.groupCode, scriptId: 'trouble-brewing', playerCount: count, isPractice: practice,
           storyteller: existing ? { playerId: existing.id } : { newName: stName } },
       });
-      onCreated(r.gameId, r.roomCode);
+      onCreated(r.gameId, r.roomCode, r.stCode);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not create the game.');
       setBusy(false);

@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { Button, Card, ErrorText, Select, Sigil, teamLabel, teamStyle } from '@/components/ui';
-import { api, ApiError } from '@/lib/client/api';
+import { api, ApiError, storage } from '@/lib/client/api';
 import { SeatOrder } from './SeatOrder';
 import type { StCharacter, StSeat, StView } from './types';
 
@@ -27,10 +27,17 @@ export function StGame() {
   }, [gameId]);
 
   useEffect(() => {
-    const first = window.setTimeout(refresh, 0);
+    // A secret Storyteller link (/st/<id>#<code>) opens the grimoire on this device.
+    const code = window.location.hash.slice(1);
+    const claim = code
+      ? api(`/api/games/${gameId}/st/claim`, { method: 'POST', body: { stCode: code } })
+          .catch(() => {})
+          .finally(() => window.history.replaceState(null, '', window.location.pathname))
+      : Promise.resolve();
+    const first = window.setTimeout(() => { claim.then(refresh); }, 0);
     const id = window.setInterval(refresh, POLL_MS);
     return () => { window.clearTimeout(first); window.clearInterval(id); };
-  }, [refresh]);
+  }, [refresh, gameId]);
 
   const act = useCallback(async (fn: () => Promise<unknown>) => {
     setError('');
@@ -105,6 +112,7 @@ export function StGame() {
       ) : (
         <Grimoire view={view} act={act} />
       )}
+      <DeviceLink gameId={game.id} />
     </div>
   );
 }
@@ -112,6 +120,29 @@ export function StGame() {
 function JoinHint({ roomCode }: { roomCode: string }) {
   const origin = useSyncExternalStore(noopSubscribe, () => window.location.host, () => '');
   return <p className="mt-1 text-mist">Players open <span className="text-parchment">{origin || 'this site'}/join</span> and enter <span className="text-parchment">{roomCode}</span>.</p>;
+}
+
+/** The secret link that opens this grimoire on another device. Only shown on the device that created the game. */
+function DeviceLink({ gameId }: { gameId: string }) {
+  const stCode = useSyncExternalStore(
+    noopSubscribe,
+    () => storage.get<{ gameId: string; stCode?: string }[]>('cc_st_games')?.find(g => g.gameId === gameId)?.stCode ?? '',
+    () => '',
+  );
+  const origin = useSyncExternalStore(noopSubscribe, () => window.location.origin, () => '');
+  const [shown, setShown] = useState(false);
+  if (!stCode) return null;
+  return (
+    <Card>
+      <h2 className="text-base">Open on another device</h2>
+      <p className="text-sm text-mist">Anyone with this link can see the grimoire. Keep it to yourself.</p>
+      {shown ? (
+        <p className="mt-2 break-all rounded-lg bg-ink/70 p-3 font-mono text-sm">{`${origin}/st/${gameId}#${stCode}`}</p>
+      ) : (
+        <Button variant="ghost" block={false} className="mt-3" onClick={() => setShown(true)}>Show secret link</Button>
+      )}
+    </Card>
+  );
 }
 
 function StatusChip({ status, phase, practice }: { status: string; phase: string | null; practice: boolean }) {
@@ -264,10 +295,22 @@ function Grimoire({ view, act }: { view: StView; act: (fn: () => Promise<unknown
               <p className={`font-display ${c ? teamStyle[c.team] : ''}`}>
                 {c?.name ?? '—'}{shown && <span className="text-sm text-mist"> (thinks {shown.name})</span>}
               </p>
-              <button className="mt-2 min-h-10 text-sm text-mist underline-offset-4 hover:text-parchment hover:underline"
-                onClick={() => act(() => api(`/api/games/${view.game.id}/st/resend-role`, { method: 'POST', body: { seatId: s.id } }))}>
-                Re-send role
-              </button>
+              <div className="mt-1 flex flex-wrap gap-x-4">
+                <button className="min-h-12 text-sm text-mist underline-offset-4 hover:text-parchment hover:underline"
+                  onClick={() => act(() => api(`/api/games/${view.game.id}/st/resend-role`, { method: 'POST', body: { seatId: s.id } }))}>
+                  Re-send role
+                </button>
+                {s.released ? <span className="self-center text-sm text-ember">seat released</span> : (
+                  <button className="min-h-12 text-sm text-mist underline-offset-4 hover:text-parchment hover:underline"
+                    onClick={() => {
+                      if (window.confirm(`Release ${s.displayName}'s seat? They rejoin with the room code from any phone.`)) {
+                        act(() => api(`/api/games/${view.game.id}/st/seats?seatId=${s.id}`, { method: 'DELETE' }));
+                      }
+                    }}>
+                    Release seat
+                  </button>
+                )}
+              </div>
             </li>
           );
         })}

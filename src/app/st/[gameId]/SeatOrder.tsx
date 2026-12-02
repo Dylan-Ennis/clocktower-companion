@@ -28,7 +28,7 @@ function SeatRow({ seat, onRelease }: { seat: StSeat; onRelease: (seat: StSeat) 
       {seat.released ? (
         <span className="text-sm text-ember">released</span>
       ) : (
-        <button onClick={() => onRelease(seat)} className="min-h-10 rounded-lg px-2 text-sm text-mist hover:text-parchment">Release</button>
+        <button onClick={() => onRelease(seat)} className="min-h-12 rounded-lg px-3 text-sm text-mist hover:text-parchment">Release</button>
       )}
     </li>
   );

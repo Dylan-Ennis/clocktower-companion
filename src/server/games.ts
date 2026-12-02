@@ -99,8 +99,8 @@ export async function gameByRoomCode(
 
 export async function joinGame(
   db: Db,
-  input: { roomCode: string; player: PlayerChoice },
-): Promise<{ gameId: string; seatId: string; seatToken: string; player: PlayerSummary }> {
+  input: { roomCode: string; player: PlayerChoice; existingSeatToken?: string },
+): Promise<{ gameId: string; seatId: string; seatToken: string; player: PlayerSummary; resumed?: boolean }> {
   return db.transaction(async tx => {
     const found = await gameByRoomCode(tx, input.roomCode);
     if (!found) throw new AppError('NOT_FOUND', 'No game with that room code');
@@ -112,11 +112,15 @@ export async function joinGame(
     const player = await resolvePlayer(tx, game.group_id, input.player);
     const seatToken = newSecret();
 
-    const { rows: existing } = await tx.query<{ id: string; released_at: string | null }>(
-      'select id, released_at from seats where game_id = $1 and player_id = $2',
+    const { rows: existing } = await tx.query<{ id: string; released_at: string | null; seat_token_hash: string }>(
+      'select id, released_at, seat_token_hash from seats where game_id = $1 and player_id = $2',
       [game.id, player.id],
     );
     if (existing[0]) {
+      // This phone already holds this seat (e.g. it closed the tab): hand the seat back unchanged.
+      if (!existing[0].released_at && input.existingSeatToken && hashSecret(input.existingSeatToken) === existing[0].seat_token_hash) {
+        return { gameId: game.id, seatId: existing[0].id, seatToken: input.existingSeatToken, player, resumed: true };
+      }
       if (!existing[0].released_at) throw new AppError('ALREADY_SEATED', 'That name is already in this game. Ask the Storyteller.');
       await tx.query(
         'update seats set released_at = null, seat_token_hash = $2, channel_key = $3 where id = $1',

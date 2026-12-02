@@ -50,7 +50,10 @@ export async function saveSetup(db: Db, gameId: string, input: SetupInput): Prom
       );
     }
 
-    const redHerringPlayerId = input.redHerringSeatId ? seats.find(s => s.id === input.redHerringSeatId)?.playerId ?? null : null;
+    // A red herring only exists when a Fortune Teller (real, or the Drunk's shown role) is in play.
+    const ftInPlay = input.assignments.some(a => a.characterId === 'fortuneteller') ||
+      (input.assignments.some(a => a.characterId === 'drunk') && input.drunkShownCharacterId === 'fortuneteller');
+    const redHerringPlayerId = ftInPlay && input.redHerringSeatId ? seats.find(s => s.id === input.redHerringSeatId)?.playerId ?? null : null;
     const [b1, b2, b3] = input.bluffs;
     const baronInPlay = input.assignments.some(a => a.characterId === 'baron');
     const drunkShown = input.assignments.some(a => a.characterId === 'drunk') ? input.drunkShownCharacterId : null;

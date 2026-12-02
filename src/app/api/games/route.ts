@@ -24,6 +24,7 @@ export async function POST(req: Request) {
     await requireGroupAdmin(db, req, group.id);
     if (input.scriptId !== 'trouble-brewing') throw new AppError('BAD_REQUEST', 'Only Trouble Brewing is available for now');
     const g = await createGame(db, { groupId: group.id, scriptId: input.scriptId, playerCount: input.playerCount, storyteller: input.storyteller, isPractice: input.isPractice });
-    return setAuthCookie(json({ gameId: g.gameId, roomCode: g.roomCode }, { status: 201 }), cookieNames.st(g.gameId), g.stCode);
+    // stCode is returned once so the ST can open the grimoire on a second device (secret link).
+    return setAuthCookie(json({ gameId: g.gameId, roomCode: g.roomCode, stCode: g.stCode }, { status: 201 }), cookieNames.st(g.gameId), g.stCode);
   });
 }

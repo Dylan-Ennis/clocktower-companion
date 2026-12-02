@@ -106,3 +106,19 @@ describe('seats', () => {
     expect(await errCode(reorderSeats(db, g.gameId, [a.seatId]))).toBe('BAD_REQUEST');
   });
 });
+
+describe('resuming a seat from this phone', () => {
+  it('a phone that still holds its seat cookie gets its seat back instead of ALREADY_SEATED', async () => {
+    const g = await newGame();
+    const a = await joinGame(db, { roomCode: g.roomCode, player: { newName: 'Anna' } });
+    await db.query(`update games set status = 'in_progress'`);
+    const again = await joinGame(db, { roomCode: g.roomCode, player: { playerId: a.player.id }, existingSeatToken: a.seatToken });
+    expect(again).toMatchObject({ seatId: a.seatId, seatToken: a.seatToken, resumed: true });
+  });
+  it('a token for a different seat does not let you take someone else', async () => {
+    const g = await newGame();
+    const a = await joinGame(db, { roomCode: g.roomCode, player: { newName: 'Anna' } });
+    const b = await joinGame(db, { roomCode: g.roomCode, player: { newName: 'Ben' } });
+    expect(await errCode(joinGame(db, { roomCode: g.roomCode, player: { playerId: b.player.id }, existingSeatToken: a.seatToken }))).toBe('ALREADY_SEATED');
+  });
+});

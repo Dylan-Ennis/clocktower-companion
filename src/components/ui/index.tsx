@@ -58,7 +58,7 @@ export function Select({ className, children, ...rest }: SelectHTMLAttributes<HT
   return (
     <select
       {...rest}
-      className={cx('min-h-11 w-full rounded-lg border border-gold/30 bg-ink/80 px-3 text-base text-parchment focus:border-gold focus:outline-none', className)}
+      className={cx('min-h-12 w-full rounded-lg border border-gold/30 bg-ink/80 px-3 text-base text-parchment focus:border-gold focus:outline-none', className)}
     >
       {children}
     </select>

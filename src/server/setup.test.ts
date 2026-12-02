@@ -85,3 +85,13 @@ describe('startGame', () => {
     expect(rows).toEqual([{ info_type: 'role_reminder', shown_character_id: 'monk' }]);
   });
 });
+
+describe('red herring without a Fortune Teller', () => {
+  it('is not saved', async () => {
+    const noFt = setupInput();
+    noFt.assignments[1].characterId = 'investigator';
+    await saveSetup(db, gameId, { ...noFt, redHerringSeatId: seatIds[6] });
+    const { rows: [gs] } = await db.query<{ red_herring_player_id: string | null }>('select red_herring_player_id from game_setup');
+    expect(gs.red_herring_player_id).toBeNull();
+  });
+});

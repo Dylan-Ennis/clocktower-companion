@@ -6,7 +6,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { Button, Card, ErrorText, Input, Label, Sigil, Title } from '@/components/ui';
 import { api, ApiError, IDENTITY_KEY, storage, type Identity } from '@/lib/client/api';
 
-interface Room { gameId: string; groupId: string; groupCode: string; groupName: string; open: boolean }
+interface Room { gameId: string; groupId: string; groupName: string; open: boolean }
 interface PlayerSummary { id: string; displayName: string }
 type Step = 'code' | 'confirm' | 'name';
 
@@ -26,12 +26,12 @@ export function JoinFlow() {
   useEffect(() => {
     if (step !== 'name' || !room) return;
     const t = window.setTimeout(() => {
-      api<{ players: PlayerSummary[] }>(`/api/groups/${room.groupCode}/players?q=${encodeURIComponent(name)}`)
+      api<{ players: PlayerSummary[] }>(`/api/rooms/${encodeURIComponent(code)}/players?q=${encodeURIComponent(name)}`)
         .then(r => setSuggestions(r.players.slice(0, 8)))
         .catch(() => setSuggestions([]));
     }, 180);
     return () => window.clearTimeout(t);
-  }, [name, step, room]);
+  }, [name, step, room, code]);
 
   async function findRoom(e: FormEvent) {
     e.preventDefault();
@@ -39,6 +39,9 @@ export function JoinFlow() {
     setBusy(true);
     try {
       const r = await api<Room>(`/api/rooms/${encodeURIComponent(code.trim())}`);
+      // Already seated from this phone (e.g. the tab was closed)? Go straight back to the game.
+      const seated = await api(`/api/games/${r.gameId}/me`).then(() => true, () => false);
+      if (seated) { router.replace(`/play/${r.gameId}`); return; }
       setRoom(r);
       const me = storage.get<Identity>(IDENTITY_KEY);
       if (me && me.groupId === r.groupId) {
@@ -146,8 +149,8 @@ export function JoinFlow() {
       )}
 
       <div className="mt-auto pt-6 text-center">
-        {step === 'code' ? <Link href="/" className="text-mist underline-offset-4 hover:underline">Back</Link> : (
-          <button className="text-mist underline-offset-4 hover:underline" onClick={() => { setStep('code'); setError(''); }}>Use a different code</button>
+        {step === 'code' ? <Link href="/" className="inline-flex min-h-12 items-center px-3 text-mist underline-offset-4 hover:underline">Back</Link> : (
+          <button className="min-h-12 px-3 text-mist underline-offset-4 hover:underline" onClick={() => { setStep('code'); setError(''); }}>Use a different code</button>
         )}
       </div>
     </div>

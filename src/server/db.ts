@@ -76,16 +76,8 @@ async function connect(): Promise<Db> {
   const url = process.env.DATABASE_URL;
   if (url) {
     const { Pool } = await import('pg');
-    const ca = process.env.DATABASE_CA_CERT;
-    const local = /@(localhost|127\.0\.0\.1)[:/]/.test(url);
-    const pool = new Pool({
-      connectionString: url,
-      max: 5,
-      // Supabase requires TLS. With DATABASE_CA_CERT the server certificate is verified;
-      // without it the connection is encrypted but not verified.
-      ssl: local ? undefined : ca ? { ca } : { rejectUnauthorized: false },
-    });
-    return poolDb(pool);
+    const { poolConfig } = await import('@/server/dbConfig');
+    return poolDb(new Pool(poolConfig(url, process.env.DATABASE_CA_CERT || undefined)));
   }
   if (process.env.NODE_ENV === 'production') throw new Error('DATABASE_URL is not set');
   const { PGlite } = await import('@electric-sql/pglite');
