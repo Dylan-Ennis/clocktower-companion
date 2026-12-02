@@ -31,7 +31,7 @@ function realPrompt(c: Character, header: string | null = null): PlayerPrompt {
 
 /** The single prompt a seat gets at dusk: its real form, or the decoy. */
 export function duskPromptFor(seat: NightSeat, night: number, becameDemonTodaySeatId: string | null): PlayerPrompt {
-  if (!seat.isAlive) return DECOY_PROMPT;
+  if (!seat.aliveAtDusk) return DECOY_PROMPT;
   const acting = actingCharacterFor(seat);
   const actsTonight = (night === 1 ? acting.firstNightOrder : acting.otherNightOrder) !== null;
   const chooses = acting.actionType === 'choose_one_player' || acting.actionType === 'choose_two_players';

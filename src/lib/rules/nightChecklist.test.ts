@@ -1,7 +1,7 @@
 import { buildNightChecklist, type ChecklistStep, type NightContext, type NightSeat } from '@/lib/rules/nightChecklist';
 
 const s = (seatId: string, characterId: string, o: Partial<NightSeat> = {}): NightSeat =>
-  ({ seatId, characterId, drunkShownCharacterId: null, isAlive: true, ...o });
+  ({ seatId, characterId, drunkShownCharacterId: null, aliveAtDusk: true, ...o });
 const base = [s('s1', 'poisoner'), s('s2', 'washerwoman'), s('s3', 'drunk', { drunkShownCharacterId: 'librarian' }),
   s('s4', 'chef'), s('s5', 'empath'), s('s6', 'imp'), s('s7', 'ravenkeeper'), s('s8', 'monk')];
 const ctx = (o: Partial<NightContext> = {}): NightContext => ({ scriptId: 'trouble-brewing', night: 1, playerCount: 8,
@@ -34,16 +34,16 @@ describe('buildNightChecklist', () => {
     expect(ids(buildNightChecklist(ctx({ playerCount: 7 })))).toContain('demon_info');
   });
   it('dead players are skipped', () => {
-    const seats = base.map(x => (x.seatId === 's1' ? { ...x, isAlive: false } : x));
+    const seats = base.map(x => (x.seatId === 's1' ? { ...x, aliveAtDusk: false } : x));
     expect(ids(buildNightChecklist(ctx({ night: 2, seats })))).not.toContain('s1:poisoner');
   });
   it('uses current character after a starpass', () => {
-    const seats = base.map(x => (x.seatId === 's1' ? { ...x, characterId: 'imp' } : x.seatId === 's6' ? { ...x, isAlive: false } : x));
+    const seats = base.map(x => (x.seatId === 's1' ? { ...x, characterId: 'imp' } : x.seatId === 's6' ? { ...x, aliveAtDusk: false } : x));
     expect(ids(buildNightChecklist(ctx({ night: 3, seats }))))
       .toEqual(['dusk', 's8:monk', 's1:imp', 's7:ravenkeeper', 's5:empath', 'dawn']);
   });
   it('Scarlet Woman who became the Imp today', () => {
-    const seats = [...base.map(x => (x.seatId === 's6' ? { ...x, isAlive: false } : x)), s('s9', 'imp')];
+    const seats = [...base.map(x => (x.seatId === 's6' ? { ...x, aliveAtDusk: false } : x)), s('s9', 'imp')];
     expect(ids(buildNightChecklist(ctx({ night: 2, seats, playerCount: 9, becameDemonTodaySeatId: 's9' }))))
       .toEqual(['dusk', 's1:poisoner', 's8:monk', 's9:scarletwoman', 's9:imp', 's7:ravenkeeper', 's5:empath', 'dawn']);
   });
@@ -53,5 +53,16 @@ describe('buildNightChecklist', () => {
   });
   it('carries hints', () => {
     expect(find(buildNightChecklist(ctx()), x => x.actingAs === 'poisoner').hints.join(' ')).toMatch(/no working ability/);
+  });
+});
+
+describe('checklist is built from the state at dusk', () => {
+  it('a Ravenkeeper killed mid-night keeps their row (callers pass aliveAtDusk, not alive-now)', () => {
+    const steps = buildNightChecklist(ctx({ night: 2 }));
+    expect(ids(steps)).toContain('s7:ravenkeeper');
+  });
+  it('a player dead before dusk has no row', () => {
+    const seats = base.map(x => (x.seatId === 's7' ? { ...x, aliveAtDusk: false } : x));
+    expect(ids(buildNightChecklist(ctx({ night: 2, seats })))).not.toContain('s7:ravenkeeper');
   });
 });

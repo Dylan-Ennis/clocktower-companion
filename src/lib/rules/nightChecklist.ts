@@ -5,7 +5,8 @@ export interface NightSeat {
   /** The seat's current character (after any starpass or Scarlet Woman change). */
   characterId: string;
   drunkShownCharacterId: string | null;
-  isAlive: boolean;
+  /** Alive at the start of this night. Build from the dusk snapshot so rows never vanish mid-night. */
+  aliveAtDusk: boolean;
 }
 
 export interface NightContext {
@@ -62,7 +63,7 @@ export function buildNightChecklist(ctx: NightContext): ChecklistStep[] {
   });
 
   for (const seat of ctx.seats) {
-    if (!seat.isAlive) continue;
+    if (!seat.aliveAtDusk) continue;
     const acting = actingCharacterFor(seat);
 
     if (!firstNight && seat.seatId === ctx.becameDemonTodaySeatId) {

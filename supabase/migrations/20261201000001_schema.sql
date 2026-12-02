@@ -142,7 +142,7 @@ create table seats (
   experience_note text,
   released_at timestamptz,
   unique (game_id, player_id),
-  unique (game_id, seat_number)
+  unique (game_id, seat_number) deferrable initially deferred
 );
 
 -- ---------------------------------------------------------------- events during play
@@ -167,7 +167,8 @@ create table night_actions (
   was_poisoned boolean not null default false,
   was_drunk boolean not null default false,
   ability_worked boolean,
-  outcome night_outcome
+  outcome night_outcome,
+  unique (game_id, phase, player_id)
 );
 
 create table status_effects (
@@ -223,7 +224,8 @@ create table suspicion_picks (
   game_id uuid not null references games (id),
   phase phase_label not null,
   player_id uuid not null references players (id),
-  suspected_player_id uuid not null references players (id)
+  suspected_player_id uuid not null references players (id),
+  unique (game_id, phase, player_id)
 );
 
 -- ---------------------------------------------------------------- day phase

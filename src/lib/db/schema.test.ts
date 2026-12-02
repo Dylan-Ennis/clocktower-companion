@@ -27,3 +27,13 @@ describe('schema migration', () => {
     expect(sql).toContain("'^[nd][1-9][0-9]*$'");
   });
 });
+
+describe('schema constraints for later plans', () => {
+  it('seat numbers can be swapped in one transaction', () => {
+    expect(sql).toMatch(/unique \(game_id, seat_number\) deferrable initially deferred/);
+  });
+  it('one night action and one suspicion pick per player per phase', () => {
+    expect(sql).toMatch(/create table night_actions \([^;]*unique \(game_id, phase, player_id\)/);
+    expect(sql).toMatch(/create table suspicion_picks \([^;]*unique \(game_id, phase, player_id\)/);
+  });
+});

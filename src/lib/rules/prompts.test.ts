@@ -2,7 +2,7 @@ import { duskPromptFor, triggeredPromptFor, DECOY_PROMPT, type PlayerPrompt } fr
 import type { NightSeat } from '@/lib/rules/nightChecklist';
 
 const seat = (characterId: string, o: Partial<NightSeat> = {}): NightSeat =>
-  ({ seatId: 'x', characterId, drunkShownCharacterId: null, isAlive: true, ...o });
+  ({ seatId: 'x', characterId, drunkShownCharacterId: null, aliveAtDusk: true, ...o });
 const real = (title: string, o: Partial<PlayerPrompt> = {}): PlayerPrompt =>
   ({ count: 1, title, header: null, allowSelf: true, recordAs: 'night_action', ...o });
 
@@ -29,7 +29,7 @@ describe('duskPromptFor', () => {
     expect(duskPromptFor(seat('drunk', { drunkShownCharacterId: 'empath' }), 2, null)).toEqual(DECOY_PROMPT);
   });
   it('dead players get the decoy', () => {
-    expect(duskPromptFor(seat('imp', { isAlive: false }), 2, null)).toEqual(DECOY_PROMPT);
+    expect(duskPromptFor(seat('imp', { aliveAtDusk: false }), 2, null)).toEqual(DECOY_PROMPT);
   });
   it('Scarlet Woman who became the Imp today', () => {
     expect(duskPromptFor(seat('imp'), 2, 'x')).toEqual(real('Choose a player to kill', { header: 'You are now the Imp' }));

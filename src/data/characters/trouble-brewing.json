@@ -76,7 +76,7 @@
       "promptTitle": null,
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "Starts knowing that one of two shown players is a particular Townsfolk.",
+      "abilityText": "Opens the game with a tip: of two named players, one holds a specific Townsfolk role.",
       "hints": []
     },
     {
@@ -92,7 +92,7 @@
       "promptTitle": null,
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "Starts knowing that one of two shown players is a particular Outsider, or that none are in play.",
+      "abilityText": "Opens the game with a tip about an Outsider hiding among two named players, or hears the town has none.",
       "hints": []
     },
     {
@@ -108,7 +108,7 @@
       "promptTitle": null,
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "Starts knowing that one of two shown players is a particular Minion.",
+      "abilityText": "Opens the game with a tip pointing at a Minion hidden among two named players.",
       "hints": []
     },
     {
@@ -248,7 +248,7 @@
       "promptTitle": null,
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "Once per game during the day, publicly picks a player; if that player is the Demon, they die.",
+      "abilityText": "Has one public daytime shot: name a player, and if they are the Demon, the Demon falls.",
       "hints": [
         "Poison lasts through the next day (so a poisoned Slayer's shot or Virgin's ability can fail too) and ends at the next dusk."
       ]
@@ -282,7 +282,7 @@
       "promptTitle": null,
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "With three alive and no execution, good wins. If killed at night, someone else might die instead.",
+      "abilityText": "Good can win by reaching the final three with no execution. A night kill aimed at them may land elsewhere.",
       "hints": []
     },
     {
@@ -332,7 +332,7 @@
       "promptTitle": null,
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "May register as evil, or as a Minion or Demon, even when dead.",
+      "abilityText": "A loner the Storyteller may treat as evil, or as a Minion or Demon, whenever abilities look at them.",
       "hints": []
     },
     {
@@ -383,7 +383,7 @@
       "promptTitle": null,
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "Sees the grimoire each night. May register as good, or as a Townsfolk or Outsider.",
+      "abilityText": "Peeks at the whole grimoire every night, and may pass as a good Townsfolk or Outsider when checked.",
       "hints": []
     },
     {
@@ -399,7 +399,7 @@
       "promptTitle": null,
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "If five or more are alive and the Demon dies, becomes the Demon.",
+      "abilityText": "Takes over as the Demon if the Demon dies while five or more players are still alive.",
       "hints": []
     },
     {
@@ -431,7 +431,7 @@
       "promptTitle": "Choose a player to kill",
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "Each night after the first, kills a player. If it kills itself, a Minion becomes the Imp.",
+      "abilityText": "Kills one player each night after the first. Killing itself hands the Demon role to a Minion.",
       "hints": [
         "A kill can fail: the target was protected by the Monk, is the Soldier, or the Imp was poisoned. If the Imp targets the Mayor, the ST may choose a different player to die instead."
       ]
