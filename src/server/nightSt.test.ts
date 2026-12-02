@@ -3,6 +3,7 @@ import { dawn, openNight } from '@/server/night';
 import { openPrompt, submitPrompt } from '@/server/nightPhone';
 import { confirmKill, nightView, reopenPrompt, sendTrigger, setPoisonOverride, type NightRowCharacter } from '@/server/nightSt';
 import { phoneView, revealNext } from '@/server/phone';
+import { sendInfo, sendTeamInfo, setRavenPreset } from '@/server/nightInfo';
 import { stView } from '@/server/stView';
 import { startedGame, type StartedGame } from '@/server/nightTestKit';
 import type { Db } from '@/server/db';
@@ -218,5 +219,33 @@ describe('dawn after a kill', () => {
     expect(d2.alive_count_at_start).toBe(9);
     const v = await nightView(db, g.gameId);
     expect(v).toMatchObject({ phase: 'D2', isNight: false, canDusk: true, canDawn: false, rows: [] });
+  });
+});
+
+describe('info in the night view', () => {
+  it('pre-fills the Washerwoman, shows what was sent, and tracks Minion info', async () => {
+    const n1 = await startedGame(db, TEN);
+    await openNight(db, n1.gameId);
+    const rowFor = async (actingAs: string) =>
+      (await nightView(db, n1.gameId)).rows.find((r): r is NightRowCharacter => r.kind === 'character' && r.actingAs === actingAs)!;
+    const ww = await rowFor('washerwoman');
+    expect(ww.info).toMatchObject({ kind: 'washerwoman', sent: null, registrationPossible: false });
+    expect(ww.info?.suggestion).toMatchObject({ type: 'two_players_one_character', characterId: 'monk' });
+    await sendInfo(db, n1.gameId, n1.seatOf('washerwoman').id, { draft: ww.info!.suggestion! });
+    expect((await rowFor('washerwoman')).info?.sent).toMatchObject({ truth: 'true', released: false });
+    expect((await rowFor('poisoner')).info).toBeNull();
+
+    const special = async () => (await nightView(db, n1.gameId)).rows.find(r => r.kind === 'special' && r.step === 'minion_info');
+    expect(await special()).toEqual({ kind: 'special', step: 'minion_info', sent: false });
+    await sendTeamInfo(db, n1.gameId, 'minion_info');
+    expect(await special()).toEqual({ kind: 'special', step: 'minion_info', sent: true });
+  });
+
+  it('shows the Ravenkeeper preset once saved', async () => {
+    expect((await row('ravenkeeper')).raven).toEqual({ preset: null, spySeatId: null, recluseSeatId: null, answer: null });
+    const preset = { default: 'imp', bySeat: { [id('imp')]: 'monk' } };
+    await setRavenPreset(db, g.gameId, id('ravenkeeper'), preset);
+    expect((await row('ravenkeeper')).raven?.preset).toEqual(preset);
+    expect((await row('imp')).raven).toBeNull();
   });
 });

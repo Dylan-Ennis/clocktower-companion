@@ -1,6 +1,7 @@
 import type { Db } from '@/server/db';
 import { getCharacter, type SpecialStepKind } from '@/lib/characters';
 import { KILL_OUTCOMES, starpassCandidate, suggestKill, type KillOutcome, type KillSuggestion } from '@/lib/rules/kill';
+import { checkInfo, infoKindFor, suggestInfo, type InfoDraft, type InfoKind, type RavenPreset } from '@/lib/rules/info';
 import { buildNightChecklist } from '@/lib/rules/nightChecklist';
 import { triggeredPromptFor } from '@/lib/rules/prompts';
 import { AppError } from '@/server/errors';
@@ -9,6 +10,7 @@ import {
   becameDemonToday, executedToday, loadFacts, loadSnapshot, lockNightGame, nightNumber, requireNight,
   type LoadedAction, type Rings, type SnapshotSeat,
 } from '@/server/night';
+import { loadInfoContext, sentInfoFor, type SentInfo } from '@/server/nightInfo';
 import { isUuid } from '@/server/sql';
 
 export type TriggerState = 'not_triggered' | 'ready' | 'sent' | 'submitted';
@@ -30,8 +32,19 @@ export interface NightRowCharacter {
   submission: Submission | null;
   kill: { suggestion: KillSuggestion | null; confirmed: ConfirmedKill | null; locked: boolean } | null;
   trigger: { state: TriggerState; submission: Submission | null } | null;
+  /** Info the ST sends this seat tonight (not the Ravenkeeper: see raven). */
+  info: InfoPanel | null;
+  raven: RavenPanel | null;
 }
-export type NightRow = { kind: 'special'; step: SpecialStepKind } | NightRowCharacter;
+export interface InfoPanel { kind: InfoKind; suggestion: InfoDraft | null; sent: SentInfo | null; registrationPossible: boolean }
+export interface RavenPanel {
+  preset: RavenPreset | null;
+  spySeatId: string | null;
+  recluseSeatId: string | null;
+  answer: { pickSeatId: string; shownCharacterId: string; truth: string } | null;
+}
+/** `sent` matters for Minion and Demon info only. */
+export type NightRow = { kind: 'special'; step: SpecialStepKind; sent: boolean } | NightRowCharacter;
 
 export interface NightView {
   phase: string;
@@ -46,13 +59,15 @@ export interface NightView {
 
 export { KILL_OUTCOMES, type KillOutcome, type KillSuggestion };
 
-interface PromptState { seat_id: string; kind: 'dusk' | 'triggered'; record_as: string; submitted_at: string | null; closed_at: string | null }
+interface PromptState {
+  seat_id: string; kind: 'dusk' | 'triggered'; record_as: string; submitted_at: string | null; closed_at: string | null; preset: RavenPreset | null;
+}
 
 const KILL_DEATHS = `('demon_kill', 'starpass_self_kill')`;
 
 async function promptStates(db: Db, gameId: string, phase: string): Promise<PromptState[]> {
   const { rows } = await db.query<PromptState>(
-    `select seat_id, kind, record_as, submitted_at::text as submitted_at, closed_at::text as closed_at
+    `select seat_id, kind, record_as, submitted_at::text as submitted_at, closed_at::text as closed_at, preset
      from night_prompts where game_id = $1 and phase = $2`,
     [gameId, phase],
   );
@@ -110,9 +125,27 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
   });
 
   const asSubmission = (a: LoadedAction | undefined): Submission | null => (a ? { targetSeatIds: a.targetSeatIds, at: a.submittedAt } : null);
+  const sentInfo = await sentInfoFor(db, gameId, phase);
+  const allSent = [...sentInfo.values()].flat();
+  const realSeat = (characterId: string) => snapshot.find(s => s.characterId === characterId)?.seatId ?? null;
 
-  const rows: NightRow[] = checklist.map(step => {
-    if (step.kind !== 'character') return { kind: 'special', step: step.kind };
+  const infoPanel = async (seatId: string, kind: InfoKind): Promise<InfoPanel> => {
+    const ctx = await loadInfoContext(db, gameId, phase, seatId);
+    const suggestion = suggestInfo(kind, ctx);
+    const mine = (sentInfo.get(seatId) ?? []).filter(i => (kind === 'spy' ? i.infoType === 'grimoire' : !['minion_info', 'demon_info'].includes(i.infoType)));
+    return {
+      kind,
+      suggestion,
+      sent: mine[mine.length - 1] ?? null,
+      registrationPossible: suggestion ? checkInfo(kind, suggestion, ctx).involvesRegistration : false,
+    };
+  };
+
+  const rows: NightRow[] = await Promise.all(checklist.map(async (step): Promise<NightRow> => {
+    if (step.kind !== 'character') {
+      return { kind: 'special', step: step.kind, sent: allSent.some(i => i.infoType === step.kind) };
+    }
+    const infoKind = infoKindFor(step.actingAs);
     const dusk = prompts.find(p => p.seat_id === step.seatId && p.kind === 'dusk');
     const realPrompt = dusk?.record_as === 'night_action';
     const own = actions.find(a => a.seatId === step.seatId && a.kind === 'dusk');
@@ -143,8 +176,23 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
           }
         : null,
       trigger,
+      info: infoKind && infoKind !== 'ravenkeeper' ? await infoPanel(step.seatId, infoKind) : null,
+      raven: infoKind === 'ravenkeeper'
+        ? (() => {
+            const answer = (sentInfo.get(step.seatId) ?? []).find(i => i.infoType === 'character');
+            const d = answer?.draft;
+            return {
+              preset: dusk?.preset ?? null,
+              spySeatId: realSeat('spy'),
+              recluseSeatId: realSeat('recluse'),
+              answer: answer && d?.type === 'character'
+                ? { pickSeatId: d.playerSeatId ?? '', shownCharacterId: d.characterId, truth: answer.truth }
+                : null,
+            };
+          })()
+        : null,
     };
-  });
+  }));
 
   const duskPrompts = snapshot.map(s => prompts.find(p => p.seat_id === s.seatId && p.kind === 'dusk'));
   return {
