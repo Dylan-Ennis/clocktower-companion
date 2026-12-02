@@ -1,0 +1,289 @@
+'use client';
+
+import { useState } from 'react';
+import { Button, Card, Select } from '@/components/ui';
+import { scarletWomanTakes, slayerShot, type DaySeat } from '@/lib/rules/day';
+import { api } from '@/lib/client/api';
+import type { DayView, NominationView, StView } from './types';
+
+type Act = (fn: () => Promise<unknown>) => Promise<void>;
+
+const CAUSE: Record<string, string> = {
+  execution: 'executed', slayer_shot: 'shot by the Slayer', virgin_trigger: 'executed by the Virgin', other: 'died',
+};
+
+/** The day, logged in a few taps: nominations, votes, the block, the execution, and public abilities. */
+export function DayPanel({ view, act }: { view: StView; act: Act }) {
+  const day = view.day as DayView;
+  const gameId = view.game.id;
+  const post = (path: string, body: unknown) => api(`/api/games/${gameId}/st/${path}`, { method: 'POST', body });
+  const nameOf = (id: string) => view.seats.find(s => s.id === id)?.displayName ?? '—';
+  const teamOf = (characterId: string | null) => view.characters.find(c => c.id === characterId)?.team;
+  const daySeats: DaySeat[] = view.seats.map(s => ({
+    seatId: s.id, seatNumber: s.seatNumber, characterId: s.currentCharacterId ?? 'chef', alive: s.isAlive,
+    poisoned: day.poisonedSeatIds.includes(s.id),
+  }));
+  /** The Scarlet Woman's seat if she would take over from this Demon dying now. */
+  const swFor = (seatId: string) =>
+    teamOf(view.seats.find(s => s.id === seatId)?.currentCharacterId ?? null) === 'demon' ? scarletWomanTakes(daySeats, seatId, day.aliveCount) : null;
+
+  const alive = view.seats.filter(s => s.isAlive);
+  const nominatedBy = new Set(day.nominations.map(n => n.nominatorSeatId));
+  const nominated = new Set(day.nominations.map(n => n.nomineeSeatId));
+  const block = day.nominations.find(n => n.onTheBlock && !n.executed);
+
+  return (
+    <Card>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-lg">Day {day.phase.slice(1)}</h2>
+          <p className="text-mist">{day.aliveCount} alive · Votes needed: {day.threshold}</p>
+        </div>
+        <div role="group" aria-label="Logging level" className="flex overflow-hidden rounded-lg border border-gold/30 text-sm">
+          {(['light', 'full'] as const).map(l => (
+            <button key={l} aria-pressed={day.loggingLevel === l} onClick={() => act(() => post('logging', { level: l }))}
+              className={`min-h-10 px-3 ${day.loggingLevel === l ? 'bg-gold/20 text-parchment' : 'text-mist hover:text-parchment'}`}>
+              {l === 'light' ? 'Vote counts' : 'Every vote'}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {day.diedLastNightSeatIds.length > 0 && (
+        <p className="mt-2">Died last night: <span className="text-blood-bright">{day.diedLastNightSeatIds.map(nameOf).join(', ')}</span></p>
+      )}
+
+      <NewNomination
+        nominators={alive.filter(s => !nominatedBy.has(s.id))}
+        nominees={view.seats.filter(s => !nominated.has(s.id))}
+        onNominate={(a, b) => act(() => post('nominate', { nominatorSeatId: a, nomineeSeatId: b }))}
+      />
+
+      {day.nominations.length > 0 && (
+        <ol className="mt-4 flex flex-col gap-2">
+          {day.nominations.map(n => (
+            <NominationRow key={n.id} n={n} view={view} day={day} nameOf={nameOf} act={act} post={post} />
+          ))}
+        </ol>
+      )}
+
+      {block && !day.executionDone && (
+        <ExecuteBox key={block.id} n={block} nameOf={nameOf} swSeatId={swFor(block.nomineeSeatId)}
+          onExecute={sw => act(() => post('execute', { nominationId: block.id, scarletWomanTakesOver: sw }))} />
+      )}
+      {day.executionDone && <p className="mt-3 text-mist">Today&apos;s execution is done.</p>}
+
+      <SlayerBox view={view} day={day} daySeats={daySeats} swFor={swFor} nameOf={nameOf}
+        onShoot={body => act(() => post('slayer', body))} />
+
+      <div className="mt-4 border-t border-gold/15 pt-3">
+        <p className="font-display text-xs uppercase tracking-[0.2em] text-gold">Deaths today</p>
+        {day.deathsToday.length === 0 ? <p className="text-mist">None yet.</p> : (
+          <ul className="mt-1 flex flex-col">
+            {day.deathsToday.map(d => (
+              <li key={d.deathId} className="flex items-center justify-between gap-2">
+                <span>{nameOf(d.seatId)} <span className="text-mist">{CAUSE[d.cause] ?? d.cause}</span></span>
+                <button className="min-h-12 px-2 text-sm text-mist underline-offset-4 hover:text-parchment hover:underline"
+                  onClick={() => { if (window.confirm(`Undo ${nameOf(d.seatId)}'s death?`)) act(() => post('death-undo', { deathId: d.deathId })); }}>
+                  Undo
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <OtherDeath seats={alive} onDeath={id => act(() => post('death', { seatId: id }))} />
+      </div>
+    </Card>
+  );
+}
+
+function NewNomination({ nominators, nominees, onNominate }: {
+  nominators: StView['seats']; nominees: StView['seats']; onNominate: (a: string, b: string) => void;
+}) {
+  const [by, setBy] = useState('');
+  const [of, setOf] = useState('');
+  return (
+    <div className="mt-4 grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
+      <Select aria-label="Nominator" value={by} onChange={e => setBy(e.target.value)}>
+        <option value="">Who nominates?</option>
+        {nominators.map(s => <option key={s.id} value={s.id}>{s.displayName}</option>)}
+      </Select>
+      <Select aria-label="Nominee" value={of} onChange={e => setOf(e.target.value)}>
+        <option value="">Who is nominated?</option>
+        {nominees.map(s => <option key={s.id} value={s.id}>{s.displayName}{s.isAlive ? '' : ' †'}</option>)}
+      </Select>
+      <Button block={false} disabled={!by || !of} onClick={() => { onNominate(by, of); setBy(''); setOf(''); }}>Nominate</Button>
+    </div>
+  );
+}
+
+function NominationRow({ n, view, day, nameOf, act, post }: {
+  n: NominationView; view: StView; day: DayView; nameOf: (id: string) => string; act: Act; post: (path: string, body: unknown) => Promise<unknown>;
+}) {
+  const voters = view.seats.filter(s => s.isAlive || !s.ghostVoteUsed || n.yesSeatIds?.includes(s.id));
+  const [yes, setYes] = useState<string[]>(n.yesSeatIds ?? []);
+  const fullSaved = JSON.stringify([...(n.yesSeatIds ?? [])].sort()) === JSON.stringify([...yes].sort());
+  return (
+    <li className={`rounded-xl border bg-dusk/50 p-3 ${n.onTheBlock ? 'border-blood-bright/70' : 'border-gold/20'}`}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-lg">{nameOf(n.nominatorSeatId)} <span className="text-mist">→</span> <span className="font-display text-gold">{nameOf(n.nomineeSeatId)}</span></p>
+        <div className="flex items-center gap-2">
+          {n.onTheBlock && <span className="rounded-full bg-blood/50 px-3 py-1 font-display text-xs uppercase tracking-widest">On the block</span>}
+          {n.executed && <span className="text-sm text-blood-bright">executed</span>}
+          {!n.executed && !n.virgin?.recorded && (
+            <button className="min-h-12 px-2 text-sm text-mist underline-offset-4 hover:text-parchment hover:underline"
+              onClick={() => { if (window.confirm('Delete this nomination?')) act(() => post('nomination-delete', { nominationId: n.id })); }}>
+              Delete
+            </button>
+          )}
+        </div>
+      </div>
+
+      {day.loggingLevel === 'light' ? (
+        <div className="mt-2 flex items-center gap-3">
+          <Button variant="ghost" block={false} className="font-body" aria-label="One vote less" disabled={n.executed || n.voteCount <= 0}
+            onClick={() => act(() => post('votes', { nominationId: n.id, count: n.voteCount - 1 }))}>−</Button>
+          <span className="w-10 text-center font-display text-3xl text-gold">{n.voteCount}</span>
+          <Button variant="ghost" block={false} className="font-body" aria-label="One vote more" disabled={n.executed}
+            onClick={() => act(() => post('votes', { nominationId: n.id, count: n.voteCount + 1 }))}>+</Button>
+          <span className="text-sm text-mist">of {n.threshold} needed</span>
+        </div>
+      ) : (
+        <div className="mt-2">
+          <div className="flex flex-wrap gap-2">
+            {voters.map(s => {
+              const on = yes.includes(s.id);
+              return (
+                <button key={s.id} aria-pressed={on} disabled={n.executed}
+                  onClick={() => setYes(y => (on ? y.filter(x => x !== s.id) : [...y, s.id]))}
+                  className={`min-h-12 rounded-full border px-3 ${on ? 'border-gold bg-gold/25' : 'border-gold/25 text-mist'}`}>
+                  {s.displayName}{s.isAlive ? '' : ' †'}
+                </button>
+              );
+            })}
+          </div>
+          <div className="mt-2 flex items-center gap-3">
+            <Button block={false} variant={fullSaved ? 'ghost' : 'primary'} disabled={n.executed}
+              onClick={() => act(() => post('votes', { nominationId: n.id, yesSeatIds: yes }))}>
+              {fullSaved ? 'Saved' : 'Save votes'}
+            </Button>
+            <span className="text-sm text-mist">{yes.length} yes · {n.threshold} needed</span>
+          </div>
+        </div>
+      )}
+
+      {n.virgin && (
+        <div className="mt-2 rounded-lg border border-azure/40 bg-azure/10 p-3">
+          {n.virgin.recorded ? (
+            <p>{n.virgin.recorded === 'virgin_triggered' ? `The Virgin triggered: ${nameOf(n.nominatorSeatId)} was executed.` : 'The Virgin had no effect.'}</p>
+          ) : (
+            <>
+              <p>
+                {n.virgin.triggers ? `The Virgin triggers: ${nameOf(n.nominatorSeatId)} is executed.` : 'The Virgin does nothing here.'}
+                {n.virgin.registrationPossible && ' (A Spy may register as a Townsfolk: your call.)'}
+              </p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                <Button block={false} variant={n.virgin.triggers ? 'primary' : 'ghost'}
+                  onClick={() => act(() => post('virgin', { nominationId: n.id, triggered: true }))}>
+                  Virgin triggers
+                </Button>
+                <Button block={false} variant={n.virgin.triggers ? 'ghost' : 'primary'}
+                  onClick={() => act(() => post('virgin', { nominationId: n.id, triggered: false }))}>
+                  No effect
+                </Button>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+    </li>
+  );
+}
+
+function ExecuteBox({ n, nameOf, swSeatId, onExecute }: {
+  n: NominationView; nameOf: (id: string) => string; swSeatId: string | null; onExecute: (sw: boolean) => void;
+}) {
+  const [sw, setSw] = useState(swSeatId !== null);
+  return (
+    <div className="mt-4 rounded-lg border border-blood-bright/50 bg-blood/15 p-3">
+      <p>On the block: <span className="font-display text-gold">{nameOf(n.nomineeSeatId)}</span> ({n.voteCount})</p>
+      {swSeatId && (
+        <label className="mt-2 flex min-h-12 items-center gap-2 text-sm">
+          <input type="checkbox" className="h-5 w-5 accent-gold" checked={sw} onChange={e => setSw(e.target.checked)} />
+          The Scarlet Woman ({nameOf(swSeatId)}) becomes the Imp
+        </label>
+      )}
+      <Button className="mt-2" block={false} onClick={() => { if (window.confirm(`Execute ${nameOf(n.nomineeSeatId)}?`)) onExecute(swSeatId !== null && sw); }}>
+        Execute {nameOf(n.nomineeSeatId)}
+      </Button>
+    </div>
+  );
+}
+
+function SlayerBox({ view, day, daySeats, swFor, nameOf, onShoot }: {
+  view: StView; day: DayView; daySeats: DaySeat[]; swFor: (seatId: string) => string | null; nameOf: (id: string) => string;
+  onShoot: (body: { shooterSeatId: string; targetSeatId: string; hit: boolean; scarletWomanTakesOver: boolean }) => void;
+}) {
+  const [shooter, setShooter] = useState('');
+  const [target, setTarget] = useState('');
+  const [override, setOverride] = useState<boolean | null>(null);
+  const [sw, setSw] = useState(true);
+  const s = daySeats.find(x => x.seatId === shooter);
+  const t = daySeats.find(x => x.seatId === target);
+  const preview = s && t ? slayerShot(s, t, day.slayerUsedSeatIds.includes(s.seatId)) : null;
+  const hit = override ?? preview?.hit ?? false;
+  const swSeatId = hit && target ? swFor(target) : null;
+  return (
+    <div className="mt-4 border-t border-gold/15 pt-3">
+      <p className="font-display text-xs uppercase tracking-[0.2em] text-gold">Slayer shot</p>
+      <div className="mt-2 grid gap-2 sm:grid-cols-2">
+        <Select aria-label="Shooter" value={shooter} onChange={e => { setShooter(e.target.value); setOverride(null); }}>
+          <option value="">Who shoots?</option>
+          {view.seats.filter(x => x.isAlive).map(x => <option key={x.id} value={x.id}>{x.displayName}</option>)}
+        </Select>
+        <Select aria-label="Target" value={target} onChange={e => { setTarget(e.target.value); setOverride(null); }}>
+          <option value="">At whom?</option>
+          {view.seats.map(x => <option key={x.id} value={x.id}>{x.displayName}{x.isAlive ? '' : ' †'}</option>)}
+        </Select>
+      </div>
+      {preview && (
+        <>
+          <p className="mt-2">
+            {preview.hit ? `${nameOf(target)} dies.` : 'Nothing happens.'}
+            {preview.registrationPossible && ' (The Recluse may register as the Demon: your call.)'}
+          </p>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <Button block={false} variant={hit ? 'primary' : 'ghost'} onClick={() => setOverride(true)}>Hit</Button>
+            <Button block={false} variant={hit ? 'ghost' : 'primary'} onClick={() => setOverride(false)}>Miss</Button>
+            {swSeatId && (
+              <label className="flex min-h-12 items-center gap-2 text-sm">
+                <input type="checkbox" className="h-5 w-5 accent-gold" checked={sw} onChange={e => setSw(e.target.checked)} />
+                The Scarlet Woman ({nameOf(swSeatId)}) becomes the Imp
+              </label>
+            )}
+            <Button block={false} variant="ghost"
+              onClick={() => {
+                onShoot({ shooterSeatId: shooter, targetSeatId: target, hit, scarletWomanTakesOver: swSeatId !== null && sw });
+                setShooter(''); setTarget(''); setOverride(null);
+              }}>
+              Record shot
+            </Button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function OtherDeath({ seats, onDeath }: { seats: StView['seats']; onDeath: (seatId: string) => void }) {
+  const [who, setWho] = useState('');
+  return (
+    <div className="mt-2 grid gap-2 sm:grid-cols-[1fr_auto]">
+      <Select aria-label="Mark a death" value={who} onChange={e => setWho(e.target.value)}>
+        <option value="">Mark a death (other cause)…</option>
+        {seats.map(s => <option key={s.id} value={s.id}>{s.displayName}</option>)}
+      </Select>
+      <Button block={false} variant="ghost" disabled={!who} onClick={() => { onDeath(who); setWho(''); }}>Mark dead</Button>
+    </div>
+  );
+}

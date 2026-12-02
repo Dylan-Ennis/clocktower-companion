@@ -1,4 +1,8 @@
+import type { DayView } from '@/server/day';
+import type { WinReason, WinSuggestion } from '@/server/endGame';
 import type { NightView } from '@/server/nightSt';
+
+export type { DayView, NominationView } from '@/server/day';
 
 export type { KillOutcome, KillSuggestion, NightRow, NightRowCharacter, NightView, TriggerState } from '@/server/nightSt';
 
@@ -12,6 +16,7 @@ export interface StSeat {
   drunkShownCharacterId: string | null;
   alignment: 'good' | 'evil' | null;
   isAlive: boolean;
+  ghostVoteUsed: boolean;
   revealedRole: boolean;
 }
 
@@ -27,6 +32,8 @@ export interface StView {
   game: { id: string; roomCode: string; status: string; playerCount: number; currentPhase: string | null; isPractice: boolean; scriptId: string; channelKey: string };
   seats: StSeat[];
   night: NightView | null;
+  day: DayView | null;
+  end: { suggestion: WinSuggestion | null; mayorHint: boolean; result: { team: 'good' | 'evil'; reason: WinReason; notes: string | null } | null };
   setup: { bluffs: (string | null)[]; redHerringSeatId: string | null; drunkShownCharacterId: string | null; baronInPlay: boolean } | null;
   characters: StCharacter[];
 }

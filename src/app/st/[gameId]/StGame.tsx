@@ -6,6 +6,8 @@ import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 
 import { Button, Card, ErrorText, Select, Sigil, teamLabel, teamStyle } from '@/components/ui';
 import { api, ApiError, storage } from '@/lib/client/api';
 import { useDoorbell } from '@/lib/client/useDoorbell';
+import { DayPanel } from './DayPanel';
+import { EndGamePanel } from './EndGamePanel';
 import { NightPanel } from './NightPanel';
 import { SeatOrder } from './SeatOrder';
 import type { StCharacter, StSeat, StView } from './types';
@@ -115,7 +117,9 @@ export function StGame() {
         </div>
       ) : (
         <>
+          <EndGamePanel view={view} act={act} />
           {view.night && <NightPanel view={view} act={act} />}
+          {view.day && <DayPanel view={view} act={act} />}
           <Grimoire view={view} act={act} />
         </>
       )}
@@ -306,7 +310,13 @@ function Grimoire({ view, act }: { view: StView; act: (fn: () => Promise<unknown
               <p className={`font-display ${c ? teamStyle[c.team] : ''}`}>
                 {c?.name ?? '—'}{shown && <span className="text-sm text-mist"> (thinks {shown.name})</span>}
               </p>
-              <div className="mt-1 flex flex-wrap gap-x-4">
+              {view.game.status === 'in_progress' && <div className="mt-1 flex flex-wrap gap-x-4">
+                {!s.isAlive && (
+                  <button className="min-h-12 text-sm text-mist underline-offset-4 hover:text-parchment hover:underline"
+                    onClick={() => act(() => api(`/api/games/${view.game.id}/st/ghost-vote`, { method: 'POST', body: { seatId: s.id, used: !s.ghostVoteUsed } }))}>
+                    Ghost vote: {s.ghostVoteUsed ? 'used' : 'ready'}
+                  </button>
+                )}
                 <button className="min-h-12 text-sm text-mist underline-offset-4 hover:text-parchment hover:underline"
                   onClick={() => act(() => api(`/api/games/${view.game.id}/st/resend-role`, { method: 'POST', body: { seatId: s.id } }))}>
                   Re-send role
@@ -321,7 +331,7 @@ function Grimoire({ view, act }: { view: StView; act: (fn: () => Promise<unknown
                     Release seat
                   </button>
                 )}
-              </div>
+              </div>}
             </li>
           );
         })}
