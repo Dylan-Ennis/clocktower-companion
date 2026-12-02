@@ -44,3 +44,6 @@ next-env.d.ts
 !.env.example
 supabase/.temp
 .superpowers/
+
+# local Claude tooling
+.claude/

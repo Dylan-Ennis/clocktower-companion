@@ -1,0 +1,97 @@
+// End-to-end HTTP smoke test. Start `npm run dev` (no DATABASE_URL → in-memory DB), then:
+//   npx tsx scripts/smoke.ts [baseUrl]
+// Plays a 5-player lobby through to the role reveal, with one cookie jar per "phone".
+import { charactersForScript } from '../src/lib/characters';
+
+const base = process.argv[2] ?? 'http://localhost:3000';
+
+class Phone {
+  private cookies = new Map<string, string>();
+  constructor(public name: string) {}
+  async call(method: string, path: string, body?: unknown) {
+    const res = await fetch(base + path, {
+      method,
+      headers: {
+        'content-type': 'application/json',
+        cookie: [...this.cookies].map(([k, v]) => `${k}=${v}`).join('; '),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    for (const c of res.headers.getSetCookie()) {
+      const [pair] = c.split(';');
+      const eq = pair.indexOf('=');
+      this.cookies.set(pair.slice(0, eq), pair.slice(eq + 1));
+    }
+    const data = await res.json();
+    if (res.headers.get('cache-control') !== 'no-store') throw new Error(`${path} is cacheable`);
+    return { status: res.status, data };
+  }
+}
+
+function assert(cond: unknown, msg: string): asserts cond {
+  if (!cond) throw new Error(`FAIL: ${msg}`);
+  console.log(`ok - ${msg}`);
+}
+
+const names = charactersForScript('trouble-brewing').map(c => c.name.toLowerCase());
+const leaksCharacter = (v: unknown) => names.some(n => JSON.stringify(v).toLowerCase().includes(n));
+
+async function main() {
+  const st = new Phone('ST');
+  const group = await st.call('POST', '/api/groups', { name: 'Smoke Test Group' });
+  assert(group.status === 201, 'group created');
+  const game = await st.call('POST', '/api/games', { groupCode: group.data.groupCode, playerCount: 5, storyteller: { newName: 'Storyteller' }, isPractice: true });
+  assert(game.status === 201, 'game created');
+  const { gameId, roomCode } = game.data;
+
+  const outsider = new Phone('stranger');
+  assert((await outsider.call('GET', `/api/games/${gameId}/st`)).status === 403, 'a stranger cannot open the grimoire');
+
+  const phones = ['Anna', 'Ben', 'Cara', 'Dev', 'Eli'].map(n => new Phone(n));
+  for (const p of phones) {
+    const r = await p.call('POST', '/api/join', { roomCode: roomCode.toLowerCase(), player: { newName: p.name } });
+    assert(r.status === 200, `${p.name} joined`);
+  }
+  const dup = await new Phone('Anna2').call('POST', '/api/join', { roomCode, player: { newName: 'anna' } });
+  assert(dup.status === 409 && dup.data.error === 'NAME_TAKEN', 'duplicate name refused');
+  const suggestions = await new Phone('x').call('GET', `/api/groups/${group.data.groupCode}/players?q=an`);
+  assert(suggestions.data.players.some((p: { displayName: string }) => p.displayName === 'Anna'), 'name suggestions work');
+
+  for (const p of phones) {
+    const me = await p.call('GET', `/api/games/${gameId}/me`);
+    assert(me.data.screen === 'lobby', `${p.name} sees the lobby`);
+  }
+
+  const view = await st.call('GET', `/api/games/${gameId}/st`);
+  const seatIds = view.data.seats.map((s: { id: string }) => s.id);
+  assert((await st.call('POST', `/api/games/${gameId}/st/seats`, { seatIds: [...seatIds].reverse() })).status === 200, 'seats reordered');
+  const draw = await st.call('POST', `/api/games/${gameId}/st/draw`);
+  assert(draw.data.assignments.length === 5, 'draw suggested 5 characters');
+
+  const bad = await st.call('POST', `/api/games/${gameId}/st/setup`, { assignments: draw.data.assignments.slice(0, 4), bluffs: [], drunkShownCharacterId: null, redHerringSeatId: null });
+  assert(bad.status === 409 && bad.data.error === 'INVALID_SETUP', 'invalid setup refused with reasons');
+
+  const assignments = seatIds.map((seatId: string, i: number) => ({ seatId, characterId: ['chef', 'empath', 'monk', 'poisoner', 'imp'][i] }));
+  assert((await st.call('POST', `/api/games/${gameId}/st/setup`, { assignments, bluffs: [], drunkShownCharacterId: null, redHerringSeatId: null })).status === 200, 'setup saved');
+  assert((await st.call('POST', `/api/games/${gameId}/st/start`)).status === 200, 'game started');
+
+  for (const p of phones) {
+    const me = await p.call('GET', `/api/games/${gameId}/me`);
+    assert(me.data.screen === 'reveal_ready' && !leaksCharacter(me.data), `${p.name} sees Tap to reveal, with no role in the response`);
+    const first = await p.call('POST', `/api/games/${gameId}/reveal`);
+    assert(first.data.card?.characterName, `${p.name} reveals their role once`);
+    const second = await p.call('POST', `/api/games/${gameId}/reveal`);
+    assert(second.data.card === null, `${p.name} cannot reveal it again`);
+    const after = await p.call('GET', `/api/games/${gameId}/me`);
+    assert(after.data.screen === 'waiting' && !leaksCharacter(after.data), `${p.name} is back to the shared waiting screen`);
+  }
+
+  const late = await new Phone('Late').call('POST', '/api/join', { roomCode, player: { newName: 'Late' } });
+  assert(late.status === 404 || late.data.error === 'GAME_NOT_IN_LOBBY', 'joining after the start is refused');
+  console.log('\nSMOKE PASSED');
+}
+
+main().catch(err => {
+  console.error(err);
+  process.exit(1);
+});

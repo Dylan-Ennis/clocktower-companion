@@ -1,0 +1,103 @@
+import { AppError, httpStatus } from '@/server/errors';
+
+const THIRTY_DAYS = 60 * 60 * 24 * 30;
+
+/** JSON response that browsers and proxies must never cache. */
+export function json(data: unknown, init: ResponseInit = {}): Response {
+  const headers = new Headers(init.headers);
+  headers.set('cache-control', 'no-store');
+  headers.set('content-type', 'application/json');
+  return new Response(JSON.stringify(data), { ...init, headers });
+}
+
+/** Runs a route body; expected errors become their status, anything else a bare 500. */
+export async function handle(fn: () => Promise<Response>): Promise<Response> {
+  try {
+    return await fn();
+  } catch (err) {
+    if (err instanceof AppError) {
+      return json({ error: err.code, message: err.message, details: err.details }, { status: httpStatus(err.code) });
+    }
+    console.error('[api] unexpected error', err);
+    return json({ error: 'INTERNAL' }, { status: 500 });
+  }
+}
+
+export async function readJson<T>(req: Request, parse: (value: unknown) => T): Promise<T> {
+  let value: unknown;
+  try {
+    value = await req.json();
+  } catch {
+    throw new AppError('BAD_REQUEST', 'Expected a JSON body');
+  }
+  try {
+    return parse(value);
+  } catch (err) {
+    if (err instanceof AppError) throw err;
+    throw new AppError('BAD_REQUEST', err instanceof Error ? err.message : 'Invalid request');
+  }
+}
+
+export const cookieNames = {
+  seat: (gameId: string) => `cc_seat_${gameId}`,
+  st: (gameId: string) => `cc_st_${gameId}`,
+  admin: (groupId: string) => `cc_admin_${groupId}`,
+};
+
+export function setAuthCookie(res: Response, name: string, value: string): Response {
+  const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+  res.headers.append('set-cookie', `${name}=${value}; Path=/; Max-Age=${THIRTY_DAYS}; HttpOnly; SameSite=Lax${secure}`);
+  return res;
+}
+
+export function readCookie(req: Request, name: string): string | undefined {
+  const header = req.headers.get('cookie');
+  if (!header) return undefined;
+  for (const part of header.split(';')) {
+    const eq = part.indexOf('=');
+    if (eq > 0 && part.slice(0, eq).trim() === name) return part.slice(eq + 1).trim();
+  }
+  return undefined;
+}
+
+// ---------------------------------------------------------------- tiny body validators
+
+type Obj = Record<string, unknown>;
+
+export function obj(v: unknown): Obj {
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) throw new AppError('BAD_REQUEST', 'Expected an object');
+  return v as Obj;
+}
+export function str(o: Obj, key: string, max = 200): string {
+  const v = o[key];
+  if (typeof v !== 'string' || v.length > max) throw new AppError('BAD_REQUEST', `${key} must be a string`);
+  return v;
+}
+export function optStr(o: Obj, key: string, max = 200): string | null {
+  return o[key] === undefined || o[key] === null ? null : str(o, key, max);
+}
+export function int(o: Obj, key: string): number {
+  const v = o[key];
+  if (typeof v !== 'number' || !Number.isInteger(v)) throw new AppError('BAD_REQUEST', `${key} must be a whole number`);
+  return v;
+}
+export function bool(o: Obj, key: string): boolean {
+  const v = o[key];
+  if (v === undefined) return false;
+  if (typeof v !== 'boolean') throw new AppError('BAD_REQUEST', `${key} must be true or false`);
+  return v;
+}
+export function strArray(o: Obj, key: string, maxItems = 30): string[] {
+  const v = o[key];
+  if (!Array.isArray(v) || v.length > maxItems || v.some(x => typeof x !== 'string' || x.length > 200)) {
+    throw new AppError('BAD_REQUEST', `${key} must be a list of strings`);
+  }
+  return v as string[];
+}
+/** `{ playerId }` or `{ newName }`. */
+export function playerChoice(v: unknown): { playerId: string } | { newName: string } {
+  const o = obj(v);
+  if (typeof o.playerId === 'string') return { playerId: o.playerId };
+  if (typeof o.newName === 'string') return { newName: o.newName };
+  throw new AppError('BAD_REQUEST', 'Pick a name or type a new one');
+}
