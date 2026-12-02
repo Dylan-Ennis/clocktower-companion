@@ -1,0 +1,48 @@
+export type Team = 'townsfolk' | 'outsider' | 'minion' | 'demon' | 'traveller';
+export type Alignment = 'good' | 'evil';
+export type ActionType =
+  | 'choose_one_player'
+  | 'choose_two_players'
+  | 'info_only'
+  | 'on_death'
+  | 'see_grimoire'
+  | 'receive_only'
+  | 'day_ability'
+  | 'none';
+export type Wake = 'dusk' | 'triggered';
+export type Trigger = 'died_tonight';
+export type SpecialStepKind = 'dusk' | 'minion_info' | 'demon_info' | 'dawn';
+
+export interface Character {
+  id: string;
+  name: string;
+  team: Team;
+  defaultAlignment: Alignment;
+  edition: 'tb';
+  firstNightOrder: number | null;
+  otherNightOrder: number | null;
+  actionType: ActionType;
+  canTargetSelf: boolean;
+  promptTitle: string | null;
+  wake: Wake;
+  trigger: Trigger | null;
+  /** Short summary in our own words (not official card text). */
+  abilityText: string;
+  /** Storyteller hints shown on the night checklist. */
+  hints: string[];
+}
+
+export interface SpecialStep {
+  kind: SpecialStepKind;
+  order: number;
+  minPlayers: number | null;
+}
+
+export interface ScriptData {
+  id: 'trouble-brewing';
+  name: string;
+  isOfficial: boolean;
+  characterIds: string[];
+  firstNight: SpecialStep[];
+  otherNights: SpecialStep[];
+}

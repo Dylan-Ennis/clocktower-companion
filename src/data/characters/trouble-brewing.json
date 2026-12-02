@@ -1,0 +1,440 @@
+{
+  "script": {
+    "id": "trouble-brewing",
+    "name": "Trouble Brewing",
+    "isOfficial": true,
+    "characterIds": [
+      "washerwoman",
+      "librarian",
+      "investigator",
+      "chef",
+      "empath",
+      "fortuneteller",
+      "undertaker",
+      "monk",
+      "ravenkeeper",
+      "virgin",
+      "slayer",
+      "soldier",
+      "mayor",
+      "butler",
+      "drunk",
+      "recluse",
+      "saint",
+      "poisoner",
+      "spy",
+      "scarletwoman",
+      "baron",
+      "imp"
+    ],
+    "firstNight": [
+      {
+        "kind": "dusk",
+        "order": 1,
+        "minPlayers": null
+      },
+      {
+        "kind": "minion_info",
+        "order": 2,
+        "minPlayers": 7
+      },
+      {
+        "kind": "demon_info",
+        "order": 3,
+        "minPlayers": 7
+      },
+      {
+        "kind": "dawn",
+        "order": 13,
+        "minPlayers": null
+      }
+    ],
+    "otherNights": [
+      {
+        "kind": "dusk",
+        "order": 1,
+        "minPlayers": null
+      },
+      {
+        "kind": "dawn",
+        "order": 12,
+        "minPlayers": null
+      }
+    ]
+  },
+  "characters": [
+    {
+      "id": "washerwoman",
+      "name": "Washerwoman",
+      "team": "townsfolk",
+      "defaultAlignment": "good",
+      "edition": "tb",
+      "firstNightOrder": 5,
+      "otherNightOrder": null,
+      "actionType": "info_only",
+      "canTargetSelf": true,
+      "promptTitle": null,
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "Starts knowing that one of two shown players is a particular Townsfolk.",
+      "hints": []
+    },
+    {
+      "id": "librarian",
+      "name": "Librarian",
+      "team": "townsfolk",
+      "defaultAlignment": "good",
+      "edition": "tb",
+      "firstNightOrder": 6,
+      "otherNightOrder": null,
+      "actionType": "info_only",
+      "canTargetSelf": true,
+      "promptTitle": null,
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "Starts knowing that one of two shown players is a particular Outsider, or that none are in play.",
+      "hints": []
+    },
+    {
+      "id": "investigator",
+      "name": "Investigator",
+      "team": "townsfolk",
+      "defaultAlignment": "good",
+      "edition": "tb",
+      "firstNightOrder": 7,
+      "otherNightOrder": null,
+      "actionType": "info_only",
+      "canTargetSelf": true,
+      "promptTitle": null,
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "Starts knowing that one of two shown players is a particular Minion.",
+      "hints": []
+    },
+    {
+      "id": "chef",
+      "name": "Chef",
+      "team": "townsfolk",
+      "defaultAlignment": "good",
+      "edition": "tb",
+      "firstNightOrder": 8,
+      "otherNightOrder": null,
+      "actionType": "info_only",
+      "canTargetSelf": true,
+      "promptTitle": null,
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "Starts knowing how many pairs of evil players sit next to each other.",
+      "hints": []
+    },
+    {
+      "id": "empath",
+      "name": "Empath",
+      "team": "townsfolk",
+      "defaultAlignment": "good",
+      "edition": "tb",
+      "firstNightOrder": 9,
+      "otherNightOrder": 7,
+      "actionType": "info_only",
+      "canTargetSelf": true,
+      "promptTitle": null,
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "Each night, learns how many of their two closest living neighbours are evil.",
+      "hints": [
+        "The Imp's kill is resolved before the Empath, Fortune Teller, and Undertaker, so their info reflects who is alive at dawn. The Ravenkeeper only wakes if the kill landed on them."
+      ]
+    },
+    {
+      "id": "fortuneteller",
+      "name": "Fortune Teller",
+      "team": "townsfolk",
+      "defaultAlignment": "good",
+      "edition": "tb",
+      "firstNightOrder": 10,
+      "otherNightOrder": 8,
+      "actionType": "choose_two_players",
+      "canTargetSelf": true,
+      "promptTitle": "Choose two players",
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "Each night, picks two players and learns if either is the Demon. One good player always reads as the Demon.",
+      "hints": [
+        "The Imp's kill is resolved before the Empath, Fortune Teller, and Undertaker, so their info reflects who is alive at dawn. The Ravenkeeper only wakes if the kill landed on them."
+      ]
+    },
+    {
+      "id": "undertaker",
+      "name": "Undertaker",
+      "team": "townsfolk",
+      "defaultAlignment": "good",
+      "edition": "tb",
+      "firstNightOrder": null,
+      "otherNightOrder": 9,
+      "actionType": "info_only",
+      "canTargetSelf": true,
+      "promptTitle": null,
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "Each night after an execution, learns the executed player's character.",
+      "hints": [
+        "The Imp's kill is resolved before the Empath, Fortune Teller, and Undertaker, so their info reflects who is alive at dawn. The Ravenkeeper only wakes if the kill landed on them."
+      ]
+    },
+    {
+      "id": "monk",
+      "name": "Monk",
+      "team": "townsfolk",
+      "defaultAlignment": "good",
+      "edition": "tb",
+      "firstNightOrder": null,
+      "otherNightOrder": 3,
+      "actionType": "choose_one_player",
+      "canTargetSelf": false,
+      "promptTitle": "Choose a player to protect",
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "Each night after the first, protects another player from the Demon.",
+      "hints": [
+        "The Monk acts before the Imp, so protection is in place before the kill."
+      ]
+    },
+    {
+      "id": "ravenkeeper",
+      "name": "Ravenkeeper",
+      "team": "townsfolk",
+      "defaultAlignment": "good",
+      "edition": "tb",
+      "firstNightOrder": null,
+      "otherNightOrder": 6,
+      "actionType": "on_death",
+      "canTargetSelf": true,
+      "promptTitle": "You died tonight. Choose a player to learn their character.",
+      "wake": "triggered",
+      "trigger": "died_tonight",
+      "abilityText": "If killed at night, picks a player and learns that player's character.",
+      "hints": [
+        "The Imp's kill is resolved before the Empath, Fortune Teller, and Undertaker, so their info reflects who is alive at dawn. The Ravenkeeper only wakes if the kill landed on them."
+      ]
+    },
+    {
+      "id": "virgin",
+      "name": "Virgin",
+      "team": "townsfolk",
+      "defaultAlignment": "good",
+      "edition": "tb",
+      "firstNightOrder": null,
+      "otherNightOrder": null,
+      "actionType": "day_ability",
+      "canTargetSelf": true,
+      "promptTitle": null,
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "The first time they are nominated, a Townsfolk nominator is executed at once.",
+      "hints": [
+        "Poison lasts through the next day (so a poisoned Slayer's shot or Virgin's ability can fail too) and ends at the next dusk."
+      ]
+    },
+    {
+      "id": "slayer",
+      "name": "Slayer",
+      "team": "townsfolk",
+      "defaultAlignment": "good",
+      "edition": "tb",
+      "firstNightOrder": null,
+      "otherNightOrder": null,
+      "actionType": "day_ability",
+      "canTargetSelf": true,
+      "promptTitle": null,
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "Once per game during the day, publicly picks a player; if that player is the Demon, they die.",
+      "hints": [
+        "Poison lasts through the next day (so a poisoned Slayer's shot or Virgin's ability can fail too) and ends at the next dusk."
+      ]
+    },
+    {
+      "id": "soldier",
+      "name": "Soldier",
+      "team": "townsfolk",
+      "defaultAlignment": "good",
+      "edition": "tb",
+      "firstNightOrder": null,
+      "otherNightOrder": null,
+      "actionType": "none",
+      "canTargetSelf": true,
+      "promptTitle": null,
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "Cannot be killed by the Demon.",
+      "hints": []
+    },
+    {
+      "id": "mayor",
+      "name": "Mayor",
+      "team": "townsfolk",
+      "defaultAlignment": "good",
+      "edition": "tb",
+      "firstNightOrder": null,
+      "otherNightOrder": null,
+      "actionType": "none",
+      "canTargetSelf": true,
+      "promptTitle": null,
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "With three alive and no execution, good wins. If killed at night, someone else might die instead.",
+      "hints": []
+    },
+    {
+      "id": "butler",
+      "name": "Butler",
+      "team": "outsider",
+      "defaultAlignment": "good",
+      "edition": "tb",
+      "firstNightOrder": 11,
+      "otherNightOrder": 10,
+      "actionType": "choose_one_player",
+      "canTargetSelf": false,
+      "promptTitle": "Choose your Master",
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "Each night, picks a Master; may only vote when their Master votes too.",
+      "hints": []
+    },
+    {
+      "id": "drunk",
+      "name": "Drunk",
+      "team": "outsider",
+      "defaultAlignment": "good",
+      "edition": "tb",
+      "firstNightOrder": null,
+      "otherNightOrder": null,
+      "actionType": "none",
+      "canTargetSelf": true,
+      "promptTitle": null,
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "Thinks they are a Townsfolk, but their ability never works.",
+      "hints": [
+        "The Drunk believes they are a Townsfolk and gets that Townsfolk's form, but their ability never works. The ST can give them any info."
+      ]
+    },
+    {
+      "id": "recluse",
+      "name": "Recluse",
+      "team": "outsider",
+      "defaultAlignment": "good",
+      "edition": "tb",
+      "firstNightOrder": null,
+      "otherNightOrder": null,
+      "actionType": "none",
+      "canTargetSelf": true,
+      "promptTitle": null,
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "May register as evil, or as a Minion or Demon, even when dead.",
+      "hints": []
+    },
+    {
+      "id": "saint",
+      "name": "Saint",
+      "team": "outsider",
+      "defaultAlignment": "good",
+      "edition": "tb",
+      "firstNightOrder": null,
+      "otherNightOrder": null,
+      "actionType": "none",
+      "canTargetSelf": true,
+      "promptTitle": null,
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "If executed, their team loses.",
+      "hints": []
+    },
+    {
+      "id": "poisoner",
+      "name": "Poisoner",
+      "team": "minion",
+      "defaultAlignment": "evil",
+      "edition": "tb",
+      "firstNightOrder": 4,
+      "otherNightOrder": 2,
+      "actionType": "choose_one_player",
+      "canTargetSelf": true,
+      "promptTitle": "Choose a player to poison",
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "Each night, poisons a player until the next dusk.",
+      "hints": [
+        "The Poisoner goes first, so whoever they poison gets no working ability tonight (wrong or no info, Monk protection fails, Imp kill fails if the Imp is poisoned).",
+        "Poison lasts through the next day (so a poisoned Slayer's shot or Virgin's ability can fail too) and ends at the next dusk."
+      ]
+    },
+    {
+      "id": "spy",
+      "name": "Spy",
+      "team": "minion",
+      "defaultAlignment": "evil",
+      "edition": "tb",
+      "firstNightOrder": 12,
+      "otherNightOrder": 11,
+      "actionType": "see_grimoire",
+      "canTargetSelf": true,
+      "promptTitle": null,
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "Sees the grimoire each night. May register as good, or as a Townsfolk or Outsider.",
+      "hints": []
+    },
+    {
+      "id": "scarletwoman",
+      "name": "Scarlet Woman",
+      "team": "minion",
+      "defaultAlignment": "evil",
+      "edition": "tb",
+      "firstNightOrder": null,
+      "otherNightOrder": 4,
+      "actionType": "none",
+      "canTargetSelf": true,
+      "promptTitle": null,
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "If five or more are alive and the Demon dies, becomes the Demon.",
+      "hints": []
+    },
+    {
+      "id": "baron",
+      "name": "Baron",
+      "team": "minion",
+      "defaultAlignment": "evil",
+      "edition": "tb",
+      "firstNightOrder": null,
+      "otherNightOrder": null,
+      "actionType": "none",
+      "canTargetSelf": true,
+      "promptTitle": null,
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "Adds two extra Outsiders to the game during setup.",
+      "hints": []
+    },
+    {
+      "id": "imp",
+      "name": "Imp",
+      "team": "demon",
+      "defaultAlignment": "evil",
+      "edition": "tb",
+      "firstNightOrder": null,
+      "otherNightOrder": 5,
+      "actionType": "choose_one_player",
+      "canTargetSelf": true,
+      "promptTitle": "Choose a player to kill",
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "Each night after the first, kills a player. If it kills itself, a Minion becomes the Imp.",
+      "hints": [
+        "A kill can fail: the target was protected by the Monk, is the Soldier, or the Imp was poisoned. If the Imp targets the Mayor, the ST may choose a different player to die instead."
+      ]
+    }
+  ]
+}
