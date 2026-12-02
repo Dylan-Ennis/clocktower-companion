@@ -11,11 +11,13 @@ import { Card, ErrorText, Sigil } from '@/components/ui';
 import { api, ApiError } from '@/lib/client/api';
 import { useDoorbell } from '@/lib/client/useDoorbell';
 
+type Life = { dead: boolean; ghostVoteUsed: boolean };
 type PhoneView = { channelKey: string } & (
   | { screen: 'lobby'; displayName: string; seatNumber: number }
-  | { screen: 'reveal_ready'; displayName: string }
-  | { screen: 'prompt_ready'; displayName: string }
-  | { screen: 'waiting'; displayName: string }
+  | { screen: 'reveal_ready'; displayName: string; life: Life }
+  | { screen: 'prompt_ready'; displayName: string; life: Life }
+  | { screen: 'waiting'; displayName: string; life: Life }
+  | { screen: 'ended'; displayName: string; winningTeam: 'good' | 'evil' }
 );
 
 const POLL_MS = 4000;
@@ -153,9 +155,27 @@ export function PlayerPhone() {
     );
   }
 
+  if (view.screen === 'ended') {
+    const good = view.winningTeam === 'good';
+    return (
+      <div className="rise flex flex-1 flex-col items-center justify-between text-center">
+        <p className="font-display text-sm uppercase tracking-[0.25em] text-mist">{view.displayName}</p>
+        <div className="flex flex-col items-center">
+          <Sigil size={130} />
+          <h1 className="mt-6 text-2xl">Game over</h1>
+          <p className={`mt-3 font-display text-3xl tracking-wider ${good ? 'text-azure' : 'text-blood-bright'}`}>
+            {good ? 'Good wins' : 'Evil wins'}
+          </p>
+        </div>
+        <Link href="/" className="inline-flex min-h-12 items-center px-3 text-mist underline-offset-4 hover:underline">Home</Link>
+      </div>
+    );
+  }
+
   return (
     <>
       <SharedScreen
+        life={view.life}
         name={view.displayName}
         onReveal={view.screen === 'reveal_ready' ? reveal : view.screen === 'prompt_ready' ? showPrompt : undefined}
         busy={busy}

@@ -6,10 +6,21 @@ import { Button, Sigil } from '@/components/ui';
  * The one screen every phone shows between private moments. "Waiting" and "Tap to reveal"
  * share this exact layout, so a glance at someone's phone tells you nothing about their role.
  */
-export function SharedScreen({ name, onReveal, busy }: { name: string; onReveal?: () => void; busy?: boolean }) {
+export function SharedScreen({ name, onReveal, busy, life }: {
+  name: string;
+  onReveal?: () => void;
+  busy?: boolean;
+  /** Death is public, so a dead player's phone says so (and whether their ghost vote is used). */
+  life?: { dead: boolean; ghostVoteUsed: boolean } | null;
+}) {
   return (
     <div className="flex flex-1 flex-col items-center justify-between text-center">
-      <p className="font-display text-sm uppercase tracking-[0.25em] text-mist">{name}</p>
+      <div>
+        <p className="font-display text-sm uppercase tracking-[0.25em] text-mist">{name}</p>
+        <p className="mt-1 min-h-6 text-sm text-blood-bright">
+          {life?.dead ? `You are dead · ghost vote ${life.ghostVoteUsed ? 'used' : 'ready'}` : ''}
+        </p>
+      </div>
       <div className="flex flex-col items-center">
         <Sigil size={150} />
         <p className="mt-8 min-h-8 text-xl text-parchment">
