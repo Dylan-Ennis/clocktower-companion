@@ -7,7 +7,7 @@ import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, v
 import { CSS } from '@dnd-kit/utilities';
 import type { StSeat } from './types';
 
-function SeatRow({ seat, onRelease }: { seat: StSeat; onRelease: (seat: StSeat) => void }) {
+function SeatRow({ seat, onRelease, onRemove }: { seat: StSeat; onRelease: (seat: StSeat) => void; onRemove: (seat: StSeat) => void }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: seat.id });
   return (
     <li
@@ -28,17 +28,22 @@ function SeatRow({ seat, onRelease }: { seat: StSeat; onRelease: (seat: StSeat) 
       {seat.released ? (
         <span className="text-sm text-ember">released</span>
       ) : (
-        <button onClick={() => onRelease(seat)} className="min-h-12 rounded-lg px-3 text-sm text-mist hover:text-parchment">Release</button>
+        <>
+          <button onClick={() => onRelease(seat)} className="min-h-12 rounded-lg px-3 text-sm text-mist hover:text-parchment">Release</button>
+          <button onClick={() => onRemove(seat)} className="min-h-12 rounded-lg px-3 text-sm text-mist hover:text-blood-bright">Remove</button>
+        </>
       )}
     </li>
   );
 }
 
 /** Drag players into clockwise seat order (seat 1 first). */
-export function SeatOrder({ seats, onReorder, onRelease }: {
+export function SeatOrder({ seats, onReorder, onRelease, onRemove }: {
   seats: StSeat[];
   onReorder: (seatIds: string[]) => void;
   onRelease: (seat: StSeat) => void;
+  /** Takes a mistaken join out of the lobby altogether. */
+  onRemove: (seat: StSeat) => void;
 }) {
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
@@ -54,7 +59,7 @@ export function SeatOrder({ seats, onReorder, onRelease }: {
     <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
       <SortableContext items={seats.map(s => s.id)} strategy={verticalListSortingStrategy}>
         <ol className="flex flex-col gap-2">
-          {seats.map(s => <SeatRow key={s.id} seat={s} onRelease={onRelease} />)}
+          {seats.map(s => <SeatRow key={s.id} seat={s} onRelease={onRelease} onRemove={onRemove} />)}
         </ol>
       </SortableContext>
     </DndContext>

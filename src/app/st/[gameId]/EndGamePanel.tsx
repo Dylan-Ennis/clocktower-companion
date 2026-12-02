@@ -20,6 +20,8 @@ export const REASON_LABEL: Record<WinReason, string> = {
 /** The suggested result (never automatic), and ending the game. */
 export function EndGamePanel({ view, act }: { view: StView; act: Act }) {
   const { end } = view;
+  // Kept here so a changed suggestion (which resets the form) never loses what was typed.
+  const [notes, setNotes] = useState('');
   if (end.result) {
     const good = end.result.team === 'good';
     return (
@@ -31,15 +33,14 @@ export function EndGamePanel({ view, act }: { view: StView; act: Act }) {
       </Card>
     );
   }
-  return <EndForm key={JSON.stringify(end.suggestion)} view={view} act={act} />;
+  return <EndForm key={JSON.stringify(end.suggestion)} view={view} act={act} notes={notes} setNotes={setNotes} />;
 }
 
-function EndForm({ view, act }: { view: StView; act: Act }) {
+function EndForm({ view, act, notes, setNotes }: { view: StView; act: Act; notes: string; setNotes: (n: string) => void }) {
   const { suggestion, mayorHint } = view.end;
   const [open, setOpen] = useState(false);
   const [team, setTeam] = useState<'good' | 'evil'>(suggestion?.team ?? 'good');
   const [reason, setReason] = useState<WinReason>(suggestion?.reason ?? 'other');
-  const [notes, setNotes] = useState('');
   const end = () => {
     if (!window.confirm(`End the game: ${team === 'good' ? 'Good' : 'Evil'} wins?`)) return;
     act(() => api(`/api/games/${view.game.id}/st/end`, { method: 'POST', body: { winningTeam: team, winReason: reason, notes: notes.trim() || null } }));

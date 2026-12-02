@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Button, Card, ErrorText, Select, Sigil, teamLabel, teamStyle } from '@/components/ui';
 import { api, ApiError, storage } from '@/lib/client/api';
 import { useDoorbell } from '@/lib/client/useDoorbell';
@@ -21,12 +21,18 @@ export function StGame() {
   const [view, setView] = useState<StView | null>(null);
   const [forbidden, setForbidden] = useState(false);
   const [error, setError] = useState('');
+  // Two failed refreshes in a row means the connection is gone: say so until one works.
+  const failures = useRef(0);
+  const [offline, setOffline] = useState(false);
 
   const refresh = useCallback(async () => {
     try {
       setView(await api<StView>(`/api/games/${gameId}/st`));
+      failures.current = 0;
+      setOffline(false);
     } catch (err) {
       if (err instanceof ApiError && (err.status === 403 || err.status === 404)) setForbidden(true);
+      else if (++failures.current >= 2) setOffline(true);
     }
   }, [gameId]);
 
@@ -86,6 +92,11 @@ export function StGame() {
         </div>
       </header>
 
+      {offline && (
+        <p role="status" className="rounded-lg border border-ember/60 bg-ember/15 px-3 py-2 text-parchment">
+          Connection lost — retrying…
+        </p>
+      )}
       <ErrorText>{error}</ErrorText>
 
       {preGame ? (
@@ -103,6 +114,11 @@ export function StGame() {
                 onRelease={seat => {
                   if (window.confirm(`Release ${seat.displayName}'s seat? They can rejoin from any phone.`)) {
                     act(() => api(`/api/games/${gameId}/st/seats?seatId=${seat.id}`, { method: 'DELETE' }));
+                  }
+                }}
+                onRemove={seat => {
+                  if (window.confirm(`Remove ${seat.displayName} from this game? Use this for a mistaken join.`)) {
+                    act(() => api(`/api/games/${gameId}/st/seats?seatId=${seat.id}&remove=1`, { method: 'DELETE' }));
                   }
                 }}
               />

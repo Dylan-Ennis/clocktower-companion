@@ -35,15 +35,19 @@ export function InfoBox({ row, view, act, post }: { row: NightRowCharacter; view
       </p>
     );
   }
-  return <InfoForm key={JSON.stringify(start)} row={row} start={start} view={view} act={act} post={post} />;
+  // Keyed on what was sent only, so a fresh suggestion (picks arriving) never wipes unsent edits.
+  return <InfoForm key={JSON.stringify(info.sent?.draft ?? null)} row={row} start={start} view={view} act={act} post={post} />;
 }
 
 function InfoForm({ row, start, view, act, post }: { row: NightRowCharacter; start: InfoDraft; view: StView; act: Act; post: Post }) {
   const info = row.info!;
-  const [draft, setDraft] = useState<InfoDraft>(start);
+  const [edited, setDraft] = useState<InfoDraft | null>(null);
+  const draft = edited ?? start;
   // Ticked for one exact answer: editing the answer clears it.
   const [countedFor, setCountedFor] = useState<string | null>(null);
   const kind = info.kind;
+  const notMe = view.seats.filter(s => s.id !== row.seatId);
+  const others: [string, string] = [notMe[0]?.id ?? '', notMe[1]?.id ?? ''];
   const ctx = previewContext(view, row.seatId, row.submission?.targetSeatIds ?? []);
   const preview = renderInfo(kind, draft, ctx);
   // The Undertaker's executed player isn't in this view, so the server's flag covers them.
@@ -78,7 +82,7 @@ function InfoForm({ row, start, view, act, post }: { row: NightRowCharacter; sta
         <label className="mt-2 flex min-h-12 items-center gap-2 text-sm">
           <input type="checkbox" className="h-5 w-5 accent-gold" checked={draft.type === 'number'}
             onChange={e => setDraft(e.target.checked ? { type: 'number', number: 0 }
-              : { type: 'two_players_one_character', playerSeatIds: [view.seats[0].id, view.seats[1].id], characterId: view.characters.find(c => c.team === 'outsider')!.id })} />
+              : { type: 'two_players_one_character', playerSeatIds: others, characterId: view.characters.find(c => c.team === 'outsider')!.id })} />
           No Outsiders in play
         </label>
       )}

@@ -66,7 +66,15 @@ export function JoinFlow() {
       storage.set(IDENTITY_KEY, { groupId: room.groupId, playerId: r.player.id, displayName: r.player.displayName } satisfies Identity);
       router.replace(`/play/${r.gameId}`);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Could not join. Try again.');
+      // "Playing as X?" for a name that no longer exists (merged away): forget it and ask again.
+      if ('playerId' in player && player.playerId === identity?.playerId && err instanceof ApiError && (err.status === 404 || err.code === 'BAD_REQUEST')) {
+        storage.remove(IDENTITY_KEY);
+        setIdentity(null);
+        setStep('name');
+        setError("That name isn't in this group any more. Type your name.");
+      } else {
+        setError(err instanceof ApiError ? err.message : 'Could not join. Try again.');
+      }
       setBusy(false);
     }
   }

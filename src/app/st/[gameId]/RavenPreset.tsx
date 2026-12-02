@@ -34,7 +34,8 @@ function PresetForm({ row, view, act, post }: { row: NightRowCharacter; view: St
   const saved = raven.preset;
   const holderOf = (characterId: string) => view.seats.find(s => s.currentCharacterId === characterId)?.id ?? null;
   const [main, setMain] = useState(saved?.default ?? 'correct');
-  const fakeHolder = main !== 'correct' ? holderOf(main) : null;
+  // A Spy or Recluse fake is decided by their own rows, so it needs no backup line.
+  const fakeHolder = main !== 'correct' && main !== 'spy' && main !== 'recluse' ? holderOf(main) : null;
   const [backup, setBackup] = useState(() => (saved && fakeHolder ? (saved.bySeat[fakeHolder] ?? '') : ''));
   const [spyShow, setSpyShow] = useState(() => (raven.spySeatId && saved?.bySeat[raven.spySeatId]) || 'spy');
   const [recluseShow, setRecluseShow] = useState(() => (raven.recluseSeatId && saved?.bySeat[raven.recluseSeatId]) || 'recluse');

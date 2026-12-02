@@ -72,6 +72,7 @@ export function StatsPage() {
 
   return (
     <div className="rise flex flex-col gap-5">
+      <title>{`${stats.group.name} · Stats`}</title>
       <header className="flex flex-wrap items-end justify-between gap-3 border-b border-gold/20 pb-4">
         <div>
           <p className="font-display text-xs uppercase tracking-[0.3em] text-mist">Stats</p>

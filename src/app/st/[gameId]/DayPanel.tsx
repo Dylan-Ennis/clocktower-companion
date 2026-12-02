@@ -75,6 +75,19 @@ export function DayPanel({ view, act }: { view: StView; act: Act }) {
 
       <SlayerBox view={view} day={day} daySeats={daySeats} swFor={swFor} nameOf={nameOf}
         onShoot={body => act(() => post('slayer', body))} />
+      {day.shotsToday.length > 0 && (
+        <ul className="mt-2 flex flex-col">
+          {day.shotsToday.map(s => (
+            <li key={s.abilityId} className="flex items-center justify-between gap-2">
+              <span>{nameOf(s.shooterSeatId)} shot {nameOf(s.targetSeatId)} <span className="text-mist">{s.hit ? '(hit)' : '(miss)'}</span></span>
+              <button className="min-h-12 px-2 text-sm text-mist underline-offset-4 hover:text-parchment hover:underline"
+                onClick={() => { if (window.confirm('Undo this shot?')) act(() => post('slayer-undo', { abilityId: s.abilityId })); }}>
+                Undo
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
 
       <div className="mt-4 border-t border-gold/15 pt-3">
         <p className="font-display text-xs uppercase tracking-[0.2em] text-gold">Deaths today</p>
@@ -91,7 +104,8 @@ export function DayPanel({ view, act }: { view: StView; act: Act }) {
             ))}
           </ul>
         )}
-        <OtherDeath seats={alive} onDeath={id => act(() => post('death', { seatId: id }))} />
+        <OtherDeath seats={alive} swFor={swFor} nameOf={nameOf}
+          onDeath={(id, sw) => act(() => post('death', { seatId: id, scarletWomanTakesOver: sw }))} />
       </div>
     </Card>
   );
@@ -291,15 +305,26 @@ function SlayerBox({ view, day, daySeats, swFor, nameOf, onShoot }: {
   );
 }
 
-function OtherDeath({ seats, onDeath }: { seats: StView['seats']; onDeath: (seatId: string) => void }) {
+function OtherDeath({ seats, swFor, nameOf, onDeath }: {
+  seats: StView['seats']; swFor: (seatId: string) => string | null; nameOf: (id: string) => string;
+  onDeath: (seatId: string, scarletWomanTakesOver: boolean) => void;
+}) {
   const [who, setWho] = useState('');
+  const [sw, setSw] = useState(true);
+  const swSeatId = who ? swFor(who) : null;
   return (
     <div className="mt-2 grid gap-2 sm:grid-cols-[1fr_auto]">
       <Select aria-label="Mark a death" value={who} onChange={e => setWho(e.target.value)}>
         <option value="">Mark a death (other cause)…</option>
         {seats.map(s => <option key={s.id} value={s.id}>{s.displayName}</option>)}
       </Select>
-      <Button block={false} variant="ghost" disabled={!who} onClick={() => { onDeath(who); setWho(''); }}>Mark dead</Button>
+      <Button block={false} variant="ghost" disabled={!who} onClick={() => { onDeath(who, swSeatId !== null && sw); setWho(''); }}>Mark dead</Button>
+      {swSeatId && (
+        <label className="flex min-h-12 items-center gap-2 text-sm sm:col-span-2">
+          <input type="checkbox" className="h-5 w-5 accent-gold" checked={sw} onChange={e => setSw(e.target.checked)} />
+          The Scarlet Woman ({nameOf(swSeatId)}) becomes the Imp
+        </label>
+      )}
     </div>
   );
 }

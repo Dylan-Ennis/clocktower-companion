@@ -215,21 +215,26 @@ function KillBox({ row, nameOf, view, act, post }: {
     );
   }
   return (
-    <KillForm key={JSON.stringify(kill.suggestion)} suggestion={kill.suggestion} impSeatId={row.seatId} target={target} nameOf={nameOf} view={view}
+    <KillForm key={JSON.stringify(kill.suggestion)} suggestion={kill.suggestion} confirmed={kill.confirmed} impSeatId={row.seatId} target={target} nameOf={nameOf} view={view}
       onConfirm={body => act(async () => { await post('kill', body); setEditing(false); })} />
   );
 }
 
-function KillForm({ suggestion, impSeatId, target, nameOf, view, onConfirm }: {
+function KillForm({ suggestion, confirmed, impSeatId, target, nameOf, view, onConfirm }: {
+  confirmed: { outcome: KillOutcome; diedSeatId: string | null; newImpSeatId: string | null } | null;
   suggestion: KillSuggestion; impSeatId: string; target: string; nameOf: (id: string | null) => string; view: StView;
   onConfirm: (body: { outcome: KillOutcome; diedSeatId: string | null; newImpSeatId: string | null }) => void;
 }) {
-  const [outcome, setOutcome] = useState<KillOutcome>(suggestion.outcome);
-  const [redirect, setRedirect] = useState('');
-  const [newImp, setNewImp] = useState(suggestion.newImpSeatId ?? '');
+  // "Change" starts from what was confirmed; a first confirm starts from the suggestion.
+  const [outcome, setOutcome] = useState<KillOutcome>(confirmed?.outcome ?? suggestion.outcome);
+  const [redirect, setRedirect] = useState(confirmed?.outcome === 'mayor_redirect' ? (confirmed.diedSeatId ?? '') : '');
+  const [newImp, setNewImp] = useState(confirmed?.newImpSeatId ?? suggestion.newImpSeatId ?? '');
+  // A confirmed kill has already changed the seats (a death, a new Imp): keep those choices listed.
+  const listed = (s: StView['seats'][number]) => s.isAlive || s.id === confirmed?.diedSeatId || s.id === confirmed?.newImpSeatId;
   const starpass = outcome === 'kill_succeeded' && target === impSeatId;
   const team = (id: string | null) => view.characters.find(c => c.id === id)?.team;
-  const minions = view.seats.filter(s => s.id !== impSeatId && s.isAlive && (team(s.currentCharacterId) === 'minion' || s.id === suggestion.newImpSeatId));
+  const minions = view.seats.filter(s => s.id !== impSeatId && listed(s)
+    && (team(s.currentCharacterId) === 'minion' || s.id === suggestion.newImpSeatId || s.id === confirmed?.newImpSeatId));
   const diedSeatId = outcome === 'kill_succeeded' ? target : outcome === 'mayor_redirect' ? redirect || null : null;
   const ready = (outcome !== 'mayor_redirect' || redirect) && (!starpass || newImp || minions.length === 0);
 
@@ -244,7 +249,7 @@ function KillForm({ suggestion, impSeatId, target, nameOf, view, onConfirm }: {
         {outcome === 'mayor_redirect' && (
           <Select aria-label="Who dies instead" value={redirect} onChange={e => setRedirect(e.target.value)}>
             <option value="">Who dies instead?</option>
-            {view.seats.filter(s => s.id !== impSeatId && s.isAlive).map(s => <option key={s.id} value={s.id}>{s.displayName}</option>)}
+            {view.seats.filter(s => s.id !== impSeatId && listed(s)).map(s => <option key={s.id} value={s.id}>{s.displayName}</option>)}
           </Select>
         )}
         {starpass && minions.length > 0 && (

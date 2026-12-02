@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { PromptPicker, type PromptView } from '@/components/phone/PromptPicker';
 import { InfoCard, type InfoCardData } from '@/components/phone/InfoCard';
 import { RoleCard, type RevealCard } from '@/components/phone/RoleCard';
@@ -32,12 +32,17 @@ export function PlayerPhone() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
+  // Only the newest /me answer counts: an older poll landing late is dropped.
+  const latest = useRef(0);
   const refresh = useCallback(async () => {
+    const mine = ++latest.current;
     try {
       const v = await api<PhoneView>(`/api/games/${gameId}/me`);
+      if (mine !== latest.current) return;
       setView(v);
       // Dawn (or the ST) closed the prompt while it was open: put it away.
-      if (v.screen !== 'prompt_ready') setPrompt(null);
+      // An open prompt stays open while a card arrives; it's put away only when the night closed it.
+      if (v.screen === 'waiting' || v.screen === 'ended' || v.screen === 'lobby') setPrompt(null);
       setError('');
     } catch (err) {
       if (err instanceof ApiError && (err.status === 403 || err.status === 404)) setNotSeated(true);
