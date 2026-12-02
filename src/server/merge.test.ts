@@ -1,0 +1,90 @@
+import { createTestDb } from '@/server/testDb';
+import { addNomination, setLoggingLevel, setVotes } from '@/server/day';
+import { DAY_GAME } from '@/server/dayTestKit';
+import { endGame } from '@/server/endGame';
+import { createGroup } from '@/server/groups';
+import { mergePlayers, PLAYER_REFERENCES } from '@/server/merge';
+import { dawn, openNight } from '@/server/night';
+import { sendTeamInfo } from '@/server/nightInfo';
+import { openPrompt, submitPrompt } from '@/server/nightPhone';
+import { startedGame, type StartedGame } from '@/server/nightTestKit';
+import { revealNext } from '@/server/phone';
+import { createPlayer } from '@/server/players';
+import { groupStats } from '@/server/stats';
+import type { Db } from '@/server/db';
+
+let db: Db;
+beforeEach(async () => { db = await createTestDb(); });
+
+const errOf = (p: Promise<unknown>) => p.then(() => null, (e: { code?: string }) => e);
+const choose = async (g: StartedGame, who: string, target: string) => {
+  const p = (await openPrompt(db, g.seatOf(who)))!;
+  await submitPrompt(db, g.seatOf(who), { promptId: p.promptId, targetSeatIds: [g.seatOf(target).id] });
+};
+
+describe('mergePlayers', () => {
+  it('moves every reference to the kept player (Review Focus 2)', async () => {
+    const g = await startedGame(db, DAY_GAME, { isPractice: false });
+    const x = g.seatOf('poisoner').playerId;
+    await openNight(db, g.gameId);
+    await choose(g, 'poisoner', 'chef');         // X's night action
+    await choose(g, 'chef', 'poisoner');         // X is suspected
+    await sendTeamInfo(db, g.gameId, 'minion_info'); // X gets info
+    await dawn(db, g.gameId);
+    for (const s of g.seats) await revealNext(db, s);
+    await setLoggingLevel(db, g.gameId, 'full');
+    const { nominationId } = await addNomination(db, g.gameId, g.seatOf('poisoner').id, g.seatOf('imp').id);
+    await setVotes(db, g.gameId, nominationId, { yesSeatIds: [g.seatOf('poisoner').id, g.seatOf('chef').id] });
+    await addNomination(db, g.gameId, g.seatOf('chef').id, g.seatOf('poisoner').id);
+    await endGame(db, g.gameId, { winningTeam: 'good', winReason: 'other', notes: null });
+
+    const g2 = await startedGame(db, ['chef', 'empath', 'monk', 'poisoner', 'imp'], { groupId: g.groupId, isPractice: false, names: ['A', 'B', 'C', 'D', 'E'] });
+    await endGame(db, g2.gameId, { winningTeam: 'evil', winReason: 'other', notes: null });
+    await db.query('update games set storyteller_player_id = $2 where id = $1', [g2.gameId, x]);
+
+    const y = (await createPlayer(db, g.groupId, 'Yolanda')).id;
+    await mergePlayers(db, g.groupId, { fromPlayerId: x, keepPlayerId: y });
+
+    for (const { table, column } of PLAYER_REFERENCES) {
+      const { rows } = await db.query<{ n: number }>(`select count(*)::int as n from ${table} where ${column} = $1`, [x]);
+      expect({ table, column, n: rows[0].n }).toEqual({ table, column, n: 0 });
+    }
+    expect((await db.query('select 1 from players where id = $1', [x])).rows).toHaveLength(0);
+    const { rows: events } = await db.query<{ game_id: string }>(`select game_id from events where type = 'player_merged' order by game_id`);
+    expect(events.map(e => e.game_id).sort()).toEqual([g.gameId, g2.gameId].sort());
+    const stats = await groupStats(db, g.groupId, { includePractice: false });
+    expect(stats.byPlayer.find(p => p.playerId === y)).toMatchObject({ games: 1, gamesAsEvil: 1, gamesAsStoryteller: 1 });
+  });
+
+  it('knows every column that points at a player', async () => {
+    const { rows } = await db.query<{ table: string; column: string }>(
+      `select cl.relname as table, a.attname as column
+       from pg_constraint c
+       join pg_class cl on cl.oid = c.conrelid
+       join pg_attribute a on a.attrelid = c.conrelid and a.attnum = any(c.conkey)
+       where c.contype = 'f' and c.confrelid = 'players'::regclass`);
+    const key = (r: { table: string; column: string }) => `${r.table}.${r.column}`;
+    expect(rows.map(key).sort()).toEqual(PLAYER_REFERENCES.map(key).sort());
+  });
+
+  describe('refuses (Review Focus 4)', () => {
+    it('the same player, or one from another group', async () => {
+      const { groupId } = await createGroup(db, 'G');
+      const a = (await createPlayer(db, groupId, 'A')).id;
+      const { groupId: other } = await createGroup(db, 'Other');
+      const b = (await createPlayer(db, other, 'B')).id;
+      expect((await errOf(mergePlayers(db, groupId, { fromPlayerId: a, keepPlayerId: a })))?.code).toBe('BAD_REQUEST');
+      expect((await errOf(mergePlayers(db, groupId, { fromPlayerId: b, keepPlayerId: a })))?.code).toBe('BAD_REQUEST');
+    });
+
+    it('two players who sat in the same game, or anyone in a game still running', async () => {
+      const g = await startedGame(db, ['chef', 'empath', 'monk', 'poisoner', 'imp'], { isPractice: false });
+      const [p1, p2] = [g.seats[0].playerId, g.seats[1].playerId];
+      const lone = (await createPlayer(db, g.groupId, 'Lone')).id;
+      expect((await errOf(mergePlayers(db, g.groupId, { fromPlayerId: lone, keepPlayerId: p1 })))?.code).toBe('INVALID_STATE');
+      await endGame(db, g.gameId, { winningTeam: 'good', winReason: 'other', notes: null });
+      expect((await errOf(mergePlayers(db, g.groupId, { fromPlayerId: p1, keepPlayerId: p2 })))?.code).toBe('INVALID_STATE');
+      await mergePlayers(db, g.groupId, { fromPlayerId: lone, keepPlayerId: p1 });
+    });
+  });
+});
