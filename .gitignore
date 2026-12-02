@@ -47,3 +47,8 @@ supabase/.temp
 
 # local Claude tooling
 .claude/
+
+# playwright
+/test-results/
+/playwright-report/
+/playwright/.cache/
