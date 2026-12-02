@@ -1,3 +1,7 @@
+import type { NightView } from '@/server/nightSt';
+
+export type { KillOutcome, KillSuggestion, NightRow, NightRowCharacter, NightView, TriggerState } from '@/server/nightSt';
+
 export interface StSeat {
   id: string;
   playerId: string;
@@ -20,8 +24,9 @@ export interface StCharacter {
 }
 
 export interface StView {
-  game: { id: string; roomCode: string; status: string; playerCount: number; currentPhase: string | null; isPractice: boolean; scriptId: string };
+  game: { id: string; roomCode: string; status: string; playerCount: number; currentPhase: string | null; isPractice: boolean; scriptId: string; channelKey: string };
   seats: StSeat[];
+  night: NightView | null;
   setup: { bluffs: (string | null)[]; redHerringSeatId: string | null; drunkShownCharacterId: string | null; baronInPlay: boolean } | null;
   characters: StCharacter[];
 }

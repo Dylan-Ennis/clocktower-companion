@@ -1,0 +1,274 @@
+'use client';
+
+import { useState } from 'react';
+import { Button, Card, Select, teamStyle } from '@/components/ui';
+import { api } from '@/lib/client/api';
+import type { KillOutcome, KillSuggestion, NightRowCharacter, NightView, StView } from './types';
+
+type Act = (fn: () => Promise<unknown>) => Promise<void>;
+
+const OUTCOME_LABEL: Record<KillOutcome, string> = {
+  kill_succeeded: 'The target dies',
+  blocked_by_monk: 'Blocked by the Monk',
+  blocked_by_soldier: 'The Soldier survives',
+  mayor_redirect: 'Mayor: someone else dies',
+  poisoned_no_effect: 'Imp poisoned or drunk: no kill',
+  recorded: 'No effect',
+};
+
+const STEP_LABEL: Record<string, string> = {
+  dusk: 'Dusk',
+  minion_info: 'Minion info: Minions learn each other and the Demon',
+  demon_info: 'Demon info: the Demon learns their Minions and 3 bluffs',
+  dawn: 'Dawn',
+};
+
+export const phaseName = (phase: string) => `${phase.startsWith('N') ? 'Night' : 'Day'} ${phase.slice(1)}`;
+
+/** The live night: phase controls, who's still choosing, and the checklist in official order. */
+export function NightPanel({ view, act }: { view: StView; act: Act }) {
+  const night = view.night as NightView;
+  const gameId = view.game.id;
+  const nameOf = (seatId: string | null) => view.seats.find(s => s.id === seatId)?.displayName ?? '—';
+  const charName = (id: string) => view.characters.find(c => c.id === id)?.name ?? id;
+  const post = (path: string, body?: unknown) => api(`/api/games/${gameId}/st/${path}`, { method: 'POST', body });
+
+  function dawn() {
+    const imp = night.rows.find((r): r is NightRowCharacter => r.kind === 'character' && r.kill !== null);
+    const worries = [
+      night.progress.waitingOnSeatIds.length ? `${night.progress.waitingOnSeatIds.length} still choosing` : '',
+      imp && !imp.kill?.confirmed ? 'the kill is not confirmed' : '',
+    ].filter(Boolean);
+    const msg = worries.length ? `Dawn now? (${worries.join(', ')}.) Open prompts will close.` : 'Dawn: end the night?';
+    if (window.confirm(msg)) act(() => post('dawn'));
+  }
+
+  return (
+    <Card>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-lg">{phaseName(night.phase)}</h2>
+          {night.isNight && night.promptsOpen && (
+            <p className="text-mist">
+              {night.progress.submitted} / {night.progress.total} chosen
+              {night.progress.waitingOnSeatIds.length > 0 && (
+                <> · waiting on <span className="text-parchment">{night.progress.waitingOnSeatIds.map(nameOf).join(', ')}</span></>
+              )}
+            </p>
+          )}
+          {night.isNight && !night.promptsOpen && <p className="text-mist">When everyone has seen their role, send the night prompts.</p>}
+          {!night.isNight && <p className="text-mist">Run the day at the table. When it ends, start the night.</p>}
+        </div>
+        <div className="flex gap-2">
+          {night.canDusk && (
+            <Button block={false} onClick={() => {
+              if (window.confirm('Dusk: send every phone its night prompt?')) act(() => post('dusk'));
+            }}>Dusk: send prompts</Button>
+          )}
+          {night.canDawn && <Button block={false} variant="ghost" onClick={dawn}>Dawn</Button>}
+        </div>
+      </div>
+
+      {night.rows.length > 0 && (
+        <ol className="mt-4 flex flex-col gap-2">
+          {night.rows.map((row, i) =>
+            row.kind === 'special' ? (
+              <li key={`s${i}`} className="rounded-lg border border-gold/10 px-3 py-2 font-display text-sm tracking-wider text-mist">
+                {STEP_LABEL[row.step] ?? row.step}
+              </li>
+            ) : (
+              <CharacterRow key={`${row.seatId}-${row.actingAs}`} row={row} nameOf={nameOf} charName={charName}
+                teamOf={id => view.characters.find(c => c.id === id)?.team ?? ''} post={post} act={act} view={view} />
+            ),
+          )}
+        </ol>
+      )}
+    </Card>
+  );
+}
+
+function CharacterRow({ row, nameOf, charName, teamOf, post, act, view }: {
+  row: NightRowCharacter;
+  nameOf: (id: string | null) => string;
+  charName: (id: string) => string;
+  teamOf: (id: string) => string;
+  post: (path: string, body?: unknown) => Promise<unknown>;
+  act: Act;
+  view: StView;
+}) {
+  const shown = row.actingAs !== row.characterId ? row.actingAs : null;
+  return (
+    <li className={`rounded-xl border bg-dusk/50 p-3 ${row.poisonedBy ? 'border-ember/60' : 'border-gold/20'}`}>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <p className="text-lg">
+          <span className={`font-display ${teamStyle[teamOf(row.isDrunk ? 'drunk' : row.actingAs)] ?? ''}`}>
+            {row.isDrunk ? 'Drunk' : charName(row.actingAs)}
+          </span>
+          {row.isDrunk && shown && <span className="text-sm text-mist"> (thinks {charName(shown)})</span>}
+          <span className="text-mist"> · {nameOf(row.seatId)}</span>
+        </p>
+        <PoisonControl row={row} onSet={poisoned => act(() => post('poison', { seatId: row.seatId, poisoned }))} />
+      </div>
+
+      {row.hints.length > 0 && (
+        <ul className="mt-1 list-disc pl-5 text-sm text-mist">{row.hints.map(h => <li key={h}>{h}</li>)}</ul>
+      )}
+
+      <div className="mt-2 flex flex-wrap items-center gap-x-4 text-parchment">
+        {row.trigger ? null : !row.realPrompt ? (
+          <span className="text-mist">Nothing to choose tonight</span>
+        ) : row.submission ? (
+          <>
+            <span>Chose <span className="font-display text-gold">{row.submission.targetSeatIds.map(nameOf).join(' & ')}</span></span>
+            {!row.kill?.confirmed && (
+              <button className="min-h-12 text-sm text-mist underline-offset-4 hover:text-parchment hover:underline"
+                onClick={() => { if (window.confirm(`Let ${nameOf(row.seatId)} choose again?`)) act(() => post('reopen', { seatId: row.seatId, kind: 'dusk' })); }}>
+                Reopen
+              </button>
+            )}
+          </>
+        ) : (
+          <span className="text-mist">Waiting for their choice…</span>
+        )}
+      </div>
+
+      {row.kill && <KillBox row={row} nameOf={nameOf} view={view} act={act} post={post} />}
+      {row.trigger && <TriggerBox row={row} nameOf={nameOf} act={act} post={post} />}
+    </li>
+  );
+}
+
+function PoisonControl({ row, onSet }: { row: NightRowCharacter; onSet: (v: boolean | null) => void }) {
+  const options: { value: boolean | null; label: string }[] = [
+    { value: null, label: row.poisonedBy === 'poisoner' ? 'Auto: poisoned' : 'Auto' },
+    { value: true, label: 'Poisoned' },
+    { value: false, label: 'Healthy' },
+  ];
+  return (
+    <div role="group" aria-label="Poisoned tonight" className="flex overflow-hidden rounded-lg border border-gold/30 text-sm">
+      {options.map(o => {
+        const on = row.poisonOverride === o.value;
+        return (
+          <button key={String(o.value)} onClick={() => onSet(o.value)} aria-pressed={on}
+            className={`min-h-10 px-3 ${on ? (o.value === false ? 'bg-azure/30' : o.value === true || row.poisonedBy ? 'bg-ember/40' : 'bg-gold/20') : 'text-mist hover:text-parchment'}`}>
+            {o.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function describe(s: KillSuggestion, impSeatId: string, targetSeatId: string, nameOf: (id: string | null) => string): string {
+  switch (s.outcome) {
+    case 'poisoned_no_effect': return 'The Imp is poisoned: nobody dies.';
+    case 'blocked_by_monk': return `${nameOf(targetSeatId)} is protected by the Monk.`;
+    case 'blocked_by_soldier': return `${nameOf(targetSeatId)} is the Soldier and survives.`;
+    case 'recorded': return `${nameOf(targetSeatId)} is already dead: nothing happens.`;
+    default:
+      if (s.diedSeatId === impSeatId) {
+        return `The Imp chose themself. ${nameOf(impSeatId)} dies; ${s.newImpSeatId ? `${nameOf(s.newImpSeatId)} becomes the Imp` : 'no Minion is left to become the Imp'}.`;
+      }
+      return `${nameOf(s.diedSeatId)} dies.${s.mayorTargeted ? ' They are the Mayor: you may choose someone else to die.' : ''}`;
+  }
+}
+
+function KillBox({ row, nameOf, view, act, post }: {
+  row: NightRowCharacter; nameOf: (id: string | null) => string; view: StView; act: Act; post: (path: string, body?: unknown) => Promise<unknown>;
+}) {
+  const kill = row.kill!;
+  const [editing, setEditing] = useState(false);
+  if (!kill.suggestion || !row.submission) return null;
+  const target = row.submission.targetSeatIds[0];
+
+  if (kill.confirmed && !editing) {
+    const c = kill.confirmed;
+    return (
+      <div className="mt-3 rounded-lg border border-gold/30 bg-ink/50 p-3">
+        <p className="font-display text-xs uppercase tracking-[0.2em] text-gold">Kill confirmed</p>
+        <p className="mt-1">
+          {OUTCOME_LABEL[c.outcome]}
+          {c.diedSeatId && <> · <span className="text-blood-bright">{nameOf(c.diedSeatId)}</span> dies</>}
+          {c.newImpSeatId && <> · {nameOf(c.newImpSeatId)} becomes the Imp</>}
+        </p>
+        {kill.locked ? (
+          <p className="mt-1 text-sm text-mist">Locked: the Ravenkeeper has been woken.</p>
+        ) : (
+          <button className="min-h-12 text-sm text-mist underline-offset-4 hover:text-parchment hover:underline" onClick={() => setEditing(true)}>Change</button>
+        )}
+      </div>
+    );
+  }
+  return (
+    <KillForm key={JSON.stringify(kill.suggestion)} suggestion={kill.suggestion} impSeatId={row.seatId} target={target} nameOf={nameOf} view={view}
+      onConfirm={body => act(async () => { await post('kill', body); setEditing(false); })} />
+  );
+}
+
+function KillForm({ suggestion, impSeatId, target, nameOf, view, onConfirm }: {
+  suggestion: KillSuggestion; impSeatId: string; target: string; nameOf: (id: string | null) => string; view: StView;
+  onConfirm: (body: { outcome: KillOutcome; diedSeatId: string | null; newImpSeatId: string | null }) => void;
+}) {
+  const [outcome, setOutcome] = useState<KillOutcome>(suggestion.outcome);
+  const [redirect, setRedirect] = useState('');
+  const [newImp, setNewImp] = useState(suggestion.newImpSeatId ?? '');
+  const starpass = outcome === 'kill_succeeded' && target === impSeatId;
+  const team = (id: string | null) => view.characters.find(c => c.id === id)?.team;
+  const minions = view.seats.filter(s => s.id !== impSeatId && s.isAlive && (team(s.currentCharacterId) === 'minion' || s.id === suggestion.newImpSeatId));
+  const diedSeatId = outcome === 'kill_succeeded' ? target : outcome === 'mayor_redirect' ? redirect || null : null;
+  const ready = (outcome !== 'mayor_redirect' || redirect) && (!starpass || newImp || minions.length === 0);
+
+  return (
+    <div className="mt-3 rounded-lg border border-blood-bright/40 bg-blood/10 p-3">
+      <p className="font-display text-xs uppercase tracking-[0.2em] text-gold">The kill</p>
+      <p className="mt-1">{describe(suggestion, impSeatId, target, nameOf)}</p>
+      <div className="mt-2 grid gap-2 sm:grid-cols-2">
+        <Select aria-label="Kill outcome" value={outcome} onChange={e => setOutcome(e.target.value as KillOutcome)}>
+          {(Object.keys(OUTCOME_LABEL) as KillOutcome[]).map(o => <option key={o} value={o}>{OUTCOME_LABEL[o]}</option>)}
+        </Select>
+        {outcome === 'mayor_redirect' && (
+          <Select aria-label="Who dies instead" value={redirect} onChange={e => setRedirect(e.target.value)}>
+            <option value="">Who dies instead?</option>
+            {view.seats.filter(s => s.id !== impSeatId && s.isAlive).map(s => <option key={s.id} value={s.id}>{s.displayName}</option>)}
+          </Select>
+        )}
+        {starpass && minions.length > 0 && (
+          <Select aria-label="New Imp" value={newImp} onChange={e => setNewImp(e.target.value)}>
+            <option value="">Who becomes the Imp?</option>
+            {minions.map(s => <option key={s.id} value={s.id}>{s.displayName}</option>)}
+          </Select>
+        )}
+      </div>
+      <Button className="mt-3" block={false} disabled={!ready}
+        onClick={() => onConfirm({ outcome, diedSeatId, newImpSeatId: starpass ? newImp || null : null })}>
+        Confirm kill
+      </Button>
+    </div>
+  );
+}
+
+function TriggerBox({ row, nameOf, act, post }: {
+  row: NightRowCharacter; nameOf: (id: string | null) => string; act: Act; post: (path: string, body?: unknown) => Promise<unknown>;
+}) {
+  const t = row.trigger!;
+  return (
+    <div className="mt-2">
+      {t.state === 'not_triggered' && <p className="text-mist">Wakes only if killed tonight.</p>}
+      {t.state === 'ready' && (
+        <Button block={false} onClick={() => act(() => post('trigger', { seatId: row.seatId }))}>
+          Wake {nameOf(row.seatId)}: send their prompt
+        </Button>
+      )}
+      {t.state === 'sent' && <p className="text-mist">Prompt sent · waiting for their choice…</p>}
+      {t.state === 'submitted' && t.submission && (
+        <p className="flex flex-wrap items-center gap-x-4">
+          <span>Chose <span className="font-display text-gold">{t.submission.targetSeatIds.map(nameOf).join(' & ')}</span></span>
+          <button className="min-h-12 text-sm text-mist underline-offset-4 hover:text-parchment hover:underline"
+            onClick={() => { if (window.confirm(`Let ${nameOf(row.seatId)} choose again?`)) act(() => post('reopen', { seatId: row.seatId, kind: 'triggered' })); }}>
+            Reopen
+          </button>
+        </p>
+      )}
+    </div>
+  );
+}

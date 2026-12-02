@@ -5,6 +5,8 @@ import { useParams } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { Button, Card, ErrorText, Select, Sigil, teamLabel, teamStyle } from '@/components/ui';
 import { api, ApiError, storage } from '@/lib/client/api';
+import { useDoorbell } from '@/lib/client/useDoorbell';
+import { NightPanel } from './NightPanel';
 import { SeatOrder } from './SeatOrder';
 import type { StCharacter, StSeat, StView } from './types';
 
@@ -38,6 +40,8 @@ export function StGame() {
     const id = window.setInterval(refresh, POLL_MS);
     return () => { window.clearTimeout(first); window.clearInterval(id); };
   }, [refresh, gameId]);
+
+  useDoorbell(view?.game.channelKey, refresh);
 
   const act = useCallback(async (fn: () => Promise<unknown>) => {
     setError('');
@@ -110,7 +114,10 @@ export function StGame() {
           )}
         </div>
       ) : (
-        <Grimoire view={view} act={act} />
+        <>
+          {view.night && <NightPanel view={view} act={act} />}
+          <Grimoire view={view} act={act} />
+        </>
       )}
       <DeviceLink gameId={game.id} />
     </div>
@@ -289,7 +296,11 @@ function Grimoire({ view, act }: { view: StView; act: (fn: () => Promise<unknown
           return (
             <li key={s.id} className="rounded-xl border border-gold/20 bg-dusk/50 p-3">
               <div className="flex items-baseline justify-between gap-2">
-                <span className="truncate text-lg"><span className="mr-2 font-display text-gold">{s.seatNumber}</span>{s.displayName}</span>
+                <span className="truncate text-lg">
+                  <span className="mr-2 font-display text-gold">{s.seatNumber}</span>
+                  <span className={s.isAlive ? '' : 'text-mist line-through decoration-blood-bright/70'}>{s.displayName}</span>
+                  {!s.isAlive && <span className="ml-2 text-sm text-blood-bright">† dead</span>}
+                </span>
                 <span className={`text-sm ${s.revealedRole ? 'text-mist' : 'text-ember'}`}>{s.revealedRole ? 'seen' : 'not seen'}</span>
               </div>
               <p className={`font-display ${c ? teamStyle[c.team] : ''}`}>
@@ -315,7 +326,6 @@ function Grimoire({ view, act }: { view: StView; act: (fn: () => Promise<unknown
           );
         })}
       </ul>
-      <p className="mt-4 text-sm text-mist">Night actions arrive in the next update of the app.</p>
     </Card>
   );
 }
