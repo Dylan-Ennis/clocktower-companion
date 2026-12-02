@@ -20,6 +20,8 @@ export async function ring(
       method: 'POST',
       headers: { apikey: key, Authorization: `Bearer ${key}`, 'content-type': 'application/json' },
       body: JSON.stringify({ messages: topics.map(topic => ({ topic, event: 'refresh', payload: {} })) }),
+      // Routes wait for the ring after committing; a hung endpoint must not stall them.
+      signal: AbortSignal.timeout(2000),
     });
     if (!res.ok) console.warn('doorbell failed', res.status);
   } catch (err) {

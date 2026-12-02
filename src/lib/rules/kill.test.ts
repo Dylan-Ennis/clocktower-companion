@@ -21,6 +21,10 @@ describe('suggestKill', () => {
     expect(kill('imp')).toEqual({ outcome: 'kill_succeeded', diedSeatId: 'imp', newImpSeatId: 'scarletwoman', mayorTargeted: false });
   });
 
+  it('an Imp protected by the Monk survives choosing themself', () => {
+    expect(kill('imp', [act('monk', 'imp')]).outcome).toBe('blocked_by_monk');
+  });
+
   it('choosing a player already dead does nothing', () => {
     const seats = base.map(s => (s.seatId === 'empath' ? { ...s, aliveAtDusk: false } : s));
     expect(kill('empath', [], seats)).toEqual({ outcome: 'recorded', diedSeatId: null, newImpSeatId: null, mayorTargeted: false });
@@ -63,6 +67,13 @@ describe('starpassCandidate', () => {
   it('with 4 alive, picks the first living Minion by seat number', () => {
     const four = base.map(s => (['soldier', 'mayor', 'empath'].includes(s.seatId) ? { ...s, aliveAtDusk: false } : s));
     expect(starpassCandidate(four, 'imp')).toBe('poisoner');
+  });
+
+  it('skips a poisoned Scarlet Woman, whose ability does not work', () => {
+    const seats = base.map(s => (['soldier', 'mayor'].includes(s.seatId) ? { ...s, aliveAtDusk: false } : s));
+    const facts = nightFacts(seats, [act('poisoner', 'scarletwoman')], {});
+    expect(starpassCandidate(seats, 'imp', facts.worked)).toBe('poisoner');
+    expect(suggestKill('imp', 'imp', seats, nightFacts(seats, [act('poisoner', 'scarletwoman'), act('imp', 'imp')], {})).newImpSeatId).toBe('poisoner');
   });
 
   it('returns null when no Minion is alive', () => {

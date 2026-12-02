@@ -23,15 +23,16 @@ export interface KillSuggestion {
 }
 
 /**
- * Who becomes the Imp when the Imp kills themself: the Scarlet Woman if she was alive and
- * 5 or more players were alive at dusk, otherwise the first living Minion by seat number.
+ * Who becomes the Imp when the Imp kills themself: the Scarlet Woman if she was alive, her
+ * ability works (not poisoned) and 5 or more players were alive at dusk, otherwise the first
+ * living Minion by seat number.
  */
-export function starpassCandidate(seats: FactSeat[], impSeatId: string): string | null {
+export function starpassCandidate(seats: FactSeat[], impSeatId: string, worked: Record<string, boolean> = {}): string | null {
   const alive = seats.filter(s => s.aliveAtDusk);
   const minions = alive
     .filter(s => s.seatId !== impSeatId && getCharacter(s.characterId).team === 'minion')
     .sort((a, b) => a.seatNumber - b.seatNumber);
-  const scarletWoman = minions.find(s => s.characterId === 'scarletwoman');
+  const scarletWoman = minions.find(s => s.characterId === 'scarletwoman' && worked[s.seatId] !== false);
   if (scarletWoman && alive.length >= 5) return scarletWoman.seatId;
   return minions[0]?.seatId ?? null;
 }
@@ -40,12 +41,13 @@ export function starpassCandidate(seats: FactSeat[], impSeatId: string): string 
 export function suggestKill(impSeatId: string, targetSeatId: string, seats: FactSeat[], facts: NightFacts): KillSuggestion {
   const none = { diedSeatId: null, newImpSeatId: null, mayorTargeted: false };
   if (!facts.worked[impSeatId]) return { outcome: 'poisoned_no_effect', ...none };
-  if (targetSeatId === impSeatId) {
-    return { outcome: 'kill_succeeded', diedSeatId: impSeatId, newImpSeatId: starpassCandidate(seats, impSeatId), mayorTargeted: false };
-  }
   const target = seats.find(s => s.seatId === targetSeatId);
   if (!target || !target.aliveAtDusk) return { outcome: 'recorded', ...none };
+  // The Monk's protection also stops an Imp who chooses themself.
   if (facts.protectedSeatId === targetSeatId) return { outcome: 'blocked_by_monk', ...none };
+  if (targetSeatId === impSeatId) {
+    return { outcome: 'kill_succeeded', diedSeatId: impSeatId, newImpSeatId: starpassCandidate(seats, impSeatId, facts.worked), mayorTargeted: false };
+  }
   const works = facts.worked[targetSeatId];
   if (target.characterId === 'soldier' && works) return { outcome: 'blocked_by_soldier', ...none };
   return {

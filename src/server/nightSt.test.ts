@@ -112,8 +112,6 @@ describe('the Imp’s kill and the Ravenkeeper', () => {
     expect(await seatState('chef')).toMatchObject({ is_alive: true, death_cause: null });
     expect(await count(`select 1 from deaths where game_id = $1`)).toBe(0);
 
-    await reopenPrompt(db, g.gameId, id('imp'), 'dusk').catch(() => null); // refused while a kill is confirmed
-    expect((await row('imp')).submission?.targetSeatIds).toEqual([id('chef')]);
   });
 
   it('records a starpass and undoes it when the kill changes', async () => {
@@ -151,6 +149,18 @@ describe('the Imp’s kill and the Ravenkeeper', () => {
     for (const input of bad) expect((await errOf(confirmKill(db, g.gameId, input)))?.code).toBe('BAD_REQUEST');
   });
 
+  it('a player already dead at dusk cannot be killed again, so the earlier death is never rewritten', async () => {
+    await db.query(`update seats set is_alive = false, died_in_phase = 'D1', death_cause = 'execution' where id = $1`, [id('chef')]);
+    await dawn(db, g.gameId);
+    await openNight(db, g.gameId); // N3: the Chef was dead at dusk
+    await submit('imp', 'chef');
+    expect((await row('imp')).kill?.suggestion?.outcome).toBe('recorded');
+    const e = await errOf(confirmKill(db, g.gameId, { outcome: 'kill_succeeded', diedSeatId: id('chef'), newImpSeatId: null }));
+    expect(e?.code).toBe('BAD_REQUEST');
+    await confirmKill(db, g.gameId, { outcome: 'recorded', diedSeatId: null, newImpSeatId: null });
+    expect(await seatState('chef')).toMatchObject({ is_alive: false, death_cause: 'execution' });
+  });
+
   it('a starpass must name a living Minion while one exists', async () => {
     await submit('imp', 'imp');
     const e = await errOf(confirmKill(db, g.gameId, { outcome: 'kill_succeeded', diedSeatId: id('imp'), newImpSeatId: id('chef') }));
@@ -178,10 +188,21 @@ describe('reopenPrompt', () => {
     expect((await errOf(reopenPrompt(db, g.gameId, id('empath'), 'dusk')))?.code).toBe('INVALID_STATE');
   });
 
-  it('keeps the Imp’s choice while a kill is confirmed', async () => {
+  it('reopening the Imp undoes a confirmed kill, so a mis-tap can be fixed', async () => {
     await submit('imp', 'chef');
     await confirmKill(db, g.gameId, { outcome: 'kill_succeeded', diedSeatId: id('chef'), newImpSeatId: null });
-    expect((await errOf(reopenPrompt(db, g.gameId, id('imp'), 'dusk')))?.code).toBe('INVALID_STATE');
+    await reopenPrompt(db, g.gameId, id('imp'), 'dusk');
+    expect((await seatState('chef')).is_alive).toBe(true);
+    expect(await count(`select 1 from deaths where game_id = $1`)).toBe(0);
+    expect((await row('imp')).kill).toEqual({ suggestion: null, confirmed: null, locked: false });
+    expect((await phoneView(db, g.seatOf('imp'))).screen).toBe('prompt_ready');
+  });
+
+  it('cannot reopen the Imp once the Ravenkeeper has been woken', async () => {
+    await submit('imp', 'ravenkeeper');
+    await confirmKill(db, g.gameId, { outcome: 'kill_succeeded', diedSeatId: id('ravenkeeper'), newImpSeatId: null });
+    await sendTrigger(db, g.gameId, id('ravenkeeper'));
+    expect((await errOf(reopenPrompt(db, g.gameId, id('imp'), 'dusk')))?.code).toBe('KILL_LOCKED');
   });
 });
 

@@ -30,6 +30,8 @@ describe('ring', () => {
     expect(calls).toHaveLength(1);
     expect(calls[0].url).toBe('https://x.supabase.co/realtime/v1/api/broadcast');
     expect(calls[0].init.method).toBe('POST');
+    // A hung Realtime endpoint must never stall Dusk or Dawn.
+    expect(calls[0].init.signal).toBeInstanceOf(AbortSignal);
     expect(calls[0].init.headers).toEqual({ apikey: 'secret', Authorization: 'Bearer secret', 'content-type': 'application/json' });
     expect(JSON.parse(String(calls[0].init.body))).toEqual({
       messages: [

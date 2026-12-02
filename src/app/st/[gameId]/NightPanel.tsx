@@ -120,9 +120,12 @@ function CharacterRow({ row, nameOf, charName, teamOf, post, act, view }: {
         ) : row.submission ? (
           <>
             <span>Chose <span className="font-display text-gold">{row.submission.targetSeatIds.map(nameOf).join(' & ')}</span></span>
-            {!row.kill?.confirmed && (
+            {!row.kill?.locked && (
               <button className="min-h-12 text-sm text-mist underline-offset-4 hover:text-parchment hover:underline"
-                onClick={() => { if (window.confirm(`Let ${nameOf(row.seatId)} choose again?`)) act(() => post('reopen', { seatId: row.seatId, kind: 'dusk' })); }}>
+                onClick={() => {
+                  const undo = row.kill?.confirmed ? ' This also undoes the confirmed kill.' : '';
+                  if (window.confirm(`Let ${nameOf(row.seatId)} choose again?${undo}`)) act(() => post('reopen', { seatId: row.seatId, kind: 'dusk' }));
+                }}>
                 Reopen
               </button>
             )}

@@ -198,7 +198,11 @@ export async function reopenPrompt(db: Db, gameId: string, seatId: string, kind:
     if (p.record_as === 'night_action') {
       const { rows: [a] } = await tx.query<{ outcome: string | null }>(
         'select outcome from night_actions where game_id = $1 and phase = $2 and player_id = $3', [gameId, phase, seat.playerId]);
-      if (a?.outcome) throw new AppError('INVALID_STATE', 'Change the kill first');
+      if (a?.outcome) {
+        // The Imp chooses again: the confirmed kill goes with the old choice.
+        await requireKillUnlocked(tx, gameId, phase);
+        await undoKill(tx, gameId, phase);
+      }
       await tx.query('delete from night_actions where game_id = $1 and phase = $2 and player_id = $3 and character_id_used = $4',
         [gameId, phase, seat.playerId, p.acting_character_id]);
     } else {
@@ -208,6 +212,36 @@ export async function reopenPrompt(db: Db, gameId: string, seatId: string, kind:
     await logEvent(tx, { gameId, phase, actor: 'st', type: 'prompt_reopened', payload: { seatId, kind } });
     return { ring: [seat.channelKey, game.st_channel_key] };
   });
+}
+
+async function requireKillUnlocked(tx: Db, gameId: string, phase: string): Promise<void> {
+  const { rows } = await tx.query(
+    `select 1 from night_prompts where game_id = $1 and phase = $2 and kind = 'triggered' limit 1`, [gameId, phase]);
+  if (rows.length) throw new AppError('KILL_LOCKED', 'The kill is locked: a triggered prompt has already been sent');
+}
+
+/** Removes tonight's confirmed kill: the death, any starpass, and the Imp action's outcome. */
+async function undoKill(tx: Db, gameId: string, phase: string): Promise<void> {
+  const { rows: oldDeaths } = await tx.query<{ id: string; player_id: string }>(
+    `select id, player_id from deaths where game_id = $1 and phase = $2 and cause in ${KILL_DEATHS}`, [gameId, phase]);
+  for (const d of oldDeaths) {
+    await tx.query(
+      'update seats set is_alive = true, died_in_phase = null, death_cause = null where game_id = $1 and player_id = $2',
+      [gameId, d.player_id]);
+    await tx.query('delete from deaths where id = $1', [d.id]);
+  }
+  const { rows: oldChanges } = await tx.query<{ id: string; player_id: string; from_character_id: string; from_alignment: string }>(
+    `select id, player_id, from_character_id, from_alignment from role_changes where game_id = $1 and phase = $2 and cause = 'starpass'`,
+    [gameId, phase]);
+  for (const c of oldChanges) {
+    await tx.query(
+      'update seats set current_character_id = $3, current_alignment = $4 where game_id = $1 and player_id = $2',
+      [gameId, c.player_id, c.from_character_id, c.from_alignment]);
+    await tx.query('delete from role_changes where id = $1', [c.id]);
+  }
+  await tx.query(
+    `update night_actions set outcome = null, ability_worked = null where game_id = $1 and phase = $2 and character_id_used = 'imp'`,
+    [gameId, phase]);
 }
 
 /**
@@ -223,9 +257,7 @@ export async function confirmKill(db: Db, gameId: string, input: ConfirmedKill):
     const { actions } = await loadFacts(tx, gameId, phase, snapshot);
     const impAction = actions.find(a => a.actingAs === 'imp' && a.kind === 'dusk');
     if (!impAction) throw new AppError('INVALID_STATE', 'Wait for the Imp to choose');
-    const { rows: triggered } = await tx.query(
-      `select 1 from night_prompts where game_id = $1 and phase = $2 and kind = 'triggered' limit 1`, [gameId, phase]);
-    if (triggered.length) throw new AppError('KILL_LOCKED', 'The kill is locked: a triggered prompt has already been sent');
+    await requireKillUnlocked(tx, gameId, phase);
 
     const imp = seatIn(snapshot, impAction.seatId);
     const target = impAction.targetSeatIds[0];
@@ -235,6 +267,7 @@ export async function confirmKill(db: Db, gameId: string, input: ConfirmedKill):
     const starpass = outcome === 'kill_succeeded' && target === imp.seatId;
     if (outcome === 'kill_succeeded') {
       if (diedSeatId !== target) bad('The player who dies must be the one the Imp chose');
+      if (!snapshot.find(s => s.seatId === target)?.aliveAtDusk) bad('That player was already dead at dusk');
     } else if (outcome === 'mayor_redirect') {
       const died = diedSeatId ? snapshot.find(s => s.seatId === diedSeatId) : undefined;
       if (!died || !died.aliveAtDusk || died.seatId === imp.seatId) bad('Choose who dies instead of the Mayor');
@@ -254,24 +287,8 @@ export async function confirmKill(db: Db, gameId: string, input: ConfirmedKill):
       bad('Only an Imp who chose themself passes the Demon on');
     }
 
-    // Undo tonight's earlier confirmation.
-    const { rows: oldDeaths } = await tx.query<{ id: string; player_id: string }>(
-      `select id, player_id from deaths where game_id = $1 and phase = $2 and cause in ${KILL_DEATHS}`, [gameId, phase]);
-    for (const d of oldDeaths) {
-      await tx.query(
-        'update seats set is_alive = true, died_in_phase = null, death_cause = null where game_id = $1 and player_id = $2',
-        [gameId, d.player_id]);
-      await tx.query('delete from deaths where id = $1', [d.id]);
-    }
-    const { rows: oldChanges } = await tx.query<{ id: string; player_id: string; from_character_id: string; from_alignment: string }>(
-      `select id, player_id, from_character_id, from_alignment from role_changes where game_id = $1 and phase = $2 and cause = 'starpass'`,
-      [gameId, phase]);
-    for (const c of oldChanges) {
-      await tx.query(
-        'update seats set current_character_id = $3, current_alignment = $4 where game_id = $1 and player_id = $2',
-        [gameId, c.player_id, c.from_character_id, c.from_alignment]);
-      await tx.query('delete from role_changes where id = $1', [c.id]);
-    }
+    // Undo tonight's earlier confirmation first.
+    await undoKill(tx, gameId, phase);
 
     // Apply the new one.
     await tx.query(
