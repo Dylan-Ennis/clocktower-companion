@@ -94,7 +94,7 @@ Use two Supabase projects: `clocktower-dev` for trying things out and `clocktowe
    npx supabase db push
    ```
 3. **Import the repo in Vercel:** Vercel → Add New → Project → pick `clocktower-companion` from GitHub. Framework: Next.js (detected). No build settings to change.
-4. **Set the environment variables** (Project → Settings → Environment Variables, Production):
+4. **Set the environment variables** on the import screen (or later under Project → Settings → Environment Variables, then **Redeploy**: the `NEXT_PUBLIC_*` values are built into the app, so a change needs a new build):
    | Name | Value |
    |---|---|
    | `DATABASE_URL` | prod's **Transaction pooler** connection string, with the password filled in |
@@ -111,7 +111,7 @@ On Vercel each copy of the app keeps at most 3 database connections; Supabase's 
 
 | Command | What it checks |
 |---|---|
-| `npm test` | The whole suite (374 tests) on an in-memory Postgres (PGlite). |
+| `npm test` | The whole suite (377 tests) on an in-memory Postgres (PGlite). |
 | `npm run test:pg` | The same suite on a real PostgreSQL server, so the "two phones at once" tests really run at once. Uses a throwaway local server on port 55432, made from the PostgreSQL binaries already installed (set `PG_BIN` if they're not in the default place). Add `-- --remove` to delete its folder afterwards. |
 | `npm run e2e` | One full game in real browsers (Playwright): a Storyteller and seven phones, checking no phone ever shows a character outside its own reveal. Needs `npx playwright install chromium` once. |
 | `npx tsx scripts/smoke.ts [url]` | A full game over HTTP against a running server (defaults to `http://localhost:3000`). |

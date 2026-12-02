@@ -129,6 +129,46 @@ describe('M30: a join racing a merge', () => {
       } as Db)),
     };
     const e = await errOf(joinGame(racing, { roomCode: g.roomCode, player: { playerId: mike } }));
-    expect(e).toMatchObject({ code: 'BAD_REQUEST', message: 'That name was just changed. Pick your name again.' });
+    expect(e).toMatchObject({ code: 'PLAYER_GONE', message: 'That name was just changed. Pick your name again.' });
+  });
+});
+
+
+describe('Plan 7 review fixes', () => {
+  it('undoing a Slayer shot on the new Imp keeps the Scarlet Woman’s takeover (Important 1)', async () => {
+    const g = await toDay1(db);
+    const a = (await addNomination(db, g.gameId, g.seatOf('chef').id, g.seatOf('imp').id)).nominationId;
+    await setVotes(db, g.gameId, a, { count: 6 });
+    await execute(db, g.gameId, a, { scarletWomanTakesOver: true });
+    await recordSlayerShot(db, g.gameId, { shooterSeatId: g.seatOf('slayer').id, targetSeatId: g.seatOf('scarletwoman').id, hit: true, scarletWomanTakesOver: false });
+    const [shot] = (await dayView(db, g.gameId))!.shotsToday;
+    await undoSlayerShot(db, g.gameId, shot.abilityId);
+    const { rows } = await db.query<{ c: string; is_alive: boolean }>('select current_character_id as c, is_alive from seats where id = $1', [g.seatOf('scarletwoman').id]);
+    expect(rows[0]).toEqual({ c: 'imp', is_alive: true });
+    expect((await winSuggestion(db, g.gameId)).win).toBeNull();
+  });
+
+  it('a name that no longer exists gets its own error (review Minor 2)', async () => {
+    const { groupId } = await createGroup(db, 'G');
+    const g = await createGame(db, { groupId, scriptId: 'trouble-brewing', playerCount: 5, storyteller: { newName: 'ST' }, isPractice: false });
+    const e = await errOf(joinGame(db, { roomCode: g.roomCode, player: { playerId: '00000000-0000-4000-8000-000000000000' } }));
+    expect(e?.code).toBe('PLAYER_GONE');
+  });
+
+  it('removing a seat during setup sends the game back to the lobby and clears the red herring (review Minor 10)', async () => {
+    const { groupId } = await createGroup(db, 'G');
+    const g = await createGame(db, { groupId, scriptId: 'trouble-brewing', playerCount: 5, storyteller: { newName: 'ST' }, isPractice: false });
+    for (const n of ['A', 'B', 'C', 'D', 'E']) await joinGame(db, { roomCode: g.roomCode, player: { newName: n } });
+    const seats = await listSeats(db, g.gameId);
+    const { saveSetup } = await import('@/server/setup');
+    await saveSetup(db, g.gameId, {
+      assignments: ['fortuneteller', 'empath', 'monk', 'poisoner', 'imp'].map((characterId, i) => ({ seatId: seats[i].id, characterId })),
+      drunkShownCharacterId: null, bluffs: [], redHerringSeatId: seats[1].id,
+    });
+    await removeLobbySeat(db, g.gameId, seats[1].id);
+    const { rows: [game] } = await db.query<{ status: string }>('select status from games where id = $1', [g.gameId]);
+    expect(game.status).toBe('lobby');
+    const { rows: [setup] } = await db.query<{ red_herring_player_id: string | null }>('select red_herring_player_id from game_setup where game_id = $1', [g.gameId]);
+    expect(setup.red_herring_player_id).toBeNull();
   });
 });

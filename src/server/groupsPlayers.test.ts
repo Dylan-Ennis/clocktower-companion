@@ -48,6 +48,6 @@ describe('players', () => {
     const b = await createGroup(db, 'B');
     const p = await createPlayer(db, a.groupId, 'Anna');
     expect(await getPlayer(db, a.groupId, p.id)).toEqual(p);
-    expect(await errCode(getPlayer(db, b.groupId, p.id))).toBe('NOT_FOUND');
+    expect(await errCode(getPlayer(db, b.groupId, p.id))).toBe('PLAYER_GONE');
   });
 });

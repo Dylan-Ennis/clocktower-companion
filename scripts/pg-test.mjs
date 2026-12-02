@@ -16,15 +16,21 @@ const winDefault = 'C:/Program Files/PostgreSQL/16/bin';
 const bin = process.env.PG_BIN || (process.platform === 'win32' && existsSync(winDefault) ? winDefault : '');
 const tool = name => (bin ? path.join(bin, name) : name);
 const run = (name, args, stdio = 'inherit') => execFileSync(tool(name), args, { stdio });
+/** Asks pg_ctl, rather than trusting a leftover postmaster.pid after a crash. */
+const running = () => {
+  try { execFileSync(tool('pg_ctl'), ['-D', dir, 'status'], { stdio: 'ignore' }); return true; } catch { return false; }
+};
 
-const [command, flag] = process.argv.slice(2);
+const [command, ...rest] = process.argv.slice(2);
+const flag = rest.find(a => a === '--remove');
+const vitestArgs = rest.filter(a => a !== '--remove');
 const url = `postgres://postgres@localhost:${port}/postgres`;
 function start() {
   if (!existsSync(path.join(dir, 'PG_VERSION'))) {
     mkdirSync(dir, { recursive: true });
     run('initdb', ['-D', dir, '-U', 'postgres', '-A', 'trust', '-E', 'UTF8', '--no-locale']);
   }
-  if (!existsSync(path.join(dir, 'postmaster.pid'))) {
+  if (!running()) {
     // A throwaway test server: no need to make every write durable. Its output goes to server.log,
     // and it must not hold this process's stdio open (the server keeps running after we exit).
     const opts = `-p ${port} -c listen_addresses=localhost -c max_connections=300 -c fsync=off -c synchronous_commit=off -c full_page_writes=off`;
@@ -32,7 +38,7 @@ function start() {
   }
 }
 function stop(remove) {
-  if (existsSync(path.join(dir, 'postmaster.pid'))) run('pg_ctl', ['-D', dir, '-m', 'fast', '-w', 'stop']);
+  if (running()) run('pg_ctl', ['-D', dir, '-m', 'fast', '-w', 'stop']);
   if (remove) {
     rmSync(dir, { recursive: true, force: true });
     console.log(`removed ${dir}`);
@@ -40,7 +46,9 @@ function stop(remove) {
 }
 if (command === 'test') {
   start();
-  const r = spawnSync('npx', ['vitest', 'run'], { stdio: 'inherit', shell: true, env: { ...process.env, TEST_DATABASE_URL: url } });
+  // Ctrl-C stops the server too.
+  process.on('SIGINT', () => { stop(flag === '--remove'); process.exit(130); });
+  const r = spawnSync('npx', ['vitest', 'run', ...vitestArgs], { stdio: 'inherit', shell: true, env: { ...process.env, TEST_DATABASE_URL: url } });
   stop(flag === '--remove');
   process.exit(r.status ?? 1);
 } else if (command === 'start') {

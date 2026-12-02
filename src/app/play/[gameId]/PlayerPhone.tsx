@@ -43,6 +43,11 @@ export function PlayerPhone() {
       // Dawn (or the ST) closed the prompt while it was open: put it away.
       // An open prompt stays open while a card arrives; it's put away only when the night closed it.
       if (v.screen === 'waiting' || v.screen === 'ended' || v.screen === 'lobby') setPrompt(null);
+      // A card arriving (dawn) may mean the night closed this prompt: ask, and put it away if so.
+      else if (v.screen === 'reveal_ready') {
+        const still = await api<{ prompt: PromptView | null }>(`/api/games/${gameId}/prompt`).catch(() => null);
+        if (mine === latest.current && still && !still.prompt) setPrompt(null);
+      }
       setError('');
     } catch (err) {
       if (err instanceof ApiError && (err.status === 403 || err.status === 404)) setNotSeated(true);

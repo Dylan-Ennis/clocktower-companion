@@ -97,5 +97,13 @@ describe('on the server', () => {
     await confirmKill(db, g.gameId, { outcome: 'kill_succeeded', diedSeatId: g.seatOf('chef').id, newImpSeatId: null });
     await dawn(db, g.gameId);
     expect(await truth()).toBe('false');
+    // The change is on the record (review Minor 4), and cards already shown are untouched.
+    const { rows: ev } = await db.query<{ payload: { from: string; to: string } }>(
+      `select payload from events where game_id = $1 and type = 'info_truth_rechecked'`, [g.gameId]);
+    expect(ev.map(e => [e.payload.from, e.payload.to])).toEqual([['true', 'false']]);
+    const { rows: roles } = await db.query<{ n: number }>(
+      `select count(*)::int as n from info_given where game_id = $1 and info_type = 'role' and info_is_true <> 'true' and player_id <> $2`,
+      [g.gameId, g.seatOf('empath').playerId]);
+    expect(roles[0].n).toBe(0);
   });
 });

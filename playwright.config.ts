@@ -10,7 +10,15 @@ export default defineConfig({
   expect: { timeout: 20_000 },
   workers: 1,
   reporter: 'list',
-  use: { baseURL: 'http://localhost:3000', ...devices['Desktop Chrome'] },
+  use: { baseURL: 'http://localhost:3100', ...devices['Desktop Chrome'] },
   projects: [{ name: 'chromium', use: { browserName: 'chromium' } }],
-  webServer: { command: 'npm run dev', url: 'http://localhost:3000', reuseExistingServer: true, timeout: 120_000 },
+  // Its own server on port 3100 with no DATABASE_URL, so it never writes to a Supabase project
+  // even when .env.local has one.
+  webServer: {
+    command: 'npx next dev -p 3100',
+    url: 'http://localhost:3100',
+    reuseExistingServer: false,
+    timeout: 120_000,
+    env: { DATABASE_URL: '', NEXT_PUBLIC_SUPABASE_URL: '', NEXT_PUBLIC_SUPABASE_ANON_KEY: '', SUPABASE_SERVICE_ROLE_KEY: '' },
+  },
 });

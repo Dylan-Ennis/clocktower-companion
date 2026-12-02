@@ -39,11 +39,11 @@ export async function createPlayer(db: Db, groupId: string, displayName: string)
 }
 
 export async function getPlayer(db: Db, groupId: string, playerId: string): Promise<PlayerSummary> {
-  if (!isUuid(playerId)) throw new AppError('NOT_FOUND', 'Player not found');
+  if (!isUuid(playerId)) throw new AppError('PLAYER_GONE', "That name isn't in this group any more");
   const { rows } = await db.query<Row>('select id, display_name from players where id = $1 and group_id = $2', [
     playerId,
     groupId,
   ]);
-  if (!rows[0]) throw new AppError('NOT_FOUND', 'Player not found');
+  if (!rows[0]) throw new AppError('PLAYER_GONE', "That name isn't in this group any more");
   return toSummary(rows[0]);
 }

@@ -186,10 +186,10 @@ async function wakesTonight(tx: Db, gameId: string, phase: string, snapshot: Sna
 export async function recheckInfoAtDawn(tx: Db, gameId: string, phase: string): Promise<void> {
   const { rows } = await tx.query<{
     id: string; info_type: string; seat_id: string; acting: string | null; p1: string | null; p2: string | null;
-    shown_character_id: string | null; shown_number: number | null;
+    shown_character_id: string | null; shown_number: number | null; truth: string;
   }>(
     `select i.id, i.info_type, s.id as seat_id, np.acting_character_id as acting, s1.id as p1, s2.id as p2,
-            i.shown_character_id, i.shown_number
+            i.shown_character_id, i.shown_number, i.info_is_true::text as truth
      from info_given i
      join seats s on s.game_id = i.game_id and s.player_id = i.player_id
      left join night_prompts np on np.seat_id = s.id and np.phase = i.phase and np.kind = 'dusk'
@@ -207,7 +207,11 @@ export async function recheckInfoAtDawn(tx: Db, gameId: string, phase: string): 
         ? { type: 'number', number: r.shown_number ?? 0 }
         : { type: 'character', characterId: r.shown_character_id ?? '', ...(r.p1 ? { playerSeatId: r.p1 } : {}) };
     const ctx = await loadInfoContext(tx, gameId, phase, r.seat_id);
-    await tx.query('update info_given set info_is_true = $2 where id = $1', [r.id, checkInfo(kind, draft, ctx).truth]);
+    const check = checkInfo(kind, draft, ctx);
+    // A Spy or Recluse in the answer is the ST's call ("counts as true"); don't overrule it here.
+    if (check.involvesRegistration || check.truth === r.truth) continue;
+    await tx.query('update info_given set info_is_true = $2 where id = $1', [r.id, check.truth]);
+    await logEvent(tx, { gameId, phase, actor: 'system', type: 'info_truth_rechecked', payload: { infoId: r.id, seatId: r.seat_id, from: r.truth, to: check.truth } });
   }
 }
 

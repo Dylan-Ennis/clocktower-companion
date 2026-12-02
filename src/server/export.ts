@@ -84,7 +84,7 @@ const EXPORT_README = [
   'or line break (quotes inside are doubled), empty cells for missing values, times in ISO 8601.',
   'The files are UTF-8: in Excel use Data > From Text/CSV so accented names show correctly.',
   '',
-  "Formula guard: text that starts with = + - @ or a tab has an apostrophe (') added in front,",
+  "Formula guard: text that starts with = + - @, a tab or a carriage return has an apostrophe (') added in front,",
   'so a spreadsheet does not run it as a formula. In Python, strip one leading apostrophe from',
   'such text if you need the raw value.',
   '',

@@ -12,3 +12,4 @@ alter table nominations alter column created_at set default clock_timestamp();
 -- Backstop: tables added by later migrations are closed to the public API roles by default too.
 alter default privileges in schema public revoke all on tables from anon, authenticated;
 alter default privileges in schema public revoke all on sequences from anon, authenticated;
+alter default privileges in schema public revoke execute on functions from anon, authenticated, public;

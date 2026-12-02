@@ -11,7 +11,8 @@ export type ErrorCode =
   | 'BAD_REQUEST'
   | 'PROMPT_CLOSED'
   | 'INVALID_TARGETS'
-  | 'KILL_LOCKED';
+  | 'KILL_LOCKED'
+  | 'PLAYER_GONE';
 
 /** An expected failure that is safe to show to the caller. */
 export class AppError extends Error {
@@ -28,6 +29,7 @@ export class AppError extends Error {
 export function httpStatus(code: ErrorCode): number {
   switch (code) {
     case 'NOT_FOUND':
+    case 'PLAYER_GONE':
       return 404;
     case 'FORBIDDEN':
       return 403;

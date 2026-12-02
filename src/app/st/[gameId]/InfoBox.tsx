@@ -16,7 +16,7 @@ export function previewContext(view: StView, receiverSeatId: string, picks: stri
   return {
     seats: view.seats.map(s => ({
       seatId: s.id, seatNumber: s.seatNumber, name: s.displayName, characterId: s.currentCharacterId ?? 'chef',
-      aliveNow: s.isAlive, drunkShownCharacterId: s.drunkShownCharacterId,
+      aliveNow: s.isAlive, drunkShownCharacterId: s.drunkShownCharacterId, alignment: s.alignment ?? undefined,
     })),
     receiverSeatId, redHerringSeatId: null, picks, executedSeatId: null, poisonedSeatIds: [], bluffs: [],
   };

@@ -57,7 +57,7 @@ const toSeat = (r: SeatDbRow): SeatRow => ({
 const NAME_CHANGED = 'That name was just changed. Pick your name again.';
 /** A player merged away mid-request shows up as a foreign-key error: say so plainly. */
 const friendlyMerge = (err: unknown): never => {
-  if (isForeignKeyViolation(err)) throw new AppError('BAD_REQUEST', NAME_CHANGED);
+  if (isForeignKeyViolation(err)) throw new AppError('PLAYER_GONE', NAME_CHANGED);
   throw err;
 };
 

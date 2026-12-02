@@ -1,5 +1,6 @@
 // Runs once before the suite. With TEST_DATABASE_URL set (npm run test:pg), it builds a fresh
 // template database with every migration applied; each test then clones it.
+// TEST_DATABASE_URL must point at a throwaway server: every database named cc_* on it is dropped.
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { Client } from 'pg';

@@ -501,6 +501,9 @@ async function revertDeath(tx: Db, gameId: string, phase: string, d: DeathRow): 
       const { rows: changes } = await tx.query<{ id: string; player_id: string }>(
         `select id, player_id from role_changes where game_id = $1 and phase = $2 and cause = 'scarlet_woman'`, [gameId, phase]);
       for (const c of changes) {
+        // Bringing back the Scarlet Woman herself (the new Imp) leaves her takeover in place:
+        // only the death of the Demon she replaced undoes it.
+        if (c.player_id === d.player_id) continue;
         await tx.query(
           `update seats set current_character_id = 'scarletwoman', current_alignment = 'evil' where game_id = $1 and player_id = $2`,
           [gameId, c.player_id]);

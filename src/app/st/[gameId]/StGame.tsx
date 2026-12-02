@@ -117,7 +117,8 @@ export function StGame() {
                   }
                 }}
                 onRemove={seat => {
-                  if (window.confirm(`Remove ${seat.displayName} from this game? Use this for a mistaken join.`)) {
+                  const setupNote = game.status === 'setup' ? ' The saved setup will need saving again.' : '';
+                  if (window.confirm(`Remove ${seat.displayName} from this game? Use this for a mistaken join.${setupNote}`)) {
                     act(() => api(`/api/games/${gameId}/st/seats?seatId=${seat.id}&remove=1`, { method: 'DELETE' }));
                   }
                 }}

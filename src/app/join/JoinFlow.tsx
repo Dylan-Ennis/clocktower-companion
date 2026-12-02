@@ -67,7 +67,7 @@ export function JoinFlow() {
       router.replace(`/play/${r.gameId}`);
     } catch (err) {
       // "Playing as X?" for a name that no longer exists (merged away): forget it and ask again.
-      if ('playerId' in player && player.playerId === identity?.playerId && err instanceof ApiError && (err.status === 404 || err.code === 'BAD_REQUEST')) {
+      if ('playerId' in player && player.playerId === identity?.playerId && err instanceof ApiError && err.code === 'PLAYER_GONE') {
         storage.remove(IDENTITY_KEY);
         setIdentity(null);
         setStep('name');
