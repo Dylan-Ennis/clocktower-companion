@@ -187,8 +187,8 @@ function KillBox({ row, nameOf, view, act, post }: {
       <div className="mt-3 rounded-lg border border-gold/30 bg-ink/50 p-3">
         <p className="font-display text-xs uppercase tracking-[0.2em] text-gold">Kill confirmed</p>
         <p className="mt-1">
-          {OUTCOME_LABEL[c.outcome]}
-          {c.diedSeatId && <> · <span className="text-blood-bright">{nameOf(c.diedSeatId)}</span> dies</>}
+          {c.diedSeatId ? <><span className="text-blood-bright">{nameOf(c.diedSeatId)}</span> dies</> : OUTCOME_LABEL[c.outcome]}
+          {c.outcome === 'mayor_redirect' && <> (instead of the Mayor)</>}
           {c.newImpSeatId && <> · {nameOf(c.newImpSeatId)} becomes the Imp</>}
         </p>
         {kill.locked ? (

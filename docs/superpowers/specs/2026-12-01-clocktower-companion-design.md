@@ -246,6 +246,24 @@ triggered and adding any new trigger values; this joins the spec's scaling check
 If a future script needs so many triggered prompts that they become an obvious tell,
 revisit this rule for that script (for example, a second round for everyone).
 
+### 9b. Plan 3 rulings (builder calls, made while building the night)
+
+- **Prompts wait behind the shared "Tap to reveal" card.** A phone lying on the table never
+  shows "Choose a player to poison". It costs one tap per player per night. After a refresh
+  the prompt sits behind the card again (prompts aren't view-once, since the player must submit).
+- **The dusk snapshot.** At Dusk the server records each seat's character, the character it
+  acts as, whether it's alive, and its prompt. The checklist, the phones' player lists and
+  every pre-fill come from that snapshot, so a kill confirmed mid-night never reaches other
+  phones before dawn.
+- **Drunk status is automatic** (from the Drunk character). The per-row poisoned control has
+  three states: follow the Poisoner, poisoned, or healthy.
+- **Kill confirmation** needs the Imp's submission. Changing it undoes the earlier death and
+  starpass. It locks once the Ravenkeeper's triggered prompt is sent.
+- **Starpass pre-fill:** the Scarlet Woman if she was alive and 5 or more players were alive
+  at dusk; otherwise the first living Minion by seat number. Recorded as cause `starpass`.
+- **Dawn writes the night's facts:** `status_effects` (poisoned, protected, master) and each
+  night action's `was_poisoned`, `was_drunk` and `ability_worked`.
+
 ## 10. Storyteller dashboard (deltas from the spec)
 
 The spec's six ST screens stand. Additions:

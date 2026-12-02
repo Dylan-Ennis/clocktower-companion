@@ -1,6 +1,6 @@
 // End-to-end HTTP smoke test. Start `npm run dev` (no DATABASE_URL → in-memory DB), then:
 //   npx tsx scripts/smoke.ts [baseUrl]
-// Plays a 5-player lobby through to the role reveal, with one cookie jar per "phone".
+// Plays a 5-player game from the lobby through two nights, with one cookie jar per "phone".
 import { charactersForScript } from '../src/lib/characters';
 
 const base = process.argv[2] ?? 'http://localhost:3000';
@@ -99,6 +99,54 @@ async function main() {
   assert((await laptop.call('GET', `/api/games/${gameId}/st`)).status === 200, 'second device sees the grimoire');
   const late = await new Phone('Late').call('POST', '/api/join', { roomCode, player: { newName: 'Late' } });
   assert(late.status === 404 || late.data.error === 'GAME_NOT_IN_LOBBY', 'joining after the start is refused');
+
+  // ------------------------------------------------------------ night 1
+  assert((await st.call('POST', `/api/games/${gameId}/st/dusk`)).status === 200, 'Dusk sends the night prompts');
+  assert((await st.call('POST', `/api/games/${gameId}/st/dusk`)).status === 409, 'Dusk cannot be sent twice');
+  type Prompt = { promptId: string; count: number; allowSelf: boolean; title: string; header: string | null; players: { seatId: string; displayName: string; alive: boolean; isYou: boolean }[] };
+  const seatOfPhone = new Map<Phone, string>();
+  const promptFor = async (p: Phone) => {
+    const r = await p.call('GET', `/api/games/${gameId}/prompt`);
+    const prompt = r.data.prompt as Prompt;
+    assert(prompt && !leaksCharacter({ ...prompt, title: '', header: '' }), `${p.name}'s prompt carries no character beyond its own words`);
+    seatOfPhone.set(p, prompt.players.find(x => x.isYou)!.seatId);
+    return prompt;
+  };
+  const choose = (prompt: Prompt) => prompt.players.filter(x => prompt.allowSelf || !x.isYou).map(x => x.seatId).slice(0, prompt.count);
+  for (const p of phones) {
+    const me = await p.call('GET', `/api/games/${gameId}/me`);
+    assert(me.data.screen === 'prompt_ready' && typeof me.data.channelKey === 'string' && !leaksCharacter(me.data), `${p.name} sees the shared card, nothing more`);
+    const prompt = await promptFor(p);
+    const sent = await p.call('POST', `/api/games/${gameId}/prompt`, { promptId: prompt.promptId, targetSeatIds: choose(prompt) });
+    assert(sent.status === 200 && JSON.stringify(sent.data) === '{"ok":true}', `${p.name} submits and nothing is echoed`);
+    const again = await p.call('POST', `/api/games/${gameId}/prompt`, { promptId: prompt.promptId, targetSeatIds: choose(prompt) });
+    assert(again.status === 409 && again.data.error === 'PROMPT_CLOSED', `${p.name} cannot submit twice`);
+    assert((await p.call('GET', `/api/games/${gameId}/me`)).data.screen === 'waiting', `${p.name} is back to the shared waiting screen`);
+  }
+  const n1 = await st.call('GET', `/api/games/${gameId}/st`);
+  assert(n1.data.night.progress.submitted === 5, 'the Storyteller sees all 5 choices arrive');
+  assert((await st.call('POST', `/api/games/${gameId}/st/dawn`)).status === 200, 'Dawn ends night 1');
+
+  // ------------------------------------------------------------ night 2
+  assert((await st.call('POST', `/api/games/${gameId}/st/dusk`)).status === 200, 'Dusk starts night 2');
+  const grim = (await st.call('GET', `/api/games/${gameId}/st`)).data;
+  assert(grim.night.phase === 'N2', 'the game is on night 2');
+  const seatWith = (c: string) => grim.seats.find((s: { currentCharacterId: string }) => s.currentCharacterId === c).id as string;
+  const phoneWith = (c: string) => phones.find(p => seatOfPhone.get(p) === seatWith(c))!;
+  const imp = phoneWith('imp');
+  const impPrompt = await promptFor(imp);
+  assert(impPrompt.title === 'Choose a player to kill', 'the Imp gets the kill prompt');
+  await imp.call('POST', `/api/games/${gameId}/prompt`, { promptId: impPrompt.promptId, targetSeatIds: [seatWith('empath')] });
+  const impRow = (await st.call('GET', `/api/games/${gameId}/st`)).data.night.rows.find((r: { actingAs?: string }) => r.actingAs === 'imp');
+  assert(impRow.kill.suggestion.outcome === 'kill_succeeded' && impRow.kill.suggestion.diedSeatId === seatWith('empath'), 'the kill is pre-filled');
+  const confirmed = await st.call('POST', `/api/games/${gameId}/st/kill`, { outcome: 'kill_succeeded', diedSeatId: seatWith('empath'), newImpSeatId: null });
+  assert(confirmed.status === 200, 'the Storyteller confirms the kill');
+  const chefView = await promptFor(phoneWith('chef'));
+  assert(chefView.players.find(x => x.seatId === seatWith('empath'))?.alive === true, 'other phones still see the victim alive until dawn');
+  assert((await phoneWith('empath').call('GET', `/api/games/${gameId}/me`)).data.screen === 'prompt_ready', 'the victim’s phone gives nothing away');
+  assert((await st.call('POST', `/api/games/${gameId}/st/dawn`)).status === 200, 'Dawn ends night 2');
+  const day2 = (await st.call('GET', `/api/games/${gameId}/st`)).data;
+  assert(day2.night.phase === 'D2' && day2.seats.find((s: { id: string }) => s.id === seatWith('empath')).isAlive === false, 'day 2 begins with the Empath dead');
   console.log('\nSMOKE PASSED');
 }
 

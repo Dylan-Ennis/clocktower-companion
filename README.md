@@ -14,15 +14,20 @@ The Storyteller always makes the calls. The app carries information privately an
 - **Seating:** the Storyteller drags players into clockwise order. A seat can be released if a phone dies, and the player rejoins from any device.
 - **Setup:** "Draw from the bag" suggests a legal set of characters, including the Baron's extra Outsiders. The Storyteller can override anything: the Drunk's fake Townsfolk, the three Demon bluffs and the Fortune Teller's red herring. Invalid setups are refused, with plain-English reasons.
 - **Role reveal:** when the game starts, every phone shows the same "Tap to reveal" card. The role shows for 10 seconds, then is gone for good. The server refuses to send it again, so refreshing doesn't bring it back. The Drunk sees their fake Townsfolk. The Storyteller can re-send a role.
+- **The night:** the Storyteller taps **Dusk** and every phone gets exactly one prompt behind the same "Tap to reveal" card. That's either the player's real form (Poisoner, Monk, Imp, Fortune Teller, Butler) or "Pick the player you suspect most", so every phone looks alike. Choices are never shown back.
+- **Live checklist:** the Storyteller's dashboard lists the night in official order, with each choice arriving live, the "why this order matters" hints, and a poisoned toggle per row.
+- **The kill:** the Imp's kill is pre-filled from what the app knows (Monk, Soldier, poisoned Imp, Mayor, starpass), and the Storyteller confirms or changes it. A Ravenkeeper killed tonight can be sent their silent second prompt.
+- **Dawn:** ends the night and records poison, protection and the Butler's master. Phones only ever see who was alive at dusk, so a kill never shows early.
 
-Coming next: night actions and the live night checklist, info delivery at dawn, the day log, and stats with CSV export. See [the design](docs/superpowers/specs/2026-12-01-clocktower-companion-design.md) and [plans](docs/superpowers/plans).
+Coming next: info delivery at dawn (with true/false checks and the Ravenkeeper's instant answer), the day log, and stats with CSV export. See [the design](docs/superpowers/specs/2026-12-01-clocktower-companion-design.md) and [plans](docs/superpowers/plans).
 
 ## How privacy is enforced
 
 Phones never talk to the database.
 
 - **Server code decides everything.** Every request goes through server routes (`src/app/api`), which identify the caller from an httpOnly cookie (only a hash is stored) and return just what that caller may see right now.
-- **One route carries secrets.** Only `POST /api/games/[id]/reveal` returns role content, and it stamps the card as seen in the same SQL statement, so it works exactly once.
+- **One route carries secrets.** Only `POST /api/games/[id]/reveal` returns role content, and it stamps the card as seen in the same SQL statement, so it works exactly once. A night prompt shows only its own question and the circle of players as it was at dusk.
+- **The doorbell carries nothing.** Realtime messages only say "refresh"; each screen then asks the server for its own view.
 - **The database is locked.** Every table has row-level security on with no policies, and the public API roles have no grants.
 - **Nothing is cached.** All responses are `Cache-Control: no-store`.
 
@@ -59,7 +64,8 @@ npx tsx scripts/smoke.ts   # end-to-end HTTP smoke test against a running dev se
    npx supabase db push
    ```
 3. Copy `.env.example` to `.env.local` and set `DATABASE_URL` to the **Transaction pooler** connection string (Supabase → Connect), with your database password filled in. For a verified TLS connection, also set `DATABASE_CA_CERT` to Supabase's CA certificate (Settings → Database → SSL).
-4. Use the same variables in Vercel when you deploy.
+4. Optional, for instant updates (the "doorbell"): set `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` (the anon or publishable key) and `SUPABASE_SERVICE_ROLE_KEY` (server only, never `NEXT_PUBLIC_`). In Supabase → Realtime settings, leave public channels allowed. Channel names are long random secrets and messages carry no data. Without these, screens refresh every few seconds instead.
+5. Use the same variables in Vercel when you deploy.
 
 ## Scripts
 
