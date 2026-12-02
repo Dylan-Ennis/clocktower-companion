@@ -1,5 +1,6 @@
 import type { Db } from '@/server/db';
-import { onTheBlock, virginTrigger, voteThreshold, type DaySeat } from '@/lib/rules/day';
+import { getCharacter } from '@/lib/characters';
+import { onTheBlock, scarletWomanTakes, virginTrigger, voteThreshold, type DaySeat } from '@/lib/rules/day';
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
 import { lockNightGame, nightNumber, poisonedOnDay, type NightGame, type Rings } from '@/server/night';
@@ -278,5 +279,156 @@ export async function setGhostVote(db: Db, gameId: string, seatId: string, used:
     if (!s) throw new AppError('BAD_REQUEST', 'That player is not in this game');
     await logEvent(tx, { gameId, phase: game.current_phase, actor: 'st', type: 'ghost_vote', payload: { seatId, used } });
     return { ring: [s.channel_key, game.st_channel_key] };
+  });
+}
+
+// ---------------------------------------------------------------- deaths by day
+
+async function killSeat(tx: Db, gameId: string, phase: string, seat: DaySeatRow, cause: string, causedByPlayerId: string | null): Promise<void> {
+  await tx.query(
+    'insert into deaths (game_id, phase, player_id, cause, caused_by_player_id) values ($1, $2, $3, $4, $5)',
+    [gameId, phase, seat.playerId, cause, causedByPlayerId]);
+  await tx.query('update seats set is_alive = false, died_in_phase = $2, death_cause = $3 where id = $1', [seat.seatId, phase, cause]);
+}
+
+/** The Scarlet Woman becomes the Imp, if the ST asked and the rules allow it. */
+async function scarletWomanTakeover(tx: Db, gameId: string, phase: string, seats: DaySeatRow[], deadDemon: DaySeatRow, aliveBefore: number): Promise<void> {
+  const swSeatId = scarletWomanTakes(seats, deadDemon.seatId, aliveBefore);
+  const sw = seats.find(s => s.seatId === swSeatId);
+  if (!sw || getCharacter(deadDemon.characterId).team !== 'demon') {
+    throw new AppError('BAD_REQUEST', 'The Scarlet Woman can only take over from the Demon with 5 or more alive');
+  }
+  await tx.query(
+    `insert into role_changes (game_id, phase, player_id, from_character_id, to_character_id, from_alignment, to_alignment, cause)
+     values ($1, $2, $3, 'scarletwoman', 'imp', 'evil', 'evil', 'scarlet_woman')`,
+    [gameId, phase, sw.playerId]);
+  await tx.query(`update seats set current_character_id = 'imp', current_alignment = 'evil' where id = $1`, [sw.seatId]);
+}
+
+const everyone = (game: NightGame, seats: DaySeatRow[]) => [...seats.map(s => s.channelKey), game.st_channel_key];
+
+/** Executes the player on the block. One execution a day. */
+export async function execute(db: Db, gameId: string, nominationId: string, opts: { scarletWomanTakesOver: boolean }): Promise<Rings> {
+  return db.transaction(async tx => {
+    const { game, phase, seats } = await lockDay(tx, gameId);
+    const n = await nominationToday(tx, gameId, phase, nominationId);
+    if (!n.on_the_block || n.executed) throw new AppError('INVALID_STATE', 'Only the player on the block can be executed');
+    if (await executionDoneOn(tx, gameId, phase)) throw new AppError('INVALID_STATE', 'There has already been an execution today');
+    const nominee = seats.find(s => s.playerId === n.nominee_id)!;
+    await tx.query('update nominations set executed = true where id = $1', [n.id]);
+    if (nominee.alive) {
+      const aliveBefore = seats.filter(s => s.alive).length;
+      await killSeat(tx, gameId, phase, nominee, 'execution', null);
+      if (opts.scarletWomanTakesOver) await scarletWomanTakeover(tx, gameId, phase, seats, nominee, aliveBefore);
+    } else if (opts.scarletWomanTakesOver) {
+      throw new AppError('BAD_REQUEST', 'A dead player cannot die again');
+    }
+    await logEvent(tx, { gameId, phase, actor: 'st', type: 'execution', payload: { nominationId, ...opts } });
+    return { ring: everyone(game, seats) };
+  });
+}
+
+/** A public Slayer shot. The ST confirms whether it hit. */
+export async function recordSlayerShot(
+  db: Db, gameId: string, input: { shooterSeatId: string; targetSeatId: string; hit: boolean; scarletWomanTakesOver: boolean },
+): Promise<Rings> {
+  return db.transaction(async tx => {
+    const { game, phase, seats } = await lockDay(tx, gameId);
+    const shooter = seatOf(seats, input.shooterSeatId);
+    const target = seatOf(seats, input.targetSeatId);
+    if (!shooter.alive) throw new AppError('BAD_REQUEST', 'Dead players cannot use abilities');
+    await tx.query(
+      `insert into day_abilities (game_id, phase, player_id, character_id, target_id, result) values ($1, $2, $3, 'slayer', $4, $5)`,
+      [gameId, phase, shooter.playerId, target.playerId, input.hit ? 'slayer_hit' : 'slayer_miss']);
+    if (input.hit && target.alive) {
+      const aliveBefore = seats.filter(s => s.alive).length;
+      await killSeat(tx, gameId, phase, target, 'slayer_shot', shooter.playerId);
+      if (input.scarletWomanTakesOver) await scarletWomanTakeover(tx, gameId, phase, seats, target, aliveBefore);
+    } else if (input.scarletWomanTakesOver) {
+      throw new AppError('BAD_REQUEST', 'Nobody died, so the Scarlet Woman cannot take over');
+    }
+    await logEvent(tx, { gameId, phase, actor: 'st', type: 'slayer_shot', payload: input });
+    return { ring: everyone(game, seats) };
+  });
+}
+
+/** The Virgin's nomination: triggered executes the nominator (today's execution). */
+export async function recordVirgin(db: Db, gameId: string, nominationId: string, triggered: boolean): Promise<Rings> {
+  return db.transaction(async tx => {
+    const { game, phase, seats } = await lockDay(tx, gameId);
+    const n = await nominationToday(tx, gameId, phase, nominationId);
+    const virgin = seats.find(s => s.playerId === n.nominee_id)!;
+    const nominator = seats.find(s => s.playerId === n.nominator_id)!;
+    if (virgin.characterId !== 'virgin') throw new AppError('BAD_REQUEST', 'That nominee is not the Virgin');
+    const { rows: done } = await tx.query(
+      `select 1 from day_abilities where game_id = $1 and character_id = 'virgin' and player_id = $2 and target_id = $3 and phase = $4`,
+      [gameId, virgin.playerId, nominator.playerId, phase]);
+    if (done.length) throw new AppError('INVALID_STATE', 'Already recorded');
+    if (triggered && (await executionDoneOn(tx, gameId, phase))) throw new AppError('INVALID_STATE', 'There has already been an execution today');
+    await tx.query(
+      `insert into day_abilities (game_id, phase, player_id, character_id, target_id, result) values ($1, $2, $3, 'virgin', $4, $5)`,
+      [gameId, phase, virgin.playerId, nominator.playerId, triggered ? 'virgin_triggered' : 'no_effect']);
+    if (triggered && nominator.alive) await killSeat(tx, gameId, phase, nominator, 'virgin_trigger', virgin.playerId);
+    await logEvent(tx, { gameId, phase, actor: 'st', type: 'virgin', payload: { nominationId, triggered } });
+    return { ring: everyone(game, seats) };
+  });
+}
+
+/** Any other death (the ST's call), in any phase. */
+export async function markDeath(db: Db, gameId: string, seatId: string): Promise<Rings> {
+  return db.transaction(async tx => {
+    const game = await lockNightGame(tx, gameId);
+    if (game.status !== 'in_progress' || !game.current_phase) throw new AppError('INVALID_STATE', 'The game is not running');
+    const seats = await daySeats(tx, gameId, nightNumber(game.current_phase));
+    const seat = seatOf(seats, seatId);
+    if (!seat.alive) throw new AppError('BAD_REQUEST', 'That player is already dead');
+    await killSeat(tx, gameId, game.current_phase, seat, 'other', null);
+    await logEvent(tx, { gameId, phase: game.current_phase, actor: 'st', type: 'death', payload: { seatId } });
+    return { ring: everyone(game, seats) };
+  });
+}
+
+type DeathRow = { id: string; player_id: string; cause: string };
+
+/** Undoes a death from this phase (not a night kill: change that in the kill box). */
+export async function undoDeath(db: Db, gameId: string, deathId: string): Promise<Rings> {
+  return db.transaction(async tx => {
+    const game = await lockNightGame(tx, gameId);
+    if (game.status !== 'in_progress' || !game.current_phase) throw new AppError('INVALID_STATE', 'The game is not running');
+    const phase = game.current_phase;
+    const found: DeathRow[] = isUuid(deathId)
+      ? (await tx.query<DeathRow>(
+          `select id, player_id, cause::text as cause from deaths
+           where id = $1 and game_id = $2 and phase = $3 and cause in ('execution', 'slayer_shot', 'virgin_trigger', 'other')`,
+          [deathId, gameId, phase])).rows
+      : [];
+    const d = found[0];
+    if (!d) throw new AppError('INVALID_STATE', 'Only a death from this phase can be undone here');
+    await tx.query('delete from deaths where id = $1', [d.id]);
+    const { rows: [seat] } = await tx.query<{ current_character_id: string }>(
+      `update seats set is_alive = true, died_in_phase = null, death_cause = null
+       where game_id = $1 and player_id = $2 returning current_character_id`,
+      [gameId, d.player_id]);
+    if (d.cause === 'execution') {
+      await tx.query('update nominations set executed = false where game_id = $1 and phase = $2 and nominee_id = $3', [gameId, phase, d.player_id]);
+    } else if (d.cause === 'slayer_shot' || d.cause === 'virgin_trigger') {
+      const ability = d.cause === 'slayer_shot' ? 'slayer' : 'virgin';
+      await tx.query(
+        'delete from day_abilities where game_id = $1 and phase = $2 and character_id = $3 and target_id = $4',
+        [gameId, phase, ability, d.player_id]);
+    }
+    if (getCharacter(seat.current_character_id).team === 'demon') {
+      const { rows: changes } = await tx.query<{ id: string; player_id: string }>(
+        `select id, player_id from role_changes where game_id = $1 and phase = $2 and cause = 'scarlet_woman'`, [gameId, phase]);
+      for (const c of changes) {
+        await tx.query(
+          `update seats set current_character_id = 'scarletwoman', current_alignment = 'evil' where game_id = $1 and player_id = $2`,
+          [gameId, c.player_id]);
+        await tx.query('delete from role_changes where id = $1', [c.id]);
+      }
+    }
+    await logEvent(tx, { gameId, phase, actor: 'st', type: 'death_undone', payload: { deathId } });
+    const seats = await daySeats(tx, gameId, nightNumber(phase));
+    return { ring: everyone(game, seats) };
   });
 }

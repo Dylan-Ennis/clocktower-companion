@@ -126,8 +126,13 @@ export async function becameDemonToday(tx: Db, gameId: string, night: number): P
 /** Whether someone was executed during the day before this night (for the Undertaker). */
 export async function executedToday(tx: Db, gameId: string, night: number): Promise<boolean> {
   if (night < 2) return false;
+  // An executed nomination counts even if the nominee was already dead; so does a Virgin trigger.
   const { rows } = await tx.query(
-    `select 1 from deaths where game_id = $1 and phase = $2 and cause = 'execution' limit 1`, [gameId, `D${night - 1}`]);
+    `select 1 from nominations where game_id = $1 and phase = $2 and executed
+     union all
+     select 1 from deaths where game_id = $1 and phase = $2 and cause in ('execution', 'virgin_trigger')
+     limit 1`,
+    [gameId, `D${night - 1}`]);
   return rows.length > 0;
 }
 
