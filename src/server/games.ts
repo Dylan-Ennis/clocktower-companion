@@ -1,0 +1,193 @@
+import type { Db } from '@/server/db';
+import { getScript } from '@/lib/characters';
+import { hashSecret, newRoomCode, newSecret, normalizeCode } from '@/server/codes';
+import { AppError } from '@/server/errors';
+import { logEvent } from '@/server/events';
+import { createPlayer, getPlayer, type PlayerSummary } from '@/server/players';
+import { isUniqueViolation, isUuid } from '@/server/sql';
+
+export type PlayerChoice = { playerId: string } | { newName: string };
+
+export interface SeatRow {
+  id: string;
+  gameId: string;
+  playerId: string;
+  seatNumber: number;
+  displayName: string;
+  releasedAt: string | null;
+  currentCharacterId: string | null;
+  isAlive: boolean;
+}
+
+interface GameRow {
+  id: string;
+  group_id: string;
+  status: string;
+  player_count: number;
+  current_phase: string | null;
+}
+
+const SEAT_SELECT = `
+  select s.id, s.game_id, s.player_id, s.seat_number, p.display_name, s.released_at,
+         s.current_character_id, s.is_alive
+  from seats s join players p on p.id = s.player_id`;
+
+type SeatDbRow = {
+  id: string; game_id: string; player_id: string; seat_number: number; display_name: string;
+  released_at: string | null; current_character_id: string | null; is_alive: boolean;
+};
+
+const toSeat = (r: SeatDbRow): SeatRow => ({
+  id: r.id,
+  gameId: r.game_id,
+  playerId: r.player_id,
+  seatNumber: r.seat_number,
+  displayName: r.display_name,
+  releasedAt: r.released_at,
+  currentCharacterId: r.current_character_id,
+  isAlive: r.is_alive,
+});
+
+export async function resolvePlayer(tx: Db, groupId: string, choice: PlayerChoice): Promise<PlayerSummary> {
+  return 'playerId' in choice ? getPlayer(tx, groupId, choice.playerId) : createPlayer(tx, groupId, choice.newName);
+}
+
+export async function createGame(
+  db: Db,
+  input: { groupId: string; scriptId: string; playerCount: number; storyteller: PlayerChoice; isPractice: boolean },
+): Promise<{ gameId: string; roomCode: string; stCode: string }> {
+  getScript(input.scriptId); // throws for unknown scripts
+  if (!Number.isInteger(input.playerCount) || input.playerCount < 5 || input.playerCount > 15) {
+    throw new AppError('BAD_REQUEST', 'Player count must be 5 to 15');
+  }
+  const stCode = newSecret();
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const roomCode = newRoomCode();
+    try {
+      return await db.transaction(async tx => {
+        const storyteller = await resolvePlayer(tx, input.groupId, input.storyteller);
+        const { rows: [game] } = await tx.query<{ id: string }>(
+          `insert into games (group_id, room_code, st_code_hash, script_id, storyteller_player_id, player_count, is_practice)
+           values ($1, $2, $3, $4, $5, $6, $7) returning id`,
+          [input.groupId, roomCode, hashSecret(stCode), input.scriptId, storyteller.id, input.playerCount, input.isPractice],
+        );
+        await logEvent(tx, {
+          gameId: game.id, phase: null, actor: 'st', type: 'game_created',
+          payload: { scriptId: input.scriptId, playerCount: input.playerCount, storytellerPlayerId: storyteller.id, isPractice: input.isPractice },
+        });
+        return { gameId: game.id, roomCode, stCode };
+      });
+    } catch (err) {
+      // Room codes only need to be unique among active games; retry on a collision.
+      if (!isUniqueViolation(err) || (err as { constraint?: string }).constraint === 'players_group_id_name_key_key') throw err;
+    }
+  }
+  throw new Error('Could not allocate a unique room code');
+}
+
+export async function gameByRoomCode(
+  db: Db,
+  roomCode: string,
+): Promise<{ id: string; groupId: string; status: string; playerCount: number } | null> {
+  const { rows } = await db.query<GameRow>(
+    `select id, group_id, status, player_count, current_phase from games where room_code = $1 and status <> 'ended'`,
+    [normalizeCode(roomCode)],
+  );
+  const g = rows[0];
+  return g ? { id: g.id, groupId: g.group_id, status: g.status, playerCount: g.player_count } : null;
+}
+
+export async function joinGame(
+  db: Db,
+  input: { roomCode: string; player: PlayerChoice },
+): Promise<{ gameId: string; seatId: string; seatToken: string; player: PlayerSummary }> {
+  return db.transaction(async tx => {
+    const found = await gameByRoomCode(tx, input.roomCode);
+    if (!found) throw new AppError('NOT_FOUND', 'No game with that room code');
+    // Lock the game row so seat numbers and the capacity check can't race.
+    const { rows: [game] } = await tx.query<GameRow>(
+      'select id, group_id, status, player_count, current_phase from games where id = $1 for update',
+      [found.id],
+    );
+    const player = await resolvePlayer(tx, game.group_id, input.player);
+    const seatToken = newSecret();
+
+    const { rows: existing } = await tx.query<{ id: string; released_at: string | null }>(
+      'select id, released_at from seats where game_id = $1 and player_id = $2',
+      [game.id, player.id],
+    );
+    if (existing[0]) {
+      if (!existing[0].released_at) throw new AppError('ALREADY_SEATED', 'That name is already in this game. Ask the Storyteller.');
+      await tx.query(
+        'update seats set released_at = null, seat_token_hash = $2, channel_key = $3 where id = $1',
+        [existing[0].id, hashSecret(seatToken), newSecret()],
+      );
+      await logEvent(tx, { gameId: game.id, phase: game.current_phase, actor: `seat:${existing[0].id}`, type: 'seat_reclaimed' });
+      return { gameId: game.id, seatId: existing[0].id, seatToken, player };
+    }
+
+    if (game.status !== 'lobby') throw new AppError('GAME_NOT_IN_LOBBY', 'This game has already started');
+    const { rows: [{ n }] } = await tx.query<{ n: number }>('select count(*)::int as n from seats where game_id = $1', [game.id]);
+    if (n >= game.player_count) throw new AppError('GAME_FULL', 'This game is full');
+
+    const { rows: [seat] } = await tx.query<{ id: string }>(
+      `insert into seats (game_id, player_id, seat_number, seat_token_hash, channel_key)
+       values ($1, $2, $3, $4, $5) returning id`,
+      [game.id, player.id, n + 1, hashSecret(seatToken), newSecret()],
+    );
+    await logEvent(tx, { gameId: game.id, phase: null, actor: `seat:${seat.id}`, type: 'seat_joined', payload: { playerId: player.id, seatNumber: n + 1 } });
+    return { gameId: game.id, seatId: seat.id, seatToken, player };
+  });
+}
+
+export async function seatFromToken(db: Db, gameId: string, token: string | undefined): Promise<SeatRow | null> {
+  if (!token || !isUuid(gameId)) return null;
+  const { rows } = await db.query<SeatDbRow>(
+    `${SEAT_SELECT} where s.game_id = $1 and s.seat_token_hash = $2 and s.released_at is null`,
+    [gameId, hashSecret(token)],
+  );
+  return rows[0] ? toSeat(rows[0]) : null;
+}
+
+export async function isStorytellerOf(db: Db, gameId: string, stCode: string | undefined): Promise<boolean> {
+  if (!stCode || !isUuid(gameId)) return false;
+  const { rows } = await db.query('select 1 from games where id = $1 and st_code_hash = $2', [gameId, hashSecret(stCode)]);
+  return rows.length === 1;
+}
+
+export async function listSeats(db: Db, gameId: string): Promise<SeatRow[]> {
+  const { rows } = await db.query<SeatDbRow>(`${SEAT_SELECT} where s.game_id = $1 order by s.seat_number`, [gameId]);
+  return rows.map(toSeat);
+}
+
+export async function reorderSeats(db: Db, gameId: string, seatIdsInOrder: string[]): Promise<void> {
+  await db.transaction(async tx => {
+    const current = await listSeats(tx, gameId);
+    const same =
+      seatIdsInOrder.length === current.length &&
+      new Set(seatIdsInOrder).size === current.length &&
+      current.every(s => seatIdsInOrder.includes(s.id));
+    if (!same) throw new AppError('BAD_REQUEST', 'The new order must list every seat exactly once');
+    await tx.query(
+      `update seats set seat_number = v.n
+       from unnest($2::uuid[]) with ordinality as v(id, n)
+       where seats.id = v.id and seats.game_id = $1`,
+      [gameId, seatIdsInOrder],
+    );
+    await logEvent(tx, { gameId, phase: null, actor: 'st', type: 'seats_reordered', payload: { seatIds: seatIdsInOrder } });
+  });
+}
+
+export async function releaseSeat(db: Db, gameId: string, seatId: string): Promise<void> {
+  if (!isUuid(seatId)) throw new AppError('NOT_FOUND', 'Seat not found');
+  await db.transaction(async tx => {
+    const { rows } = await tx.query<{ current_phase: string | null }>(
+      `update seats set released_at = now(), seat_token_hash = $3
+       from games g where seats.id = $2 and seats.game_id = $1 and g.id = seats.game_id
+       returning g.current_phase`,
+      [gameId, seatId, hashSecret(newSecret())],
+    );
+    if (!rows[0]) throw new AppError('NOT_FOUND', 'Seat not found');
+    await logEvent(tx, { gameId, phase: rows[0].current_phase, actor: 'st', type: 'seat_released', payload: { seatId } });
+  });
+}
