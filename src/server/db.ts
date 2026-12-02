@@ -7,7 +7,7 @@ import type { Pool, PoolClient } from 'pg';
 /** Minimal database handle used by every server service. */
 export interface Db {
   query<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<{ rows: T[] }>;
-  /** Runs fn in a transaction. Calling transaction() on a handle that is already in one reuses it. */
+  /** Runs fn in a transaction. On a handle already in one, it runs in a savepoint inside it. */
   transaction<T>(fn: (tx: Db) => Promise<T>): Promise<T>;
 }
 
@@ -15,12 +15,32 @@ export interface Db {
 
 type PgliteLike = Pick<PGlite, 'query' | 'transaction' | 'exec'>;
 
-function pgliteTxDb(tx: { query: PGlite['query'] }): Db {
+/**
+ * A handle inside an open transaction. A nested transaction() becomes a savepoint, so a failure
+ * inside it rolls back only its own work and the outer transaction carries on.
+ */
+function inTransaction(query: Db['query']): Db {
+  let next = 0;
   const db: Db = {
-    query: async <T,>(sql: string, params?: unknown[]) => ({ rows: (await tx.query<T>(sql, params)).rows }),
-    transaction: fn => fn(db),
+    query,
+    transaction: async fn => {
+      const name = `sp_${++next}`;
+      await query(`savepoint ${name}`);
+      try {
+        const result = await fn(db);
+        await query(`release savepoint ${name}`);
+        return result;
+      } catch (err) {
+        await query(`rollback to savepoint ${name}`).catch(() => {});
+        throw err;
+      }
+    },
   };
   return db;
+}
+
+function pgliteTxDb(tx: { query: PGlite['query'] }): Db {
+  return inTransaction(async <T,>(sql: string, params?: unknown[]) => ({ rows: (await tx.query<T>(sql, params)).rows }));
 }
 
 export function pgliteDb(pg: PgliteLike): Db {
@@ -41,11 +61,7 @@ export async function applyMigrations(pg: PgliteLike): Promise<void> {
 // ---------------------------------------------------------------- pg (production)
 
 function clientDb(client: PoolClient): Db {
-  const db: Db = {
-    query: async <T,>(sql: string, params?: unknown[]) => ({ rows: (await client.query(sql, params)).rows as T[] }),
-    transaction: fn => fn(db),
-  };
-  return db;
+  return inTransaction(async <T,>(sql: string, params?: unknown[]) => ({ rows: (await client.query(sql, params)).rows as T[] }));
 }
 
 export function poolDb(pool: Pool): Db {
