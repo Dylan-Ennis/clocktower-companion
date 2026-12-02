@@ -22,7 +22,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ gameId: string
     const seat = await requireSeat(db, req, gameId);
     const input = await readJson(req, v => {
       const o = obj(v);
-      return { promptId: str(o, 'promptId', 64), targetSeatIds: strArray(o, 'targetSeatIds', 2) };
+      return { promptId: str(o, 'promptId', 64), targetSeatIds: strArray(o, 'targetSeatIds', 15) };
     });
     const r = await submitPrompt(db, seat, input);
     await ring(r.ring);

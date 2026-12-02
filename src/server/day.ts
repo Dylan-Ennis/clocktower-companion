@@ -31,6 +31,7 @@ export interface DayView {
   executionDone: boolean;
   poisonedSeatIds: string[];
   slayerUsedSeatIds: string[];
+  shotsToday: { abilityId: string; shooterSeatId: string; targetSeatId: string; hit: boolean }[];
 }
 
 export interface DaySeatRow extends DaySeat {
@@ -88,6 +89,8 @@ export async function nominationsOn(tx: Db, gameId: string, phase: string): Prom
 
 /** Keeps "on the block" right on every nomination of the day. */
 export async function recomputeBlock(tx: Db, gameId: string, phase: string): Promise<void> {
+  // After the day's execution the block is history: later nominations don't move it.
+  if (await executionDoneOn(tx, gameId, phase)) return;
   const noms = await nominationsOn(tx, gameId, phase);
   const winner = onTheBlock(noms.map(n => ({ id: n.id, voteCount: n.vote_count, threshold: n.threshold_needed })));
   await tx.query('update nominations set on_the_block = (id = $3) where game_id = $1 and phase = $2', [gameId, phase, winner ?? '00000000-0000-0000-0000-000000000000']);
@@ -129,8 +132,8 @@ export async function dayView(db: Db, gameId: string): Promise<DayView | null> {
   const { rows: votes } = await db.query<{ nomination_id: string; voter_id: string; voted_yes: boolean }>(
     `select v.nomination_id, v.voter_id, v.voted_yes from votes v join nominations n on n.id = v.nomination_id
      where n.game_id = $1 and n.phase = $2`, [gameId, phase]);
-  const { rows: abilities } = await db.query<{ player_id: string; character_id: string; target_id: string | null; result: string; phase: string }>(
-    `select player_id, character_id, target_id, result::text as result, phase from day_abilities where game_id = $1`, [gameId]);
+  const { rows: abilities } = await db.query<{ id: string; player_id: string; character_id: string; target_id: string | null; result: string; phase: string }>(
+    `select id, player_id, character_id, target_id, result::text as result, phase from day_abilities where game_id = $1`, [gameId]);
 
   const nominations: NominationView[] = [];
   for (const n of noms) {
@@ -166,6 +169,10 @@ export async function dayView(db: Db, gameId: string): Promise<DayView | null> {
     executionDone: await executionDoneOn(db, gameId, phase),
     poisonedSeatIds: seats.filter(s => s.poisoned).map(s => s.seatId),
     slayerUsedSeatIds: abilities.filter(a => a.character_id === 'slayer').map(a => seatByPlayer.get(a.player_id)!.seatId),
+    shotsToday: abilities.filter(a => a.character_id === 'slayer' && a.phase === phase).map(a => ({
+      abilityId: a.id, shooterSeatId: seatByPlayer.get(a.player_id)!.seatId,
+      targetSeatId: seatByPlayer.get(a.target_id ?? '')?.seatId ?? '', hit: a.result === 'slayer_hit',
+    })),
   };
 }
 
@@ -349,6 +356,9 @@ export async function recordSlayerShot(
     const shooter = seatOf(seats, input.shooterSeatId);
     const target = seatOf(seats, input.targetSeatId);
     if (!shooter.alive) throw new AppError('BAD_REQUEST', 'Dead players cannot use abilities');
+    const { rows: shotBefore } = await tx.query(
+      `select 1 from day_abilities where game_id = $1 and character_id = 'slayer' and player_id = $2`, [gameId, shooter.playerId]);
+    if (shotBefore.length) throw new AppError('BAD_REQUEST', 'They have already used their shot');
     await tx.query(
       `insert into day_abilities (game_id, phase, player_id, character_id, target_id, result) values ($1, $2, $3, 'slayer', $4, $5)`,
       [gameId, phase, shooter.playerId, target.playerId, input.hit ? 'slayer_hit' : 'slayer_miss']);
@@ -387,15 +397,40 @@ export async function recordVirgin(db: Db, gameId: string, nominationId: string,
   });
 }
 
-/** Any other death (the ST's call), in any phase. */
-export async function markDeath(db: Db, gameId: string, seatId: string): Promise<Rings> {
+/** Undoes a Slayer shot recorded today, and the death it caused, if any. */
+export async function undoSlayerShot(db: Db, gameId: string, abilityId: string): Promise<Rings> {
+  return db.transaction(async tx => {
+    const { game, phase, seats } = await lockDay(tx, gameId);
+    const { rows: [shot] } = isUuid(abilityId)
+      ? await tx.query<{ id: string; target_id: string | null; result: string }>(
+          `select id, target_id, result::text as result from day_abilities
+           where id = $1 and game_id = $2 and phase = $3 and character_id = 'slayer'`, [abilityId, gameId, phase])
+      : { rows: [] as { id: string; target_id: string | null; result: string }[] };
+    if (!shot) throw new AppError('NOT_FOUND', 'Shot not found');
+    const { rows: [death] } = await tx.query<DeathRow>(
+      `select id, player_id, cause::text as cause from deaths where game_id = $1 and phase = $2 and player_id = $3 and cause = 'slayer_shot'`,
+      [gameId, phase, shot.target_id]);
+    if (shot.result === 'slayer_hit' && death) await revertDeath(tx, gameId, phase, death);
+    await tx.query('delete from day_abilities where id = $1', [shot.id]);
+    await logEvent(tx, { gameId, phase, actor: 'st', type: 'slayer_shot_undone', payload: { abilityId } });
+    return { ring: everyone(game, seats) };
+  });
+}
+
+/** Any other death (the ST's call), in any phase. By day, the Scarlet Woman can take over from the Demon. */
+export async function markDeath(db: Db, gameId: string, seatId: string, opts: { scarletWomanTakesOver?: boolean } = {}): Promise<Rings> {
   return db.transaction(async tx => {
     const game = await lockNightGame(tx, gameId);
     if (game.status !== 'in_progress' || !game.current_phase) throw new AppError('INVALID_STATE', 'The game is not running');
     const seats = await daySeats(tx, gameId, nightNumber(game.current_phase));
     const seat = seatOf(seats, seatId);
     if (!seat.alive) throw new AppError('BAD_REQUEST', 'That player is already dead');
+    if (opts.scarletWomanTakesOver && !game.current_phase.startsWith('D')) {
+      throw new AppError('BAD_REQUEST', 'At night, a Demon death is handled in the kill box');
+    }
+    const aliveBefore = seats.filter(s => s.alive).length;
     await killSeat(tx, gameId, game.current_phase, seat, 'other', null);
+    if (opts.scarletWomanTakesOver) await scarletWomanTakeover(tx, gameId, game.current_phase, seats, seat, aliveBefore);
     await logEvent(tx, { gameId, phase: game.current_phase, actor: 'st', type: 'death', payload: { seatId } });
     return { ring: everyone(game, seats) };
   });

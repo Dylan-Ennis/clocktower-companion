@@ -19,12 +19,14 @@ export async function winSuggestion(db: Db, gameId: string): Promise<{ win: WinS
   const phase = game.current_phase;
   const isDay = phase.startsWith('D');
   const seats = await daySeats(db, gameId, nightNumber(phase));
-  const { rows: deaths } = await db.query<{ player_id: string; phase: string; cause: string }>(
-    'select player_id, phase, cause::text as cause from deaths where game_id = $1', [gameId]);
+  const { rows: deaths } = await db.query<{ player_id: string; phase: string; cause: string; created_at: Date }>(
+    'select player_id, phase, cause::text as cause, created_at from deaths where game_id = $1', [gameId]);
 
   // How the most recent Demon died (a starpassed Imp's seat still says imp).
   const demonPlayers = new Set(seats.filter(s => getCharacter(s.characterId).team === 'demon').map(s => s.playerId));
-  const demonDeaths = deaths.filter(d => demonPlayers.has(d.player_id)).sort((a, b) => phaseRank(b.phase) - phaseRank(a.phase));
+  const demonDeaths = deaths
+    .filter(d => demonPlayers.has(d.player_id))
+    .sort((a, b) => phaseRank(b.phase) - phaseRank(a.phase) || new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
 
   const saint = seats.find(s => s.characterId === 'saint');
   const saintExecuted = isDay && saint && deaths.some(d => d.player_id === saint.playerId && d.phase === phase && d.cause === 'execution');

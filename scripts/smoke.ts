@@ -117,6 +117,10 @@ async function main() {
     const me = await p.call('GET', `/api/games/${gameId}/me`);
     assert(me.data.screen === 'prompt_ready' && typeof me.data.channelKey === 'string' && !leaksCharacter(me.data), `${p.name} sees the shared card, nothing more`);
     const prompt = await promptFor(p);
+    if (p === phones[0]) {
+      const three = await p.call('POST', `/api/games/${gameId}/prompt`, { promptId: prompt.promptId, targetSeatIds: prompt.players.slice(0, 3).map(x => x.seatId) });
+      assert(three.status === 400 && three.data.error === 'INVALID_TARGETS', 'too many targets are refused as INVALID_TARGETS');
+    }
     const sent = await p.call('POST', `/api/games/${gameId}/prompt`, { promptId: prompt.promptId, targetSeatIds: choose(prompt) });
     assert(sent.status === 200 && JSON.stringify(sent.data) === '{"ok":true}', `${p.name} submits and nothing is echoed`);
     const again = await p.call('POST', `/api/games/${gameId}/prompt`, { promptId: prompt.promptId, targetSeatIds: choose(prompt) });

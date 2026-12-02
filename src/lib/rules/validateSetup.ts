@@ -52,6 +52,8 @@ export function validateSetup(scriptId: string, playerCount: number, input: Setu
   const bluffs = input.bluffs.filter(Boolean);
   if (playerCount >= 7 && (bluffs.length !== 3 || new Set(bluffs).size !== 3)) {
     errors.push('Pick 3 different Demon bluffs');
+  } else if (playerCount < 7 && (bluffs.length > 3 || new Set(bluffs).size !== bluffs.length)) {
+    errors.push('Demon bluffs must be different, at most 3');
   }
   if (bluffs.some(id => { const c = byId.get(id); return !c || c.defaultAlignment !== 'good' || inPlay(id); })) {
     errors.push('Demon bluffs must be good characters not in play');

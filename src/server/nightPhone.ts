@@ -67,6 +67,10 @@ export async function submitPrompt(db: Db, seat: SeatRow, input: { promptId: str
   if (!isUuid(input.promptId)) throw new AppError('PROMPT_CLOSED', 'That prompt is no longer open');
   return db.transaction(async tx => {
     const game = await lockNightGame(tx, seat.gameId);
+    // The seat may have been released (and its token changed) since this phone was identified.
+    const { rows: still } = await tx.query(
+      'select 1 from seats where id = $1 and seat_token_hash = $2 and released_at is null', [seat.id, seat.tokenHash]);
+    if (!still.length) throw new AppError('FORBIDDEN', 'This phone is not seated in this game');
     // Claim the prompt first: a second or racing submission finds nothing left to claim.
     const { rows } = await tx.query<PromptRow>(
       `update night_prompts set submitted_at = now()

@@ -4,7 +4,7 @@ import { hashSecret, newChannelKey, newRoomCode, newSecret, normalizeCode } from
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
 import { createPlayer, getPlayer, type PlayerSummary } from '@/server/players';
-import { isUniqueViolation, isUuid } from '@/server/sql';
+import { isForeignKeyViolation, isUniqueViolation, isUuid } from '@/server/sql';
 
 export type PlayerChoice = { playerId: string } | { newName: string };
 
@@ -19,6 +19,8 @@ export interface SeatRow {
   isAlive: boolean;
   /** The seat's own doorbell channel name. */
   channelKey: string;
+  /** Hash of the token that identified this phone (server-only; never sent to a client). */
+  tokenHash: string;
 }
 
 interface GameRow {
@@ -31,12 +33,12 @@ interface GameRow {
 
 const SEAT_SELECT = `
   select s.id, s.game_id, s.player_id, s.seat_number, p.display_name, s.released_at,
-         s.current_character_id, s.is_alive, s.channel_key
+         s.current_character_id, s.is_alive, s.channel_key, s.seat_token_hash
   from seats s join players p on p.id = s.player_id`;
 
 type SeatDbRow = {
   id: string; game_id: string; player_id: string; seat_number: number; display_name: string;
-  released_at: string | null; current_character_id: string | null; is_alive: boolean; channel_key: string;
+  released_at: string | null; current_character_id: string | null; is_alive: boolean; channel_key: string; seat_token_hash: string;
 };
 
 const toSeat = (r: SeatDbRow): SeatRow => ({
@@ -49,7 +51,15 @@ const toSeat = (r: SeatDbRow): SeatRow => ({
   currentCharacterId: r.current_character_id,
   isAlive: r.is_alive,
   channelKey: r.channel_key,
+  tokenHash: r.seat_token_hash,
 });
+
+const NAME_CHANGED = 'That name was just changed. Pick your name again.';
+/** A player merged away mid-request shows up as a foreign-key error: say so plainly. */
+const friendlyMerge = (err: unknown): never => {
+  if (isForeignKeyViolation(err)) throw new AppError('BAD_REQUEST', NAME_CHANGED);
+  throw err;
+};
 
 export async function resolvePlayer(tx: Db, groupId: string, choice: PlayerChoice): Promise<PlayerSummary> {
   return 'playerId' in choice ? getPlayer(tx, groupId, choice.playerId) : createPlayer(tx, groupId, choice.newName);
@@ -79,7 +89,7 @@ export async function createGame(
           payload: { scriptId: input.scriptId, playerCount: input.playerCount, storytellerPlayerId: storyteller.id, isPractice: input.isPractice },
         });
         return { gameId: game.id, roomCode, stCode };
-      });
+      }).catch(friendlyMerge);
     } catch (err) {
       // Room codes only need to be unique among active games; retry on a collision.
       if (!isUniqueViolation(err) || (err as { constraint?: string }).constraint === 'players_group_id_name_key_key') throw err;
@@ -144,7 +154,7 @@ export async function joinGame(
     );
     await logEvent(tx, { gameId: game.id, phase: null, actor: `seat:${seat.id}`, type: 'seat_joined', payload: { playerId: player.id, seatNumber: n + 1 } });
     return { gameId: game.id, seatId: seat.id, seatToken, player };
-  });
+  }).catch(friendlyMerge);
 }
 
 export async function seatFromToken(db: Db, gameId: string, token: string | undefined): Promise<SeatRow | null> {
@@ -182,6 +192,36 @@ export async function reorderSeats(db: Db, gameId: string, seatIdsInOrder: strin
       [gameId, seatIdsInOrder],
     );
     await logEvent(tx, { gameId, phase: null, actor: 'st', type: 'seats_reordered', payload: { seatIds: seatIdsInOrder } });
+  });
+}
+
+/**
+ * Removes a mistaken join before the game starts. The seats after it move up, and a name that
+ * was created for this join and has no other history is forgotten too.
+ */
+export async function removeLobbySeat(db: Db, gameId: string, seatId: string): Promise<void> {
+  if (!isUuid(seatId) || !isUuid(gameId)) throw new AppError('NOT_FOUND', 'Seat not found');
+  await db.transaction(async tx => {
+    const { rows: [game] } = await tx.query<{ status: string }>('select status from games where id = $1 for update', [gameId]);
+    if (!game) throw new AppError('NOT_FOUND', 'Game not found');
+    if (game.status !== 'lobby' && game.status !== 'setup') throw new AppError('INVALID_STATE', 'Seats can only be removed before the game starts');
+    const { rows: [seat] } = await tx.query<{ player_id: string }>(
+      'delete from seats where id = $1 and game_id = $2 returning player_id', [seatId, gameId]);
+    if (!seat) throw new AppError('NOT_FOUND', 'Seat not found');
+    await tx.query(
+      `update seats set seat_number = o.n
+       from (select id, row_number() over (order by seat_number) as n from seats where game_id = $1) o
+       where seats.id = o.id`,
+      [gameId]);
+    // A changed seat count makes any saved setup stale: back to the lobby.
+    await tx.query(`update games set status = 'lobby' where id = $1 and status = 'setup'`, [gameId]);
+    await tx.query('update game_setup set red_herring_player_id = null where game_id = $1 and red_herring_player_id = $2', [gameId, seat.player_id]);
+    await tx.query(
+      `delete from players p where p.id = $1
+         and not exists (select 1 from seats s where s.player_id = p.id)
+         and not exists (select 1 from games g where g.storyteller_player_id = p.id)`,
+      [seat.player_id]);
+    await logEvent(tx, { gameId, phase: null, actor: 'st', type: 'seat_removed', payload: { seatId } });
   });
 }
 
