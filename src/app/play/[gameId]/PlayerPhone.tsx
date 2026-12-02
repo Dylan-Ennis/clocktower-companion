@@ -1,0 +1,108 @@
+'use client';
+
+import Link from 'next/link';
+import { useParams } from 'next/navigation';
+import { useCallback, useEffect, useState } from 'react';
+import { RoleCard, type RevealCard } from '@/components/phone/RoleCard';
+import { SharedScreen } from '@/components/phone/SharedScreen';
+import { Card, ErrorText, Sigil } from '@/components/ui';
+import { api, ApiError } from '@/lib/client/api';
+
+type PhoneView =
+  | { screen: 'lobby'; displayName: string; seatNumber: number }
+  | { screen: 'reveal_ready'; displayName: string }
+  | { screen: 'waiting'; displayName: string };
+
+const POLL_MS = 4000;
+
+export function PlayerPhone() {
+  const { gameId } = useParams<{ gameId: string }>();
+  const [view, setView] = useState<PhoneView | null>(null);
+  const [card, setCard] = useState<RevealCard | null>(null);
+  const [notSeated, setNotSeated] = useState(false);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const refresh = useCallback(async () => {
+    try {
+      setView(await api<PhoneView>(`/api/games/${gameId}/me`));
+      setError('');
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 403 || err.status === 404)) setNotSeated(true);
+      else setError(err instanceof ApiError ? err.message : 'Connection trouble…');
+    }
+  }, [gameId]);
+
+  useEffect(() => {
+    // The first fetch happens right away; then poll, and refetch whenever the phone wakes up.
+    const first = window.setTimeout(refresh, 0);
+    const id = window.setInterval(refresh, POLL_MS);
+    const onVisible = () => { if (document.visibilityState === 'visible') refresh(); };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', refresh);
+    return () => {
+      window.clearTimeout(first);
+      window.clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', refresh);
+    };
+  }, [refresh]);
+
+  async function reveal() {
+    setBusy(true);
+    try {
+      const r = await api<{ card: RevealCard | null }>(`/api/games/${gameId}/reveal`, { method: 'POST' });
+      setCard(r.card);
+      if (!r.card) await refresh();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not reveal. Try again.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // Forget the card completely once it has been shown.
+  const done = useCallback(() => {
+    setCard(null);
+    refresh();
+  }, [refresh]);
+
+  if (notSeated) {
+    return (
+      <div className="flex flex-1 flex-col items-center justify-center text-center">
+        <Sigil size={90} />
+        <Card className="mt-6 w-full">
+          <p className="text-lg">This phone isn&apos;t seated in that game.</p>
+          <Link href="/join" className="mt-4 inline-block font-display text-gold underline-offset-4 hover:underline">Join a game</Link>
+        </Card>
+      </div>
+    );
+  }
+
+  if (card) return <RoleCard card={card} onDone={done} />;
+  if (!view) return <div className="flex flex-1 items-center justify-center"><Sigil size={110} /></div>;
+
+  if (view.screen === 'lobby') {
+    return (
+      <div className="rise flex flex-1 flex-col items-center justify-between text-center">
+        <p className="font-display text-sm uppercase tracking-[0.25em] text-mist">{view.displayName}</p>
+        <div className="flex flex-col items-center">
+          <Sigil size={130} />
+          <h1 className="mt-6 text-2xl">You&apos;re in the circle</h1>
+          <p className="mt-2 text-mist">Seat {view.seatNumber} · waiting for the Storyteller to begin.</p>
+        </div>
+        <div className="w-full">
+          <ErrorText>{error}</ErrorText>
+          <p className="text-sm text-mist">Keep this page open. Your role appears here when the game starts.</p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <>
+      <SharedScreen name={view.displayName} onReveal={view.screen === 'reveal_ready' ? reveal : undefined} busy={busy} />
+      <ErrorText>{error}</ErrorText>
+    </>
+  );
+}

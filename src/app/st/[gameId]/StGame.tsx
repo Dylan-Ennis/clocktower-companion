@@ -1,0 +1,278 @@
+'use client';
+
+import Link from 'next/link';
+import { useParams } from 'next/navigation';
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { Button, Card, ErrorText, Select, Sigil, teamLabel, teamStyle } from '@/components/ui';
+import { api, ApiError } from '@/lib/client/api';
+import { SeatOrder } from './SeatOrder';
+import type { StCharacter, StSeat, StView } from './types';
+
+const POLL_MS = 3000;
+const noopSubscribe = () => () => {};
+const TEAMS = ['townsfolk', 'outsider', 'minion', 'demon'] as const;
+
+export function StGame() {
+  const { gameId } = useParams<{ gameId: string }>();
+  const [view, setView] = useState<StView | null>(null);
+  const [forbidden, setForbidden] = useState(false);
+  const [error, setError] = useState('');
+
+  const refresh = useCallback(async () => {
+    try {
+      setView(await api<StView>(`/api/games/${gameId}/st`));
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 403 || err.status === 404)) setForbidden(true);
+    }
+  }, [gameId]);
+
+  useEffect(() => {
+    const first = window.setTimeout(refresh, 0);
+    const id = window.setInterval(refresh, POLL_MS);
+    return () => { window.clearTimeout(first); window.clearInterval(id); };
+  }, [refresh]);
+
+  const act = useCallback(async (fn: () => Promise<unknown>) => {
+    setError('');
+    try {
+      await fn();
+    } catch (err) {
+      setError(err instanceof ApiError ? [err.message, ...err.details].join(' · ') : 'Something went wrong.');
+    }
+    await refresh();
+  }, [refresh]);
+
+  if (forbidden) {
+    return (
+      <div className="flex flex-1 flex-col items-center justify-center text-center">
+        <Sigil size={90} />
+        <Card className="mt-6 w-full max-w-md">
+          <p className="text-lg">This device isn&apos;t the Storyteller for that game.</p>
+          <Link href="/st" className="mt-4 inline-block font-display text-gold underline-offset-4 hover:underline">Storyteller home</Link>
+        </Card>
+      </div>
+    );
+  }
+  if (!view) return <div className="flex flex-1 items-center justify-center"><Sigil size={100} /></div>;
+
+  const { game, seats } = view;
+  const preGame = game.status === 'lobby' || game.status === 'setup';
+  const full = seats.length === game.playerCount;
+
+  return (
+    <div className="rise flex flex-col gap-5">
+      <header className="flex flex-wrap items-end justify-between gap-4 border-b border-gold/20 pb-4">
+        <div>
+          <p className="font-display text-xs uppercase tracking-[0.3em] text-mist">Room code</p>
+          <p className="font-display text-5xl tracking-[0.25em] text-gold">{game.roomCode}</p>
+          <JoinHint roomCode={game.roomCode} />
+        </div>
+        <div className="text-right">
+          <StatusChip status={game.status} phase={game.currentPhase} practice={game.isPractice} />
+          <p className="mt-2 text-mist">{seats.length} / {game.playerCount} seated</p>
+        </div>
+      </header>
+
+      <ErrorText>{error}</ErrorText>
+
+      {preGame ? (
+        <div className="grid gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+          <Card>
+            <h2 className="text-lg">Seating</h2>
+            <p className="mb-3 text-mist">Drag players into clockwise order, starting from seat 1.</p>
+            {seats.length === 0 ? <p className="text-mist">No one has joined yet.</p> : (
+              <SeatOrder
+                seats={seats}
+                onReorder={ids => {
+                  setView(v => v && { ...v, seats: ids.map((id, i) => ({ ...v.seats.find(s => s.id === id)!, seatNumber: i + 1 })) });
+                  act(() => api(`/api/games/${gameId}/st/seats`, { method: 'POST', body: { seatIds: ids } }));
+                }}
+                onRelease={seat => {
+                  if (window.confirm(`Release ${seat.displayName}'s seat? They can rejoin from any phone.`)) {
+                    act(() => api(`/api/games/${gameId}/st/seats?seatId=${seat.id}`, { method: 'DELETE' }));
+                  }
+                }}
+              />
+            )}
+          </Card>
+          {full ? <SetupPanel view={view} act={act} /> : (
+            <Card>
+              <h2 className="text-lg">Setup</h2>
+              <p className="text-mist">Waiting for {game.playerCount - seats.length} more {game.playerCount - seats.length === 1 ? 'player' : 'players'} to join.</p>
+            </Card>
+          )}
+        </div>
+      ) : (
+        <Grimoire view={view} act={act} />
+      )}
+    </div>
+  );
+}
+
+function JoinHint({ roomCode }: { roomCode: string }) {
+  const origin = useSyncExternalStore(noopSubscribe, () => window.location.host, () => '');
+  return <p className="mt-1 text-mist">Players open <span className="text-parchment">{origin || 'this site'}/join</span> and enter <span className="text-parchment">{roomCode}</span>.</p>;
+}
+
+function StatusChip({ status, phase, practice }: { status: string; phase: string | null; practice: boolean }) {
+  const label = status === 'in_progress' ? (phase?.startsWith('N') ? `Night ${phase.slice(1)}` : `Day ${phase?.slice(1)}`) : status === 'ended' ? 'Ended' : 'Lobby';
+  return (
+    <span className="inline-flex items-center gap-2 rounded-full border border-gold/40 bg-dusk/70 px-3 py-1 font-display text-sm tracking-widest">
+      {label}{practice && <span className="text-mist">· practice</span>}
+    </span>
+  );
+}
+
+function CharacterSelect({ value, onChange, characters, label, filter, allowEmpty = true }: {
+  value: string; onChange: (id: string) => void; characters: StCharacter[]; label: string; filter?: (c: StCharacter) => boolean; allowEmpty?: boolean;
+}) {
+  return (
+    <Select aria-label={label} value={value} onChange={e => onChange(e.target.value)}>
+      {allowEmpty && <option value="">—</option>}
+      {TEAMS.map(team => {
+        const options = characters.filter(c => c.team === team && (!filter || filter(c)));
+        if (!options.length) return null;
+        return (
+          <optgroup key={team} label={teamLabel[team]}>
+            {options.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </optgroup>
+        );
+      })}
+    </Select>
+  );
+}
+
+function SetupPanel({ view, act }: { view: StView; act: (fn: () => Promise<unknown>) => Promise<void> }) {
+  const { game, seats, characters } = view;
+  const byId = useMemo(() => new Map(characters.map(c => [c.id, c])), [characters]);
+  const [assign, setAssign] = useState<Record<string, string>>(() =>
+    Object.fromEntries(seats.map(s => [s.id, s.currentCharacterId ?? ''])));
+  const [drunkShown, setDrunkShown] = useState(view.setup?.drunkShownCharacterId ?? '');
+  const [bluffs, setBluffs] = useState<string[]>(() => (view.setup?.bluffs ?? [null, null, null]).map(b => b ?? ''));
+  const [redHerring, setRedHerring] = useState(view.setup?.redHerringSeatId ?? '');
+  const [saved, setSaved] = useState(game.status === 'setup');
+
+  const inPlay = new Set(Object.values(assign).filter(Boolean));
+  const change = (fn: () => void) => { fn(); setSaved(false); };
+
+  async function draw() {
+    const r = await api<{ assignments: { seatId: string; characterId: string }[] }>(`/api/games/${game.id}/st/draw`, { method: 'POST' });
+    change(() => setAssign(Object.fromEntries(r.assignments.map(a => [a.seatId, a.characterId]))));
+  }
+
+  async function save() {
+    await act(async () => {
+      await api(`/api/games/${game.id}/st/setup`, {
+        method: 'POST',
+        body: {
+          assignments: seats.map(s => ({ seatId: s.id, characterId: assign[s.id] ?? '' })),
+          drunkShownCharacterId: inPlay.has('drunk') ? drunkShown || null : null,
+          bluffs: bluffs.filter(Boolean),
+          redHerringSeatId: redHerring || null,
+        },
+      });
+      setSaved(true);
+    });
+  }
+
+  const ftInPlay = inPlay.has('fortuneteller') || (inPlay.has('drunk') && drunkShown === 'fortuneteller');
+  const counts = TEAMS.map(t => [t, [...inPlay].filter(id => byId.get(id)?.team === t).length] as const);
+
+  return (
+    <Card>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-lg">Setup</h2>
+        <Button variant="ghost" block={false} onClick={() => act(draw)}>Draw from the bag</Button>
+      </div>
+      <p className="mt-1 text-sm text-mist">
+        {counts.map(([t, n]) => <span key={t} className={`mr-3 ${teamStyle[t]}`}>{teamLabel[t]} {n}</span>)}
+      </p>
+      <ul className="mt-3 flex flex-col gap-2">
+        {seats.map(s => (
+          <li key={s.id} className="grid grid-cols-[2rem_minmax(0,1fr)_minmax(0,1.3fr)] items-center gap-2">
+            <span className="text-center font-display text-gold">{s.seatNumber}</span>
+            <span className="truncate">{s.displayName}</span>
+            <CharacterSelect label={`Character for ${s.displayName}`} characters={characters} value={assign[s.id] ?? ''}
+              onChange={id => change(() => setAssign(a => ({ ...a, [s.id]: id })))} />
+          </li>
+        ))}
+      </ul>
+
+      <div className="mt-5 grid gap-4 sm:grid-cols-2">
+        {inPlay.has('drunk') && (
+          <div>
+            <p className="mb-1 font-display text-xs uppercase tracking-[0.2em] text-gold">The Drunk is shown</p>
+            <CharacterSelect label="Drunk's shown Townsfolk" characters={characters} value={drunkShown}
+              filter={c => c.team === 'townsfolk' && !inPlay.has(c.id)} onChange={id => change(() => setDrunkShown(id))} />
+          </div>
+        )}
+        {ftInPlay && (
+          <div>
+            <p className="mb-1 font-display text-xs uppercase tracking-[0.2em] text-gold">Fortune Teller red herring</p>
+            <Select aria-label="Red herring" value={redHerring} onChange={e => change(() => setRedHerring(e.target.value))}>
+              <option value="">—</option>
+              {seats.filter(s => byId.get(assign[s.id])?.defaultAlignment === 'good').map(s => <option key={s.id} value={s.id}>{s.displayName}</option>)}
+            </Select>
+          </div>
+        )}
+        {game.playerCount >= 7 && (
+          <div className="sm:col-span-2">
+            <p className="mb-1 font-display text-xs uppercase tracking-[0.2em] text-gold">Demon bluffs</p>
+            <div className="grid grid-cols-3 gap-2">
+              {[0, 1, 2].map(i => (
+                <CharacterSelect key={i} label={`Bluff ${i + 1}`} characters={characters} value={bluffs[i] ?? ''}
+                  filter={c => c.defaultAlignment === 'good' && !inPlay.has(c.id)}
+                  onChange={id => change(() => setBluffs(b => b.map((x, j) => (j === i ? id : x))))} />
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+
+      <div className="mt-6 flex flex-col gap-3 sm:flex-row">
+        <Button variant="ghost" onClick={save}>Save setup</Button>
+        <Button disabled={!saved} onClick={() => {
+          if (window.confirm('Start the game? Every phone will show "Tap to reveal" for its role.')) {
+            act(() => api(`/api/games/${game.id}/st/start`, { method: 'POST' }));
+          }
+        }}>Start game</Button>
+      </div>
+      {!saved && <p className="mt-2 text-sm text-mist">Save the setup to start.</p>}
+    </Card>
+  );
+}
+
+function Grimoire({ view, act }: { view: StView; act: (fn: () => Promise<unknown>) => Promise<void> }) {
+  const byId = new Map(view.characters.map(c => [c.id, c]));
+  const revealed = view.seats.filter(s => s.revealedRole).length;
+  return (
+    <Card>
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="text-lg">Grimoire</h2>
+        <p className="text-mist">{revealed} / {view.seats.length} have seen their role</p>
+      </div>
+      <ul className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+        {view.seats.map((s: StSeat) => {
+          const c = s.currentCharacterId ? byId.get(s.currentCharacterId) : undefined;
+          const shown = s.drunkShownCharacterId ? byId.get(s.drunkShownCharacterId) : undefined;
+          return (
+            <li key={s.id} className="rounded-xl border border-gold/20 bg-dusk/50 p-3">
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="truncate text-lg"><span className="mr-2 font-display text-gold">{s.seatNumber}</span>{s.displayName}</span>
+                <span className={`text-sm ${s.revealedRole ? 'text-mist' : 'text-ember'}`}>{s.revealedRole ? 'seen' : 'not seen'}</span>
+              </div>
+              <p className={`font-display ${c ? teamStyle[c.team] : ''}`}>
+                {c?.name ?? '—'}{shown && <span className="text-sm text-mist"> (thinks {shown.name})</span>}
+              </p>
+              <button className="mt-2 min-h-10 text-sm text-mist underline-offset-4 hover:text-parchment hover:underline"
+                onClick={() => act(() => api(`/api/games/${view.game.id}/st/resend-role`, { method: 'POST', body: { seatId: s.id } }))}>
+                Re-send role
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      <p className="mt-4 text-sm text-mist">Night actions arrive in the next update of the app.</p>
+    </Card>
+  );
+}

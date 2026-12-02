@@ -1,26 +1,73 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
+/* Clocktower Companion: a candle-lit night palette. Original styling, no official game art. */
+@theme {
+  --color-ink: #0d0a0b;
+  --color-night: #17121a;
+  --color-dusk: #241b28;
+  --color-blood: #8b1a1a;
+  --color-blood-bright: #b3261e;
+  --color-ember: #c2410c;
+  --color-gold: #c9a227;
+  --color-gold-dim: #8a7020;
+  --color-parchment: #efe6d2;
+  --color-mist: #a89f91;
+  --color-azure: #4a7fb5;
+
+  --font-display: var(--font-cinzel), "Times New Roman", serif;
+  --font-body: var(--font-garamond), Georgia, serif;
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+html {
+  color-scheme: dark;
+  -webkit-tap-highlight-color: transparent;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background-color: var(--color-ink);
+  background-image:
+    radial-gradient(ellipse 90% 60% at 50% -10%, rgb(139 26 26 / 0.28), transparent 70%),
+    radial-gradient(ellipse 70% 50% at 50% 110%, rgb(201 162 39 / 0.08), transparent 70%),
+    radial-gradient(1px 1px at 12% 18%, rgb(239 230 210 / 0.5), transparent),
+    radial-gradient(1px 1px at 78% 9%, rgb(239 230 210 / 0.4), transparent),
+    radial-gradient(1px 1px at 63% 31%, rgb(239 230 210 / 0.3), transparent),
+    radial-gradient(1px 1px at 28% 44%, rgb(239 230 210 / 0.25), transparent),
+    radial-gradient(1px 1px at 91% 52%, rgb(239 230 210 / 0.3), transparent);
+  background-attachment: fixed;
+  color: var(--color-parchment);
+  font-family: var(--font-body);
+  font-size: 1.125rem;
+  line-height: 1.55;
+}
+
+h1, h2, h3 {
+  font-family: var(--font-display);
+  letter-spacing: 0.04em;
+}
+
+::selection {
+  background: rgb(139 26 26 / 0.6);
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-gold);
+  outline-offset: 2px;
+}
+
+/* Gentle candle flicker for the sigil. Off for people who prefer less motion. */
+@keyframes flicker {
+  0%, 100% { opacity: 1; filter: drop-shadow(0 0 10px rgb(201 162 39 / 0.35)); }
+  45% { opacity: 0.92; filter: drop-shadow(0 0 6px rgb(201 162 39 / 0.25)); }
+  70% { opacity: 0.97; filter: drop-shadow(0 0 12px rgb(194 65 12 / 0.3)); }
+}
+.flicker { animation: flicker 4.5s ease-in-out infinite; }
+
+@keyframes rise {
+  from { opacity: 0; transform: translateY(8px) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+.rise { animation: rise 320ms ease-out both; }
+
+@media (prefers-reduced-motion: reduce) {
+  .flicker, .rise { animation: none; }
 }

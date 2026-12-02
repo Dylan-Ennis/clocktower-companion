@@ -1,0 +1,56 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+import { Button, teamLabel, teamStyle } from '@/components/ui';
+
+export interface RevealCard {
+  kind: 'role' | 'role_reminder';
+  characterName: string;
+  team: 'townsfolk' | 'outsider' | 'minion' | 'demon';
+  abilityText: string;
+}
+
+const SECONDS = 10;
+
+/** Shows a role once for 10 seconds (or until "Got it"), then calls onDone so the parent forgets it. */
+export function RoleCard({ card, onDone }: { card: RevealCard; onDone: () => void }) {
+  const [left, setLeft] = useState(SECONDS);
+
+  useEffect(() => {
+    const started = Date.now();
+    const id = window.setInterval(() => {
+      const remaining = SECONDS - Math.floor((Date.now() - started) / 1000);
+      setLeft(Math.max(0, remaining));
+      if (remaining <= 0) {
+        window.clearInterval(id);
+        onDone();
+      }
+    }, 250);
+    return () => window.clearInterval(id);
+  }, [onDone]);
+
+  const evil = card.team === 'minion' || card.team === 'demon';
+  return (
+    <div className="rise flex flex-1 flex-col items-center justify-between text-center">
+      <p className="font-display text-sm uppercase tracking-[0.25em] text-mist">
+        {card.kind === 'role' ? 'You are' : 'A reminder: you are'}
+      </p>
+      <div className="flex flex-col items-center">
+        <div className={`flex h-44 w-44 items-center justify-center rounded-full border-2 ${evil ? 'border-blood-bright/80 shadow-[0_0_50px_-8px_rgb(179_38_30/0.9)]' : 'border-azure/80 shadow-[0_0_50px_-8px_rgb(74_127_181/0.8)]'} bg-gradient-to-b from-parchment/95 to-parchment/80`}>
+          <span className="px-4 font-display text-2xl font-bold leading-tight text-ink">{card.characterName}</span>
+        </div>
+        <p className={`mt-4 font-display text-sm uppercase tracking-[0.25em] ${teamStyle[card.team]}`}>{teamLabel[card.team]}</p>
+        <p className="mt-4 max-w-xs text-lg text-parchment/90">{card.abilityText}</p>
+      </div>
+      <div className="w-full">
+        <div className="mb-3 h-1 w-full overflow-hidden rounded-full bg-dusk">
+          <div className="h-full bg-gold transition-[width] duration-300 ease-linear" style={{ width: `${(left / SECONDS) * 100}%` }} />
+        </div>
+        <Button variant="ghost" onClick={onDone} className="min-h-16 text-lg">
+          Got it ({left})
+        </Button>
+        <p className="mt-2 text-sm text-mist">You won&apos;t see this again. Remember it.</p>
+      </div>
+    </div>
+  );
+}
