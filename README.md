@@ -1,7 +1,75 @@
 # Clocktower Companion
 
-A phone-first companion for running in-person Blood on the Clocktower games. Players submit night actions privately on their phones, the Storyteller resolves the night from a live dashboard, and every game is logged for stats and analysis.
+A phone-first companion for running in-person **Blood on the Clocktower** games. Players act privately on their phones instead of closing their eyes, the Storyteller runs the night from a live grimoire, and every game is logged as clean data for stats and analysis.
 
-Status: in development. See [the design](docs/superpowers/specs/2026-12-01-clocktower-companion-design.md).
+The Storyteller always makes the calls. The app carries information privately and records it.
 
-Fan-made and unofficial; not affiliated with The Pandemonium Institute.
+> Fan-made and unofficial. Not affiliated with The Pandemonium Institute. All art and styling are original.
+
+## What works today
+
+- **Groups:** a Storyteller creates a group (a friend circle) once. Names, games and stats belong to the group.
+- **Games:** create a Trouble Brewing game for 5 to 15 players and get a four-letter room code.
+- **Joining:** players open `/join`, enter the code, and pick their name from the group's list or add a new one. Names are unique within a group, ignoring case and extra spaces. A phone remembers who it belongs to, and nothing else.
+- **Seating:** the Storyteller drags players into clockwise order. A seat can be released if a phone dies, and the player rejoins from any device.
+- **Setup:** "Draw from the bag" suggests a legal set of characters, including the Baron's extra Outsiders. The Storyteller can override anything: the Drunk's fake Townsfolk, the three Demon bluffs and the Fortune Teller's red herring. Invalid setups are refused, with plain-English reasons.
+- **Role reveal:** when the game starts, every phone shows the same "Tap to reveal" card. The role shows for 10 seconds, then is gone for good. The server refuses to send it again, so refreshing doesn't bring it back. The Drunk sees their fake Townsfolk. The Storyteller can re-send a role.
+
+Coming next: night actions and the live night checklist, info delivery at dawn, the day log, and stats with CSV export. See [the design](docs/superpowers/specs/2026-12-01-clocktower-companion-design.md) and [plans](docs/superpowers/plans).
+
+## How privacy is enforced
+
+Phones never talk to the database.
+
+- **Server code decides everything.** Every request goes through server routes (`src/app/api`), which identify the caller from an httpOnly cookie (only a hash is stored) and return just what that caller may see right now.
+- **One route carries secrets.** Only `POST /api/games/[id]/reveal` returns role content, and it stamps the card as seen in the same SQL statement, so it works exactly once.
+- **The database is locked.** Every table has row-level security on with no policies, and the public API roles have no grants.
+- **Nothing is cached.** All responses are `Cache-Control: no-store`.
+
+## Tech
+
+Next.js 16 (App Router) · TypeScript · Tailwind CSS 4 · Postgres (Supabase) via `pg` · PGlite for tests and local development · Vitest · dnd-kit.
+
+```
+src/lib/        pure game rules (night order, prompts, setup, draw) and character data
+src/server/     server-only services: db, games, setup, phone view, auth, http helpers
+src/app/api/    thin route handlers
+src/app/        pages (player: /join, /play/[id]; Storyteller: /st, /st/[id])
+supabase/       SQL migrations (schema + generated Trouble Brewing seed)
+```
+
+## Run it locally
+
+You need Node 20+. No database is required: without `DATABASE_URL`, the dev server uses an in-memory Postgres (PGlite), and its data is lost when it stops.
+
+```bash
+npm install
+npm run dev          # http://localhost:3000
+npm test             # unit + service tests (PGlite)
+npx tsx scripts/smoke.ts   # end-to-end HTTP smoke test against a running dev server
+```
+
+## Connect Supabase
+
+1. Create a Supabase project. In **Settings → API**, keep the Data API on but turn off automatic exposure of new tables. Leave RLS on.
+2. Apply the migrations:
+   ```bash
+   npx supabase login
+   npx supabase link --project-ref <your-project-ref>
+   npx supabase db push
+   ```
+3. Copy `.env.example` to `.env.local` and set `DATABASE_URL` to the **Transaction pooler** connection string (Supabase → Connect), with your database password filled in. For a verified TLS connection, also set `DATABASE_CA_CERT` to Supabase's CA certificate (Settings → Database → SSL).
+4. Use the same variables in Vercel when you deploy.
+
+## Scripts
+
+| Command | What it does |
+|---|---|
+| `npm run dev` | Dev server |
+| `npm test` | Vitest suite |
+| `npm run lint` | ESLint |
+| `npm run seed:gen` | Regenerates the character seed migration from `src/data/characters/*.json` |
+
+## License
+
+[MIT](LICENSE) © 2026 Dylan Ennis

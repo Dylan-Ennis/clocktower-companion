@@ -65,6 +65,10 @@ accounts or passwords, any AI storyteller.
 ## 5. Architecture (option 2)
 
 - **Next.js App Router + TypeScript + Tailwind**, deployed on Vercel.
+- **Amendment (Plan 2):** the server talks to Postgres directly with `pg` over `DATABASE_URL`
+  (Supabase's transaction pooler) instead of supabase-js, so each change and its event can be
+  written in one transaction. The same SQL runs on PGlite in tests and local dev. Phones still
+  never touch the database. Realtime (Plan 3) still uses the Supabase URL and service key.
 - **Supabase Postgres** holds all data. RLS is **enabled on every table with no policies**,
   so the public anon key can read and write nothing. Only server code, using the
   service-role key (server-only env var), talks to the database.
