@@ -19,7 +19,7 @@ export function csvCell(v: unknown): string {
 
 export function toCsv(columns: string[], rows: Record<string, unknown>[]): string {
   return [columns, ...rows.map(r => columns.map(c => r[c]))]
-    .map((cells, i) => (i === 0 ? (cells as string[]).map(csvCell) : cells.map(csvCell)).join(','))
+    .map(cells => cells.map(csvCell).join(','))
     .join('\r\n') + '\r\n';
 }
 
@@ -44,6 +44,7 @@ const TABLES: { table: string; where: string }[] = [
   { table: 'events', where: 'game_id = any($2)' },
   { table: 'characters', where: 'true' },
   { table: 'scripts', where: 'true' },
+  { table: 'script_characters', where: 'true' },
 ];
 
 /**
@@ -63,7 +64,7 @@ export async function exportGroup(db: Db, groupId: string): Promise<Record<strin
     const usesGroup = where.includes('$1');
     const usesGames = where.includes('$2');
     // Table and column names come from the fixed list above and the database catalogue, never from input.
-    const sql = `select ${columns.map(c => `"${c}"`).join(', ')} from ${table} where ${where.replace('$2', usesGroup ? '$2' : '$1')}`;
+    const sql = `select ${columns.map(c => `"${c}"`).join(', ')} from ${table} where ${usesGroup ? where : where.replaceAll('$2', '$1')}`;
     const params = usesGroup && usesGames ? [groupId, gameIds] : usesGroup ? [groupId] : usesGames ? [gameIds] : [];
     const { rows } = await db.query<Record<string, unknown>>(sql, params);
     files[`${table}.csv`] = toCsv(columns, rows);

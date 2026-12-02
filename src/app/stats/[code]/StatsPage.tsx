@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button, Card, ErrorText, Select, Sigil, teamStyle } from '@/components/ui';
 import { api, ApiError } from '@/lib/client/api';
 
@@ -33,10 +33,17 @@ export function StatsPage() {
   const [missing, setMissing] = useState(false);
   const [error, setError] = useState('');
 
+  // The latest request wins: a slow answer for an older toggle state is dropped.
+  const latest = useRef(0);
   const load = useCallback(async (withPractice: boolean) => {
+    const mine = ++latest.current;
     try {
-      setStats(await api<Stats>(`/api/groups/${encodeURIComponent(code)}/stats${withPractice ? '?practice=1' : ''}`));
+      const s = await api<Stats>(`/api/groups/${encodeURIComponent(code)}/stats${withPractice ? '?practice=1' : ''}`);
+      if (mine !== latest.current) return;
+      setStats(s);
+      setError('');
     } catch (err) {
+      if (mine !== latest.current) return;
       if (err instanceof ApiError && err.status === 404) setMissing(true);
       else setError(err instanceof ApiError ? err.message : 'Could not load the stats.');
     }
@@ -103,7 +110,7 @@ export function StatsPage() {
 
       <Card>
         <h2 className="text-lg">All the data</h2>
-        <p className="text-mist">Every finished game as CSV files, for Excel or Python. Text that looks like a formula starts with an apostrophe (Text that looks like a formula starts with &lsquo;, soapos;), so spreadsheets don&apos;t run it.</p>
+        <p className="text-mist">Every finished game as CSV files, for Excel or Python. Text that looks like a formula starts with an apostrophe (&apos;), so spreadsheets don&apos;t run it.</p>
         <a href={`/api/groups/${encodeURIComponent(stats.group.groupCode)}/export`}
           className="mt-3 inline-flex min-h-12 items-center rounded-xl border border-gold/40 bg-dusk/60 px-5 font-display tracking-wider text-parchment hover:border-gold/80">
           Download all data (CSV)

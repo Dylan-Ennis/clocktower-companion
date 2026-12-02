@@ -47,7 +47,9 @@ export async function mergePlayers(db: Db, groupId: string, input: { fromPlayerI
 
     const { rows: fromGames } = await tx.query<{ id: string; status: string }>(GAMES_OF, [from]);
     const { rows: keepGames } = await tx.query<{ id: string; status: string }>(GAMES_OF, [keep]);
-    if ([...fromGames, ...keepGames].some(g => g.status !== 'ended')) {
+    // A game that never started (lobby or setup) dealt no roles and may simply be abandoned,
+    // so only a game in progress blocks the merge.
+    if ([...fromGames, ...keepGames].some(g => g.status === 'in_progress')) {
       throw new AppError('INVALID_STATE', 'Wait until their current game has ended');
     }
     const keepIds = new Set(keepGames.map(g => g.id));

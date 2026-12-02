@@ -67,6 +67,18 @@ describe('mergePlayers', () => {
     expect(rows.map(key).sort()).toEqual(PLAYER_REFERENCES.map(key).sort());
   });
 
+  it('is not blocked by a game that never started (review)', async () => {
+    const { createGame, joinGame } = await import('@/server/games');
+    const { groupId } = await createGroup(db, 'G');
+    const mike = (await createPlayer(db, groupId, 'Mike')).id;
+    const mikeR = (await createPlayer(db, groupId, 'Mike R.')).id;
+    const abandoned = await createGame(db, { groupId, scriptId: 'trouble-brewing', playerCount: 5, storyteller: { newName: 'ST' }, isPractice: false });
+    await joinGame(db, { roomCode: abandoned.roomCode, player: { playerId: mike } });
+    await mergePlayers(db, groupId, { fromPlayerId: mike, keepPlayerId: mikeR });
+    const { rows } = await db.query<{ player_id: string }>('select player_id from seats where game_id = $1', [abandoned.gameId]);
+    expect(rows).toEqual([{ player_id: mikeR }]);
+  });
+
   describe('refuses (Review Focus 4)', () => {
     it('the same player, or one from another group', async () => {
       const { groupId } = await createGroup(db, 'G');

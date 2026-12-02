@@ -33,7 +33,7 @@ The Storyteller always makes the calls. The app carries information privately an
 
   Every rate shows its game count. Only finished games count, and practice games are hidden unless you tick "Include practice games".
 - **Merging players:** a Storyteller with the admin code can merge two names for the same person; their games move to the name kept.
-- **CSV export:** "Download all data (CSV)" gives every table for the group's finished games as CSV files in a zip, for Excel or Python. Secret columns (seat tokens, codes, channel names) are left out. Text that starts with `=`, `+`, `-`, `@`, a tab or a carriage return gets a leading `'` so spreadsheets don't treat it as a formula; strip it in Python if you need the raw text.
+- **CSV export:** "Download all data (CSV)" gives every table for the group's finished games as CSV files in a zip, for Excel or Python. Secret columns (seat tokens, codes, channel names) are left out. Text that starts with `=`, `+`, `-`, `@`, a tab or a carriage return gets a leading `'` so spreadsheets don't treat it as a formula; strip it in Python if you need the raw text. The files are UTF-8: in Excel, use Data → From Text/CSV (not double-click) so accented names show correctly.
 
 Coming next: deploying to Vercel, a full-game browser test, and a tidy-up of the smaller issues noted along the way. See [the design](docs/superpowers/specs/2026-12-01-clocktower-companion-design.md) and [plans](docs/superpowers/plans).
 
