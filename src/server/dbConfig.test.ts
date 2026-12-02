@@ -12,4 +12,9 @@ describe('poolConfig', () => {
   it('localhost needs no TLS', () => {
     expect(poolConfig('postgresql://u:p@localhost:5432/postgres', undefined).ssl).toBeUndefined();
   });
+  it('keeps few connections on serverless hosting (Vercel), more elsewhere', () => {
+    const url = 'postgresql://u:p@db.example.supabase.com:6543/postgres';
+    expect(poolConfig(url, undefined, { serverless: true }).max).toBe(3);
+    expect(poolConfig(url, undefined).max).toBe(5);
+  });
 });

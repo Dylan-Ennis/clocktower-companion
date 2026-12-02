@@ -93,7 +93,7 @@ async function connect(): Promise<Db> {
   if (url) {
     const { Pool } = await import('pg');
     const { poolConfig } = await import('@/server/dbConfig');
-    return poolDb(new Pool(poolConfig(url, process.env.DATABASE_CA_CERT || undefined)));
+    return poolDb(new Pool(poolConfig(url, process.env.DATABASE_CA_CERT || undefined, { serverless: Boolean(process.env.VERCEL) })));
   }
   if (process.env.NODE_ENV === 'production') throw new Error('DATABASE_URL is not set');
   const { PGlite } = await import('@electric-sql/pglite');

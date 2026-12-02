@@ -391,6 +391,25 @@ excluded from stats by default with a toggle to include them. **(builder call)**
   the database's own foreign keys), the merged player is removed, and each affected game gets a
   `player_merged` event. A merge can't be undone.
 
+### 13b. Plan 7 (real Postgres, deferred fixes, browser test, deploy prep)
+
+Dylan's decisions (2026-12-02): install Playwright and Chromium for a full-game browser test;
+fix all 33 deferred minor issues; use the installed PostgreSQL 16 for a throwaway local test
+database (stopped and removed afterwards).
+
+- **The suite also runs on real PostgreSQL** (`npm run test:pg`): each test gets a fresh clone of
+  a migrated template database, so the concurrency tests really run concurrently. All pass.
+- **Nested transactions use savepoints.**
+- **Database hardening:** a check on `events.actor`; `deaths.created_at` and nomination times use
+  `clock_timestamp()`; a default-privilege backstop for future tables. A game audit
+  (`auditGame`) checks that every player a game row names is seated (the Storyteller aside).
+- **Builder calls on the deferred list:** the structured info payload (M3) was already resolved
+  by Plan 4; a Drunk Librarian whose only Outsider is themself keeps the "0 Outsiders" pre-fill
+  with a note to the ST; the export zip carries a `README.txt` explaining the formula guard;
+  info truth is checked again at dawn against the final kill (the text stays the ST's).
+- **A full game in real browsers** (`npm run e2e`): seven phones through their own screens.
+- **Ready to deploy:** README "Deploy to Vercel"; three database connections per copy on Vercel.
+
 ## 13. Build order
 
 No game date is set (Dylan), so the spec's build order stands, with the identity work

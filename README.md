@@ -35,7 +35,7 @@ The Storyteller always makes the calls. The app carries information privately an
 - **Merging players:** a Storyteller with the admin code can merge two names for the same person; their games move to the name kept.
 - **CSV export:** "Download all data (CSV)" gives every table for the group's finished games as CSV files in a zip, for Excel or Python. Secret columns (seat tokens, codes, channel names) are left out. Text that starts with `=`, `+`, `-`, `@`, a tab or a carriage return gets a leading `'` so spreadsheets don't treat it as a formula; strip it in Python if you need the raw text. The files are UTF-8: in Excel, use Data → From Text/CSV (not double-click) so accented names show correctly.
 
-Coming next: deploying to Vercel, a full-game browser test, and a tidy-up of the smaller issues noted along the way. See [the design](docs/superpowers/specs/2026-12-01-clocktower-companion-design.md) and [plans](docs/superpowers/plans).
+A full Trouble Brewing game for 5 to 15 players runs start to finish with phones only. Next: deploying it (below) and playing a real game. See [the design](docs/superpowers/specs/2026-12-01-clocktower-companion-design.md) and [plans](docs/superpowers/plans).
 
 ## How privacy is enforced
 
@@ -83,12 +83,47 @@ npx tsx scripts/smoke.ts   # end-to-end HTTP smoke test against a running dev se
 4. Optional, for instant updates (the "doorbell"): set `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` (the anon or publishable key) and `SUPABASE_SERVICE_ROLE_KEY` (server only, never `NEXT_PUBLIC_`). In Supabase → Realtime settings, leave public channels allowed. Channel names are long random secrets and messages carry no data. Without these, screens refresh every few seconds instead.
 5. Use the same variables in Vercel when you deploy.
 
+## Deploy to Vercel
+
+Use two Supabase projects: `clocktower-dev` for trying things out and `clocktower-prod` for real games.
+
+1. **Create `clocktower-prod`** in Supabase (free plan) and keep its database password safe. Settings as in "Connect Supabase" above.
+2. **Push the migrations to it** (after they've been tried on dev):
+   ```bash
+   npx supabase link --project-ref <prod-project-ref>
+   npx supabase db push
+   ```
+3. **Import the repo in Vercel:** Vercel → Add New → Project → pick `clocktower-companion` from GitHub. Framework: Next.js (detected). No build settings to change.
+4. **Set the environment variables** (Project → Settings → Environment Variables, Production):
+   | Name | Value |
+   |---|---|
+   | `DATABASE_URL` | prod's **Transaction pooler** connection string, with the password filled in |
+   | `DATABASE_CA_CERT` | optional: Supabase's CA certificate, for a verified TLS connection |
+   | `NEXT_PUBLIC_SUPABASE_URL` | prod's project URL (for the instant-update doorbell) |
+   | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | prod's anon / publishable key |
+   | `SUPABASE_SERVICE_ROLE_KEY` | prod's service role key (server only) |
+5. **Deploy.** Without `DATABASE_URL` the production build refuses to start rather than use a throwaway database.
+6. **Check it:** `npx tsx scripts/smoke.ts https://<your-app>.vercel.app` plays a 5-player practice game end to end and prints `SMOKE PASSED`. It leaves a practice group ("Smoke Test Group") behind, which stats ignore.
+
+On Vercel each copy of the app keeps at most 3 database connections; Supabase's transaction pooler shares them out.
+
+## Testing
+
+| Command | What it checks |
+|---|---|
+| `npm test` | The whole suite (374 tests) on an in-memory Postgres (PGlite). |
+| `npm run test:pg` | The same suite on a real PostgreSQL server, so the "two phones at once" tests really run at once. Uses a throwaway local server on port 55432, made from the PostgreSQL binaries already installed (set `PG_BIN` if they're not in the default place). Add `-- --remove` to delete its folder afterwards. |
+| `npm run e2e` | One full game in real browsers (Playwright): a Storyteller and seven phones, checking no phone ever shows a character outside its own reveal. Needs `npx playwright install chromium` once. |
+| `npx tsx scripts/smoke.ts [url]` | A full game over HTTP against a running server (defaults to `http://localhost:3000`). |
+
 ## Scripts
 
 | Command | What it does |
 |---|---|
 | `npm run dev` | Dev server |
 | `npm test` | Vitest suite |
+| `npm run test:pg` | Vitest suite on a throwaway local PostgreSQL |
+| `npm run e2e` | Full game in real browsers (Playwright) |
 | `npm run lint` | ESLint |
 | `npm run seed:gen` | Regenerates the character seed migration from `src/data/characters/*.json` |
 
