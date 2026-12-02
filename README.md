@@ -19,7 +19,11 @@ The Storyteller always makes the calls. The app carries information privately an
 - **The kill:** the Imp's kill is pre-filled from what the app knows (Monk, Soldier, poisoned Imp, Mayor, starpass), and the Storyteller confirms or changes it. A Ravenkeeper killed tonight can be sent their silent second prompt.
 - **Dawn:** ends the night and records poison, protection and the Butler's master. Phones only ever see who was alive at dusk, so a kill never shows early.
 
-Coming next: info delivery at dawn (with true/false checks and the Ravenkeeper's instant answer), the day log, and stats with CSV export. See [the design](docs/superpowers/specs/2026-12-01-clocktower-companion-design.md) and [plans](docs/superpowers/plans).
+- **Info:** each info row (Washerwoman, Librarian, Investigator, Chef, Empath, Fortune Teller, Undertaker) comes with the true answer already filled in. The Storyteller adjusts it with a few taps and sends it. The app records whether what was sent is true, and the Storyteller can count a Spy or Recluse registration as true. Minion info, Demon info (with the bluffs) and the Spy's grimoire are one tap each.
+- **Dawn release:** at Dawn every phone shows the same "Tap to reveal" card at the same moment: the player's info, "Nothing new for you tonight", or (after the Imp passes the Demon on) their new role. Each card shows once.
+- **The Ravenkeeper:** the Storyteller sets the answer in advance: correct info, or a fake, with separate answers for the Spy, the Recluse and the real holder of the fake. A killed Ravenkeeper sees their answer the moment they pick.
+
+Coming next: the day log (nominations, votes, executions), the end of the game, and stats with CSV export. See [the design](docs/superpowers/specs/2026-12-01-clocktower-companion-design.md) and [plans](docs/superpowers/plans).
 
 ## How privacy is enforced
 

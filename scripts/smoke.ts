@@ -1,6 +1,6 @@
 // End-to-end HTTP smoke test. Start `npm run dev` (no DATABASE_URL → in-memory DB), then:
 //   npx tsx scripts/smoke.ts [baseUrl]
-// Plays a 5-player game from the lobby through two nights, with one cookie jar per "phone".
+// Plays a 5-player game from the lobby through two nights and a dawn release, with one cookie jar per "phone".
 import { charactersForScript } from '../src/lib/characters';
 
 const base = process.argv[2] ?? 'http://localhost:3000';
@@ -125,7 +125,21 @@ async function main() {
   }
   const n1 = await st.call('GET', `/api/games/${gameId}/st`);
   assert(n1.data.night.progress.submitted === 5, 'the Storyteller sees all 5 choices arrive');
+  const chefRow = n1.data.night.rows.find((r: { actingAs?: string }) => r.actingAs === 'chef');
+  assert(chefRow.info?.suggestion?.type === 'number', 'the Chef’s true number is pre-filled');
+  const sentInfo = await st.call('POST', `/api/games/${gameId}/st/info`, { seatId: chefRow.seatId, draft: chefRow.info.suggestion });
+  assert(sentInfo.status === 200, 'the Storyteller sends the Chef their info');
+  for (const p of phones) {
+    assert((await p.call('GET', `/api/games/${gameId}/me`)).data.screen === 'waiting', `${p.name}'s phone shows nothing before dawn`);
+  }
   assert((await st.call('POST', `/api/games/${gameId}/st/dawn`)).status === 200, 'Dawn ends night 1');
+  for (const p of phones) {
+    assert((await p.call('GET', `/api/games/${gameId}/me`)).data.screen === 'reveal_ready', `${p.name}'s phone lights up at dawn`);
+    const card = (await p.call('POST', `/api/games/${gameId}/reveal`)).data.card;
+    const isChef = seatOfPhone.get(p) === chefRow.seatId;
+    assert(isChef ? card.kind === 'info' && /pairs? of evil players/.test(card.text) : card.kind === 'nothing', `${p.name} gets ${isChef ? 'their info' : '"Nothing new"'} at dawn`);
+    assert((await p.call('POST', `/api/games/${gameId}/reveal`)).data.card === null, `${p.name}'s dawn card is gone after one look`);
+  }
 
   // ------------------------------------------------------------ night 2
   assert((await st.call('POST', `/api/games/${gameId}/st/dusk`)).status === 200, 'Dusk starts night 2');

@@ -264,6 +264,27 @@ revisit this rule for that script (for example, a second round for everyone).
 - **Dawn writes the night's facts:** `status_effects` (poisoned, protected, master) and each
   night action's `was_poisoned`, `was_drunk` and `ability_worked`.
 
+### 9c. Plan 4 rulings (builder calls, made while building info)
+
+- **Every seat gets a card at every dawn**, dead or alive. Seats with no info get "Nothing new
+  for you tonight", stored as `info_given` with `info_type = nothing`. Stats should filter
+  these out.
+- **Info cards carry a finished sentence** in `info_text`, written at send time. The structured
+  columns are kept for stats. The Librarian's "no Outsiders" is `number 0`. The Fortune
+  Teller's yes/no is `number 1/0`.
+- **Truth is about the statement, not the ability**: a Drunk Empath shown the right number is
+  `true`. When a Spy or Recluse is involved, the check uses real characters. The ST can tick
+  "counts as true", stored with `registered_as_note`.
+- **Re-sending before dawn replaces** the unreleased row of the same type. Nothing can be sent
+  after dawn.
+- **Minion info, Demon info and the Spy's grimoire are generated and sent with one tap**, with
+  no editing in v1.
+- **A starpass's new Imp gets their role card at dawn automatically**, since the ST already
+  confirmed the kill.
+- **Ravenkeeper preset storage:** stored as `{ default, bySeat }` on the Ravenkeeper's dusk
+  prompt row, with precedence applied when the map is built. A Ravenkeeper's prompt can't be
+  reopened once their answer has been shown.
+
 ## 10. Storyteller dashboard (deltas from the spec)
 
 The spec's six ST screens stand. Additions:
