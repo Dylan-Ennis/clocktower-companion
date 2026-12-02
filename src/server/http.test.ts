@@ -1,4 +1,4 @@
-import { json, handle, readJson, cookieNames, setAuthCookie, nullableBool, oneOf, infoDraft, ravenPreset } from '@/server/http';
+import { json, handle, readJson, cookieNames, setAuthCookie, nullableBool, oneOf, infoDraft, ravenPreset, votesInput } from '@/server/http';
 import { AppError } from '@/server/errors';
 
 describe('http helpers', () => {
@@ -68,5 +68,17 @@ describe('info validators', () => {
     expect(ravenPreset({ default: 'correct', bySeat: { a: 'imp' } })).toEqual({ default: 'correct', bySeat: { a: 'imp' } });
     expect(() => ravenPreset({ default: 'correct', bySeat: 'imp' })).toThrow(expect.objectContaining({ code: 'BAD_REQUEST' }));
     expect(() => ravenPreset({ default: 'correct', bySeat: { a: 3 } })).toThrow(expect.objectContaining({ code: 'BAD_REQUEST' }));
+  });
+});
+
+describe('votesInput', () => {
+  it('takes a count or a list of yes voters', () => {
+    expect(votesInput({ count: 4 })).toEqual({ count: 4 });
+    expect(votesInput({ yesSeatIds: ['a', 'b'] })).toEqual({ yesSeatIds: ['a', 'b'] });
+  });
+  it('rejects both, neither, or a bad count', () => {
+    for (const bad of [{ count: 4, yesSeatIds: [] }, {}, { count: 'x' }, { yesSeatIds: 'a' }]) {
+      expect(() => votesInput(bad)).toThrow(expect.objectContaining({ code: 'BAD_REQUEST' }));
+    }
   });
 });

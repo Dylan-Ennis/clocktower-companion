@@ -141,6 +141,14 @@ export function ravenPreset(v: unknown): RavenPreset {
   }
   return { default: str(o, 'default', 64), bySeat: bySeat as Record<string, string> };
 }
+/** The vote count (light logging) or the yes voters (full logging), never both. */
+export function votesInput(v: unknown): { count: number } | { yesSeatIds: string[] } {
+  const o = obj(v);
+  const hasCount = o.count !== undefined;
+  const hasList = o.yesSeatIds !== undefined;
+  if (hasCount === hasList) throw new AppError('BAD_REQUEST', 'Send a vote count or the list of yes votes');
+  return hasCount ? { count: int(o, 'count') } : { yesSeatIds: strArray(o, 'yesSeatIds', 20) };
+}
 /** `{ playerId }` or `{ newName }`. */
 export function playerChoice(v: unknown): { playerId: string } | { newName: string } {
   const o = obj(v);
