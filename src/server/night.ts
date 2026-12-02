@@ -190,6 +190,33 @@ export async function openNight(db: Db, gameId: string): Promise<Rings> {
   });
 }
 
+/**
+ * The dawn release: every seat gets its card at the same moment. A Minion who became the Imp
+ * tonight learns it; sent info is released; everyone else gets "Nothing new for you tonight".
+ */
+async function releaseDawnCards(tx: Db, gameId: string, phase: string): Promise<void> {
+  await tx.query(
+    `insert into info_given (game_id, phase, player_id, info_type, shown_character_id, info_is_true, released_at)
+     select game_id, phase, player_id, 'role_reminder', to_character_id, 'true', now()
+     from role_changes where game_id = $1 and phase = $2 and cause = 'starpass'`,
+    [gameId, phase]);
+  await tx.query(
+    'update info_given set released_at = now() where game_id = $1 and phase = $2 and released_at is null',
+    [gameId, phase]);
+  await tx.query(
+    `insert into info_given (game_id, phase, player_id, info_type, info_text, released_at)
+     select s.game_id, $2::text, s.player_id, 'nothing', 'Nothing new for you tonight.', now()
+     from seats s
+     where s.game_id = $1 and not exists (
+       select 1 from info_given i
+       where i.game_id = s.game_id and i.phase = $2::text and i.player_id = s.player_id
+         -- The start-of-game role card and a role re-sent earlier tonight don't count;
+         -- a starpass role card added just now does.
+         and i.info_type <> 'role' and not (i.info_type = 'role_reminder' and i.sent_at < now())
+     )`,
+    [gameId, phase]);
+}
+
 /** The ST's Dawn: records tonight's effects, closes the prompts and starts the day. */
 export async function dawn(db: Db, gameId: string): Promise<Rings> {
   return db.transaction(async tx => {
@@ -226,6 +253,7 @@ export async function dawn(db: Db, gameId: string): Promise<Rings> {
       'update night_prompts set closed_at = now() where game_id = $1 and phase = $2 and closed_at is null',
       [gameId, phase],
     );
+    await releaseDawnCards(tx, gameId, phase);
     await startPhase(tx, gameId, phase, `D${nightNumber(phase)}`);
     await logEvent(tx, { gameId, phase, actor: 'st', type: 'dawn' });
     return { ring: await everyone(tx, game) };

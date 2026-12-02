@@ -2,7 +2,7 @@ import { createTestDb } from '@/server/testDb';
 import { dawn, openNight } from '@/server/night';
 import { openPrompt, submitPrompt } from '@/server/nightPhone';
 import { confirmKill, nightView, reopenPrompt, sendTrigger, setPoisonOverride, type NightRowCharacter } from '@/server/nightSt';
-import { phoneView } from '@/server/phone';
+import { phoneView, revealNext } from '@/server/phone';
 import { stView } from '@/server/stView';
 import { startedGame, type StartedGame } from '@/server/nightTestKit';
 import type { Db } from '@/server/db';
@@ -30,6 +30,7 @@ beforeEach(async () => {
   g = await startedGame(db, TEN);
   await openNight(db, g.gameId);
   await dawn(db, g.gameId);
+  for (const s of g.seats) await revealNext(db, s); // night 1's dawn cards
   await openNight(db, g.gameId); // N2
 });
 

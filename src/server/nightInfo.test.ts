@@ -150,6 +150,14 @@ describe('the Ravenkeeper preset and instant answer (Review Focus 2)', () => {
   it('a Recluse shown as evil is recorded as a registration call', async () => {
     expect((await answerFor('recluse', preset)).row).toMatchObject({ shown_character_id: 'imp', info_is_true: 'false', registered_as_note: 'Spy/Recluse registration' });
   });
+  it('is not released twice at dawn, and replaces "Nothing new" for that seat', async () => {
+    const { r } = await answerFor('empath', null);
+    await dawn(db, r.gameId);
+    const { rows } = await db.query<{ info_type: string }>(
+      `select info_type from info_given where game_id = $1 and phase = 'N2' and player_id = $2`, [r.gameId, r.seatOf('ravenkeeper').playerId]);
+    expect(rows.map(x => x.info_type)).toEqual(['character']);
+  });
+
   it('cannot be reopened once the answer has been shown', async () => {
     const { r, id } = await answerFor('empath', null);
     expect((await errOf(reopenPrompt(db, r.gameId, id('ravenkeeper'), 'triggered')))?.code).toBe('INVALID_STATE');

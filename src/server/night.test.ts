@@ -2,6 +2,11 @@ import { createTestDb } from '@/server/testDb';
 import { dawn, nightNumber, openNight } from '@/server/night';
 import { startedGame } from '@/server/nightTestKit';
 import type { Db } from '@/server/db';
+import type { SeatRow } from '@/server/games';
+import { sendInfo } from '@/server/nightInfo';
+import { openPrompt, submitPrompt } from '@/server/nightPhone';
+import { confirmKill } from '@/server/nightSt';
+import { phoneView, revealNext } from '@/server/phone';
 
 let db: Db;
 beforeEach(async () => { db = await createTestDb(); });
@@ -112,5 +117,49 @@ describe('dawn', () => {
     const { rows: [action] } = await db.query('select was_poisoned, was_drunk, ability_worked from night_actions where player_id = $1', [poisoner.playerId]);
     expect(action).toEqual({ was_poisoned: false, was_drunk: false, ability_worked: true });
     expect((await errOf(dawn(db, g.gameId)))?.code).toBe('INVALID_STATE');
+  });
+});
+
+describe('the dawn release (Review Focus 1)', () => {
+  const screens = async (g: { seats: SeatRow[] }) => Promise.all(g.seats.map(async s => (await phoneView(db, s)).screen));
+
+  it('gives every seat "Nothing new" when nothing was sent', async () => {
+    const g = await startedGame(db, EIGHT);
+    await openNight(db, g.gameId);
+    await dawn(db, g.gameId);
+    expect(new Set(await screens(g))).toEqual(new Set(['reveal_ready']));
+    for (const s of g.seats) {
+      expect(await revealNext(db, s)).toEqual({ kind: 'nothing', text: 'Nothing new for you tonight.' });
+      expect(await revealNext(db, s)).toBeNull();
+    }
+  });
+
+  it('releases sent info only at dawn, and everyone else gets "Nothing new"', async () => {
+    const g = await startedGame(db, EIGHT);
+    await openNight(db, g.gameId);
+    const ww = g.seatOf('washerwoman');
+    await sendInfo(db, g.gameId, ww.id, { draft: { type: 'two_players_one_character', playerSeatIds: [g.seatOf('empath').id, g.seatOf('chef').id], characterId: 'empath' } });
+    expect((await screens(g)).includes('reveal_ready')).toBe(false);
+    await dawn(db, g.gameId);
+    expect(await revealNext(db, ww)).toEqual({ kind: 'info', text: 'One of P1 or P4 is the Empath.' });
+    expect(await revealNext(db, ww)).toBeNull();
+    expect(await revealNext(db, g.seatOf('chef'))).toMatchObject({ kind: 'nothing' });
+  });
+
+  it('tells a Minion who became the Imp, instead of "Nothing new"', async () => {
+    const g = await startedGame(db, EIGHT);
+    await openNight(db, g.gameId);
+    await dawn(db, g.gameId);
+    for (const s of g.seats) await revealNext(db, s); // night 1's cards
+    await openNight(db, g.gameId);
+    const imp = g.seatOf('imp');
+    const p = (await openPrompt(db, imp))!;
+    await submitPrompt(db, imp, { promptId: p.promptId, targetSeatIds: [imp.id] });
+    await confirmKill(db, g.gameId, { outcome: 'kill_succeeded', diedSeatId: imp.id, newImpSeatId: g.seatOf('poisoner').id });
+    await dawn(db, g.gameId);
+    const card = await revealNext(db, g.seatOf('poisoner'));
+    expect(card).toMatchObject({ kind: 'role_reminder', characterName: 'Imp', team: 'demon' });
+    expect(await revealNext(db, g.seatOf('poisoner'))).toBeNull();
+    expect(await revealNext(db, imp)).toMatchObject({ kind: 'nothing' });
   });
 });

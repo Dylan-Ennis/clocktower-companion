@@ -115,7 +115,7 @@ describe('submitPrompt', () => {
       const promptId = (await promptOf('empath')).promptId;
       await dawn(db, g.gameId);
       expect((await errOf(submitPrompt(db, g.seatOf('empath'), { promptId, targetSeatIds: [g.seatOf('imp').id] })))?.code).toBe('PROMPT_CLOSED');
-      expect((await phoneView(db, g.seatOf('empath'))).screen).toBe('waiting');
+      expect((await phoneView(db, g.seatOf('empath'))).screen).toBe('reveal_ready'); // the dawn card, not the prompt
     });
 
     it('a released seat’s old token no longer finds the seat', async () => {
