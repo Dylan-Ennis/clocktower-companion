@@ -129,8 +129,8 @@ export async function dayView(db: Db, gameId: string): Promise<DayView | null> {
   const { rows: votes } = await db.query<{ nomination_id: string; voter_id: string; voted_yes: boolean }>(
     `select v.nomination_id, v.voter_id, v.voted_yes from votes v join nominations n on n.id = v.nomination_id
      where n.game_id = $1 and n.phase = $2`, [gameId, phase]);
-  const { rows: abilities } = await db.query<{ player_id: string; character_id: string; target_id: string | null; result: string }>(
-    `select player_id, character_id, target_id, result::text as result from day_abilities where game_id = $1`, [gameId]);
+  const { rows: abilities } = await db.query<{ player_id: string; character_id: string; target_id: string | null; result: string; phase: string }>(
+    `select player_id, character_id, target_id, result::text as result, phase from day_abilities where game_id = $1`, [gameId]);
 
   const nominations: NominationView[] = [];
   for (const n of noms) {
@@ -139,7 +139,7 @@ export async function dayView(db: Db, gameId: string): Promise<DayView | null> {
     let virgin: NominationView['virgin'] = null;
     if (nominee.characterId === 'virgin') {
       const before = await nominatedBefore(db, gameId, n.nominee_id, n.id);
-      const rec = abilities.find(a => a.character_id === 'virgin' && a.player_id === n.nominee_id && a.target_id === n.nominator_id);
+      const rec = abilities.find(a => a.character_id === 'virgin' && a.phase === phase && a.player_id === n.nominee_id && a.target_id === n.nominator_id);
       virgin = { ...virginTrigger(nominee, nominator, before), recorded: (rec?.result as 'virgin_triggered' | 'no_effect') ?? null };
     }
     const mine = votes.filter(v => v.nomination_id === n.id);
@@ -208,18 +208,30 @@ async function clearVotes(tx: Db, nominationId: string): Promise<void> {
 }
 
 /** The vote count (light) or each yes vote (full). Dead players vote with their one ghost vote. */
-export async function setVotes(db: Db, gameId: string, nominationId: string, input: { count: number } | { yesSeatIds: string[] }): Promise<Rings> {
+export type VotesInput = { count: number } | { delta: number } | { yesSeatIds: string[] };
+
+/**
+ * The vote count (light), one more or one fewer (each tap, applied under the game lock so fast
+ * taps all count), or each yes vote (full). Dead players vote with their one ghost vote; a vote
+ * recorded while the voter was alive stays a living vote when the list is entered again.
+ */
+export async function setVotes(db: Db, gameId: string, nominationId: string, input: VotesInput): Promise<Rings> {
   return db.transaction(async tx => {
     const { game, phase } = await lockDay(tx, gameId);
     const n = await nominationToday(tx, gameId, phase, nominationId);
     if (n.executed) throw new AppError('INVALID_STATE', 'This nomination has already been executed');
+    // A yes that wasn't a ghost vote proves the voter was alive when they voted.
+    const { rows: before } = await tx.query<{ voter_id: string; voted_yes: boolean; was_ghost_vote: boolean }>(
+      'select voter_id, voted_yes, was_ghost_vote from votes where nomination_id = $1', [n.id]);
+    const votedWhileAlive = new Set(before.filter(v => v.voted_yes && !v.was_ghost_vote).map(v => v.voter_id));
     await clearVotes(tx, n.id);
     const seats = await daySeats(tx, gameId, nightNumber(phase));
-    const voters = seats.filter(s => s.alive || !s.ghostVoteUsed);
+    const living = (s: DaySeatRow) => s.alive || votedWhileAlive.has(s.playerId);
+    const voters = seats.filter(s => living(s) || !s.ghostVoteUsed);
     let count: number;
-    if ('count' in input) {
-      count = input.count;
-      if (!Number.isInteger(count) || count < 0 || count > voters.length) throw new AppError('BAD_REQUEST', `Votes must be between 0 and ${voters.length}`);
+    if ('count' in input || 'delta' in input) {
+      count = 'count' in input ? input.count : n.vote_count + input.delta;
+      if (!Number.isInteger(count) || count < 0 || count > seats.length) throw new AppError('BAD_REQUEST', `Votes must be between 0 and ${seats.length}`);
     } else {
       const yes = input.yesSeatIds;
       if (new Set(yes).size !== yes.length || yes.some(id => !voters.some(v => v.seatId === id))) {
@@ -227,7 +239,7 @@ export async function setVotes(db: Db, gameId: string, nominationId: string, inp
       }
       for (const v of voters) {
         const votedYes = yes.includes(v.seatId);
-        const ghost = votedYes && !v.alive;
+        const ghost = votedYes && !living(v);
         await tx.query(
           'insert into votes (nomination_id, voter_id, voted_yes, was_ghost_vote) values ($1, $2, $3, $4)',
           [n.id, v.playerId, votedYes, ghost]);
@@ -246,10 +258,10 @@ export async function deleteNomination(db: Db, gameId: string, nominationId: str
   return db.transaction(async tx => {
     const { game, phase } = await lockDay(tx, gameId);
     const n = await nominationToday(tx, gameId, phase, nominationId);
-    const { rows: virgin } = await tx.query(
-      `select 1 from day_abilities where game_id = $1 and phase = $2 and character_id = 'virgin' and player_id = $3 and target_id = $4`,
+    if (n.executed || (await virginDeath(tx, gameId, phase, n.nominator_id))) throw new AppError('INVALID_STATE', 'Undo the execution first');
+    await tx.query(
+      `delete from day_abilities where game_id = $1 and phase = $2 and character_id = 'virgin' and player_id = $3 and target_id = $4`,
       [gameId, phase, n.nominee_id, n.nominator_id]);
-    if (n.executed || virgin.length) throw new AppError('INVALID_STATE', 'Undo the death first');
     await clearVotes(tx, n.id);
     await tx.query('delete from nominations where id = $1', [n.id]);
     await recomputeBlock(tx, gameId, phase);
@@ -360,10 +372,11 @@ export async function recordVirgin(db: Db, gameId: string, nominationId: string,
     const virgin = seats.find(s => s.playerId === n.nominee_id)!;
     const nominator = seats.find(s => s.playerId === n.nominator_id)!;
     if (virgin.characterId !== 'virgin') throw new AppError('BAD_REQUEST', 'That nominee is not the Virgin');
-    const { rows: done } = await tx.query(
-      `select 1 from day_abilities where game_id = $1 and character_id = 'virgin' and player_id = $2 and target_id = $3 and phase = $4`,
+    // A result can be changed until a death hangs off it (undo that death first).
+    if (await virginDeath(tx, gameId, phase, nominator.playerId)) throw new AppError('INVALID_STATE', 'Undo the death first');
+    await tx.query(
+      `delete from day_abilities where game_id = $1 and character_id = 'virgin' and player_id = $2 and target_id = $3 and phase = $4`,
       [gameId, virgin.playerId, nominator.playerId, phase]);
-    if (done.length) throw new AppError('INVALID_STATE', 'Already recorded');
     if (triggered && (await executionDoneOn(tx, gameId, phase))) throw new AppError('INVALID_STATE', 'There has already been an execution today');
     await tx.query(
       `insert into day_abilities (game_id, phase, player_id, character_id, target_id, result) values ($1, $2, $3, 'virgin', $4, $5)`,
@@ -390,6 +403,29 @@ export async function markDeath(db: Db, gameId: string, seatId: string): Promise
 
 type DeathRow = { id: string; player_id: string; cause: string };
 
+async function virginDeath(tx: Db, gameId: string, phase: string, nominatorPlayerId: string): Promise<boolean> {
+  const { rows } = await tx.query(
+    `select 1 from deaths where game_id = $1 and phase = $2 and player_id = $3 and cause = 'virgin_trigger'`, [gameId, phase, nominatorPlayerId]);
+  return rows.length > 0;
+}
+
+/** Undoes an execution from its nomination: works even when the nominee was already dead. */
+export async function undoExecution(db: Db, gameId: string, nominationId: string): Promise<Rings> {
+  return db.transaction(async tx => {
+    const { game, phase, seats } = await lockDay(tx, gameId);
+    const n = await nominationToday(tx, gameId, phase, nominationId);
+    if (!n.executed) throw new AppError('INVALID_STATE', 'That nomination was not executed');
+    const { rows: [d] } = await tx.query<DeathRow>(
+      `select id, player_id, cause::text as cause from deaths where game_id = $1 and phase = $2 and player_id = $3 and cause = 'execution'`,
+      [gameId, phase, n.nominee_id]);
+    if (d) await revertDeath(tx, gameId, phase, d);
+    await tx.query('update nominations set executed = false where id = $1', [n.id]);
+    await recomputeBlock(tx, gameId, phase);
+    await logEvent(tx, { gameId, phase, actor: 'st', type: 'execution_undone', payload: { nominationId } });
+    return { ring: everyone(game, seats) };
+  });
+}
+
 /** Undoes a death from this phase (not a night kill: change that in the kill box). */
 export async function undoDeath(db: Db, gameId: string, deathId: string): Promise<Rings> {
   return db.transaction(async tx => {
@@ -404,6 +440,15 @@ export async function undoDeath(db: Db, gameId: string, deathId: string): Promis
       : [];
     const d = found[0];
     if (!d) throw new AppError('INVALID_STATE', 'Only a death from this phase can be undone here');
+    await revertDeath(tx, gameId, phase, d);
+    await logEvent(tx, { gameId, phase, actor: 'st', type: 'death_undone', payload: { deathId } });
+    const seats = await daySeats(tx, gameId, nightNumber(phase));
+    return { ring: everyone(game, seats) };
+  });
+}
+
+/** Puts a seat back as it was before this death, with everything the death set off. */
+async function revertDeath(tx: Db, gameId: string, phase: string, d: DeathRow): Promise<void> {
     await tx.query('delete from deaths where id = $1', [d.id]);
     const { rows: [seat] } = await tx.query<{ current_character_id: string }>(
       `update seats set is_alive = true, died_in_phase = null, death_cause = null
@@ -427,8 +472,4 @@ export async function undoDeath(db: Db, gameId: string, deathId: string): Promis
         await tx.query('delete from role_changes where id = $1', [c.id]);
       }
     }
-    await logEvent(tx, { gameId, phase, actor: 'st', type: 'death_undone', payload: { deathId } });
-    const seats = await daySeats(tx, gameId, nightNumber(phase));
-    return { ring: everyone(game, seats) };
-  });
 }

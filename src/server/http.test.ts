@@ -75,9 +75,10 @@ describe('votesInput', () => {
   it('takes a count or a list of yes voters', () => {
     expect(votesInput({ count: 4 })).toEqual({ count: 4 });
     expect(votesInput({ yesSeatIds: ['a', 'b'] })).toEqual({ yesSeatIds: ['a', 'b'] });
+    expect(votesInput({ delta: -1 })).toEqual({ delta: -1 });
   });
   it('rejects both, neither, or a bad count', () => {
-    for (const bad of [{ count: 4, yesSeatIds: [] }, {}, { count: 'x' }, { yesSeatIds: 'a' }]) {
+    for (const bad of [{ count: 4, yesSeatIds: [] }, {}, { count: 'x' }, { yesSeatIds: 'a' }, { delta: 2 }, { delta: 1, count: 1 }]) {
       expect(() => votesInput(bad)).toThrow(expect.objectContaining({ code: 'BAD_REQUEST' }));
     }
   });

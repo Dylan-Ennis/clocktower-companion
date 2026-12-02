@@ -141,13 +141,17 @@ export function ravenPreset(v: unknown): RavenPreset {
   }
   return { default: str(o, 'default', 64), bySeat: bySeat as Record<string, string> };
 }
-/** The vote count (light logging) or the yes voters (full logging), never both. */
-export function votesInput(v: unknown): { count: number } | { yesSeatIds: string[] } {
+/** Exactly one of: the vote count, one vote more or fewer (delta ±1), or the yes voters. */
+export function votesInput(v: unknown): { count: number } | { delta: number } | { yesSeatIds: string[] } {
   const o = obj(v);
-  const hasCount = o.count !== undefined;
-  const hasList = o.yesSeatIds !== undefined;
-  if (hasCount === hasList) throw new AppError('BAD_REQUEST', 'Send a vote count or the list of yes votes');
-  return hasCount ? { count: int(o, 'count') } : { yesSeatIds: strArray(o, 'yesSeatIds', 20) };
+  const given = ['count', 'delta', 'yesSeatIds'].filter(k => o[k] !== undefined);
+  if (given.length !== 1) throw new AppError('BAD_REQUEST', 'Send a vote count, a change of one, or the list of yes votes');
+  if (given[0] === 'delta') {
+    const d = int(o, 'delta');
+    if (d !== 1 && d !== -1) throw new AppError('BAD_REQUEST', 'A vote changes by one');
+    return { delta: d };
+  }
+  return given[0] === 'count' ? { count: int(o, 'count') } : { yesSeatIds: strArray(o, 'yesSeatIds', 20) };
 }
 /** `{ playerId }` or `{ newName }`. */
 export function playerChoice(v: unknown): { playerId: string } | { newName: string } {

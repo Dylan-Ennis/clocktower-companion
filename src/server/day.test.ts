@@ -1,5 +1,5 @@
 import { createTestDb } from '@/server/testDb';
-import { addNomination, dayView, deleteNomination, execute, markDeath, recordSlayerShot, recordVirgin, setGhostVote, setLoggingLevel, setVotes, undoDeath } from '@/server/day';
+import { addNomination, dayView, deleteNomination, execute, markDeath, recordSlayerShot, recordVirgin, setGhostVote, setLoggingLevel, setVotes, undoDeath, undoExecution } from '@/server/day';
 import { executedToday, openNight } from '@/server/night';
 import { toDay1, toDay2 } from '@/server/dayTestKit';
 import type { StartedGame } from '@/server/nightTestKit';
@@ -170,5 +170,84 @@ describe('executions (Review Focus 2)', () => {
     const { rows: [d] } = await db.query<{ id: string }>(`select id from deaths where game_id = $1 and cause = 'other'`, [g.gameId]);
     await undoDeath(db, g.gameId, d.id);
     expect(await seatState('soldier')).toMatchObject({ is_alive: true, death_cause: null });
+  });
+});
+
+
+describe('review fixes', () => {
+  it('counts every tap when votes are added one at a time, even all at once (review 1)', async () => {
+    const n = await nominate('chef', 'imp');
+    await setVotes(db, g.gameId, n, { count: 3 });
+    await Promise.all([1, 2, 3].map(() => setVotes(db, g.gameId, n, { delta: 1 })));
+    expect((await nom(n)).voteCount).toBe(6);
+    await setVotes(db, g.gameId, n, { delta: -1 });
+    expect((await nom(n)).voteCount).toBe(5);
+    expect((await errOf(setVotes(db, g.gameId, n, { delta: -9 })))?.code).toBe('BAD_REQUEST');
+  });
+
+  it('undoes the execution of a player who was already dead (review 2)', async () => {
+    await markDeath(db, g.gameId, id('mayor'));
+    const n = await nominate('chef', 'mayor');
+    await setVotes(db, g.gameId, n, { count: 6 });
+    await execute(db, g.gameId, n, { scarletWomanTakesOver: false });
+    expect((await view()).executionDone).toBe(true);
+    await undoExecution(db, g.gameId, n);
+    expect((await view()).executionDone).toBe(false);
+    expect((await nom(n)).executed).toBe(false);
+    const { rows } = await db.query<{ is_alive: boolean }>('select is_alive from seats where id = $1', [id('mayor')]);
+    expect(rows[0].is_alive).toBe(false);
+  });
+
+  it('undoing an execution of a living player brings them back too', async () => {
+    const n = await nominate('chef', 'mayor');
+    await setVotes(db, g.gameId, n, { count: 6 });
+    await execute(db, g.gameId, n, { scarletWomanTakesOver: false });
+    await undoExecution(db, g.gameId, n);
+    const { rows } = await db.query<{ is_alive: boolean }>('select is_alive from seats where id = $1', [id('mayor')]);
+    expect(rows[0].is_alive).toBe(true);
+    expect((await view()).deathsToday).toEqual([]);
+  });
+
+  it('lets the Storyteller change a Virgin result that has no death behind it (review 3)', async () => {
+    const n = await nominate('washerwoman', 'virgin');
+    await recordVirgin(db, g.gameId, n, false);
+    expect((await nom(n)).virgin?.recorded).toBe('no_effect');
+    await recordVirgin(db, g.gameId, n, true);
+    expect((await nom(n)).virgin?.recorded).toBe('virgin_triggered');
+    expect((await errOf(recordVirgin(db, g.gameId, n, false)))?.code).toBe('INVALID_STATE');
+    const m = await nominate('chef', 'mayor');
+    await recordVirgin(db, g.gameId, m, false).catch(() => null); // not the Virgin: refused
+    const k = await nominate('slayer', 'empath');
+    await deleteNomination(db, g.gameId, k);
+  });
+
+  it('a nomination with only a "no effect" Virgin result can be deleted', async () => {
+    const n = await nominate('washerwoman', 'virgin');
+    await recordVirgin(db, g.gameId, n, false);
+    await deleteNomination(db, g.gameId, n);
+    expect((await view()).nominations).toEqual([]);
+  });
+
+  it('re-entering votes keeps a vote cast while alive as a living vote (review 4)', async () => {
+    await setLoggingLevel(db, g.gameId, 'full');
+    const n = await nominate('mayor', 'imp');
+    const yes = ['washerwoman', 'slayer', 'virgin', 'empath', 'mayor', 'chef'].map(id);
+    await setVotes(db, g.gameId, n, { yesSeatIds: yes });
+    await markDeath(db, g.gameId, id('chef'));
+    await setVotes(db, g.gameId, n, { yesSeatIds: yes });
+    const { rows } = await db.query<{ was_ghost_vote: boolean }>(
+      'select was_ghost_vote from votes v join seats s on s.player_id = v.voter_id where v.nomination_id = $1 and s.id = $2', [n, id('chef')]);
+    expect(rows).toEqual([{ was_ghost_vote: false }]);
+    expect((await seatRow('chef')).ghost_vote_used).toBe(false);
+  });
+
+  it('shows a Virgin result only for that day’s nomination', async () => {
+    const n = await nominate('washerwoman', 'virgin');
+    await recordVirgin(db, g.gameId, n, false);
+    await openNight(db, g.gameId);
+    const { dawn } = await import('@/server/night');
+    await dawn(db, g.gameId);
+    const again = await nominate('washerwoman', 'virgin');
+    expect((await nom(again)).virgin?.recorded).toBeNull();
   });
 });

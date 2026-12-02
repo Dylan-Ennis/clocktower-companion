@@ -62,7 +62,7 @@ export function DayPanel({ view, act }: { view: StView; act: Act }) {
       {day.nominations.length > 0 && (
         <ol className="mt-4 flex flex-col gap-2">
           {day.nominations.map(n => (
-            <NominationRow key={n.id} n={n} view={view} day={day} nameOf={nameOf} act={act} post={post} />
+            <NominationRow key={`${n.id}:${(n.yesSeatIds ?? []).join(',')}`} n={n} view={view} day={day} nameOf={nameOf} act={act} post={post} />
           ))}
         </ol>
       )}
@@ -129,7 +129,15 @@ function NominationRow({ n, view, day, nameOf, act, post }: {
         <p className="text-lg">{nameOf(n.nominatorSeatId)} <span className="text-mist">→</span> <span className="font-display text-gold">{nameOf(n.nomineeSeatId)}</span></p>
         <div className="flex items-center gap-2">
           {n.onTheBlock && <span className="rounded-full bg-blood/50 px-3 py-1 font-display text-xs uppercase tracking-widest">On the block</span>}
-          {n.executed && <span className="text-sm text-blood-bright">executed</span>}
+          {n.executed && (
+            <>
+              <span className="text-sm text-blood-bright">executed</span>
+              <button className="min-h-12 px-2 text-sm text-mist underline-offset-4 hover:text-parchment hover:underline"
+                onClick={() => { if (window.confirm('Undo this execution?')) act(() => post('execution-undo', { nominationId: n.id })); }}>
+                Undo
+              </button>
+            </>
+          )}
           {!n.executed && !n.virgin?.recorded && (
             <button className="min-h-12 px-2 text-sm text-mist underline-offset-4 hover:text-parchment hover:underline"
               onClick={() => { if (window.confirm('Delete this nomination?')) act(() => post('nomination-delete', { nominationId: n.id })); }}>
@@ -142,10 +150,10 @@ function NominationRow({ n, view, day, nameOf, act, post }: {
       {day.loggingLevel === 'light' ? (
         <div className="mt-2 flex items-center gap-3">
           <Button variant="ghost" block={false} className="font-body" aria-label="One vote less" disabled={n.executed || n.voteCount <= 0}
-            onClick={() => act(() => post('votes', { nominationId: n.id, count: n.voteCount - 1 }))}>−</Button>
+            onClick={() => act(() => post('votes', { nominationId: n.id, delta: -1 }))}>−</Button>
           <span className="w-10 text-center font-display text-3xl text-gold">{n.voteCount}</span>
           <Button variant="ghost" block={false} className="font-body" aria-label="One vote more" disabled={n.executed}
-            onClick={() => act(() => post('votes', { nominationId: n.id, count: n.voteCount + 1 }))}>+</Button>
+            onClick={() => act(() => post('votes', { nominationId: n.id, delta: 1 }))}>+</Button>
           <span className="text-sm text-mist">of {n.threshold} needed</span>
         </div>
       ) : (
@@ -175,7 +183,15 @@ function NominationRow({ n, view, day, nameOf, act, post }: {
       {n.virgin && (
         <div className="mt-2 rounded-lg border border-azure/40 bg-azure/10 p-3">
           {n.virgin.recorded ? (
-            <p>{n.virgin.recorded === 'virgin_triggered' ? `The Virgin triggered: ${nameOf(n.nominatorSeatId)} was executed.` : 'The Virgin had no effect.'}</p>
+            <p className="flex flex-wrap items-center gap-x-3">
+              {n.virgin.recorded === 'virgin_triggered' ? `The Virgin triggered: ${nameOf(n.nominatorSeatId)} was executed.` : 'The Virgin had no effect.'}
+              {n.virgin.recorded === 'no_effect' && (
+                <button className="min-h-12 text-sm text-mist underline-offset-4 hover:text-parchment hover:underline"
+                  onClick={() => act(() => post('virgin', { nominationId: n.id, triggered: true }))}>
+                  Change: the Virgin triggers
+                </button>
+              )}
+            </p>
           ) : (
             <>
               <p>
