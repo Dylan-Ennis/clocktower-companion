@@ -1,0 +1,184 @@
+import type { Db } from '@/server/db';
+import { getCharacter } from '@/lib/characters';
+import {
+  checkInfo, infoKindFor, renderInfo, validDraft,
+  type InfoContext, type InfoDraft, type InfoKind,
+} from '@/lib/rules/info';
+import { AppError } from '@/server/errors';
+import { logEvent } from '@/server/events';
+import { loadFacts, loadSnapshot, lockNightGame, nightNumber, requireNight, type Rings } from '@/server/night';
+
+export interface SentInfo {
+  infoType: string;
+  text: string;
+  truth: 'true' | 'false' | 'n_a';
+  released: boolean;
+  draft: InfoDraft;
+}
+
+export type SendInput = { draft: InfoDraft; countsAsTrue?: boolean };
+
+const REGISTRATION_NOTE = 'Spy/Recluse registration';
+
+/** Everything the info rules need for one receiver tonight, built from the live grimoire. */
+export async function loadInfoContext(tx: Db, gameId: string, phase: string, receiverSeatId: string): Promise<InfoContext> {
+  const { rows: seatRows } = await tx.query<{
+    id: string; seat_number: number; display_name: string; current_character_id: string; is_alive: boolean;
+    drunk_shown_character_id: string | null; player_id: string;
+  }>(
+    `select s.id, s.seat_number, p.display_name, s.current_character_id, s.is_alive, s.drunk_shown_character_id, s.player_id
+     from seats s join players p on p.id = s.player_id where s.game_id = $1 order by s.seat_number`,
+    [gameId],
+  );
+  const seatOfPlayer = new Map(seatRows.map(s => [s.player_id, s.id]));
+  const receiver = seatRows.find(s => s.id === receiverSeatId);
+
+  const { rows: [setup] } = await tx.query<{
+    red_herring_player_id: string | null; demon_bluff_1: string | null; demon_bluff_2: string | null; demon_bluff_3: string | null;
+  }>('select red_herring_player_id, demon_bluff_1, demon_bluff_2, demon_bluff_3 from game_setup where game_id = $1', [gameId]);
+
+  // The receiver's own choice tonight, under the character they act as.
+  const { rows: [dusk] } = await tx.query<{ acting_character_id: string }>(
+    `select acting_character_id from night_prompts where game_id = $1 and phase = $2 and seat_id = $3 and kind = 'dusk'`,
+    [gameId, phase, receiverSeatId]);
+  let picks: string[] = [];
+  if (receiver && dusk) {
+    const { rows: [a] } = await tx.query<{ target_1_id: string | null; target_2_id: string | null }>(
+      `select target_1_id, target_2_id from night_actions where game_id = $1 and phase = $2 and player_id = $3 and character_id_used = $4`,
+      [gameId, phase, receiver.player_id, dusk.acting_character_id]);
+    picks = a ? [a.target_1_id, a.target_2_id].filter((t): t is string => !!t).map(t => seatOfPlayer.get(t) ?? t) : [];
+  }
+
+  const night = nightNumber(phase);
+  const { rows: [executed] } = night > 1
+    ? await tx.query<{ player_id: string }>(
+        `select player_id from deaths where game_id = $1 and phase = $2 and cause = 'execution' order by player_id limit 1`,
+        [gameId, `D${night - 1}`])
+    : { rows: [] as { player_id: string }[] };
+
+  const snapshot = await loadSnapshot(tx, gameId, phase);
+  const poisonedSeatIds = snapshot.length ? Object.keys((await loadFacts(tx, gameId, phase, snapshot)).facts.poisonedBy) : [];
+
+  return {
+    seats: seatRows.map(s => ({
+      seatId: s.id, seatNumber: s.seat_number, name: s.display_name, characterId: s.current_character_id,
+      aliveNow: s.is_alive, drunkShownCharacterId: s.drunk_shown_character_id,
+    })),
+    receiverSeatId,
+    redHerringSeatId: setup?.red_herring_player_id ? (seatOfPlayer.get(setup.red_herring_player_id) ?? null) : null,
+    picks,
+    executedSeatId: executed ? (seatOfPlayer.get(executed.player_id) ?? null) : null,
+    poisonedSeatIds,
+    bluffs: setup ? [setup.demon_bluff_1, setup.demon_bluff_2, setup.demon_bluff_3].filter((b): b is string => !!b) : [],
+  };
+}
+
+/** Writes one info row for a player tonight, replacing their unreleased row of the same type. */
+export async function writeInfo(
+  tx: Db,
+  row: {
+    gameId: string; phase: string; playerId: string; infoType: string; text: string; truth: string; note: string | null;
+    shownPlayer1: string | null; shownPlayer2: string | null; shownCharacter: string | null; shownNumber: number | null; release: boolean;
+  },
+): Promise<void> {
+  await tx.query(
+    `delete from info_given where game_id = $1 and phase = $2 and player_id = $3 and info_type = $4 and released_at is null`,
+    [row.gameId, row.phase, row.playerId, row.infoType]);
+  await tx.query(
+    `insert into info_given (game_id, phase, player_id, info_type, shown_player_1_id, shown_player_2_id, shown_character_id,
+                             shown_number, info_text, info_is_true, registered_as_note, released_at)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, case when $12::boolean then now() end)`,
+    [row.gameId, row.phase, row.playerId, row.infoType, row.shownPlayer1, row.shownPlayer2, row.shownCharacter,
+      row.shownNumber, row.text, row.truth, row.note, row.release]);
+}
+
+/** The ST sends a player their info for tonight. It reaches the phone at dawn. */
+export async function sendInfo(db: Db, gameId: string, seatId: string, input: SendInput): Promise<Rings> {
+  return db.transaction(async tx => {
+    const game = await lockNightGame(tx, gameId);
+    const phase = requireNight(game);
+    const snapshot = await loadSnapshot(tx, gameId, phase);
+    const seat = snapshot.find(s => s.seatId === seatId);
+    if (!seat) throw new AppError(snapshot.length ? 'NOT_FOUND' : 'INVALID_STATE', snapshot.length ? 'Seat not found' : 'Send the night prompts (Dusk) first');
+    const kind = infoKindFor(seat.actingAs);
+    if (!kind || kind === 'ravenkeeper') throw new AppError('INVALID_STATE', 'This player gets no info from you tonight');
+
+    const ctx = await loadInfoContext(tx, gameId, phase, seatId);
+    const draft = input.draft;
+    if (!draft || typeof draft !== 'object' || !validDraft(kind, draft, ctx)) throw new AppError('BAD_REQUEST', 'That info does not fit this character');
+    const check = checkInfo(kind, draft, ctx);
+    const counted = !!input.countsAsTrue && check.involvesRegistration;
+    const playerOf = (id: string | undefined) => (id ? (snapshot.find(s => s.seatId === id)?.playerId ?? null) : null);
+
+    await writeInfo(tx, {
+      gameId, phase, playerId: seat.playerId, infoType: draft.type,
+      text: renderInfo(kind, draft, ctx),
+      truth: counted ? 'true' : check.truth,
+      note: counted ? REGISTRATION_NOTE : null,
+      shownPlayer1: draft.type === 'two_players_one_character' ? playerOf(draft.playerSeatIds[0]) : draft.type === 'character' ? playerOf(draft.playerSeatId) : null,
+      shownPlayer2: draft.type === 'two_players_one_character' ? playerOf(draft.playerSeatIds[1]) : null,
+      shownCharacter: draft.type === 'two_players_one_character' || draft.type === 'character' ? draft.characterId : null,
+      shownNumber: draft.type === 'number' ? draft.number : null,
+      release: false,
+    });
+    await logEvent(tx, { gameId, phase, actor: 'st', type: 'info_sent', payload: { seatId, draft, countsAsTrue: counted } });
+    return { ring: [game.st_channel_key] };
+  });
+}
+
+/** Night 1 in games of 7 or more: Minions learn their Demon; the Demon learns its Minions and bluffs. */
+export async function sendTeamInfo(db: Db, gameId: string, step: 'minion_info' | 'demon_info'): Promise<Rings> {
+  return db.transaction(async tx => {
+    const game = await lockNightGame(tx, gameId);
+    const phase = requireNight(game);
+    const snapshot = await loadSnapshot(tx, gameId, phase);
+    if (phase !== 'N1' || snapshot.length < 7) throw new AppError('INVALID_STATE', 'Minion and Demon info is only for the first night with 7 or more players');
+    const team = step === 'minion_info' ? 'minion' : 'demon';
+    const receivers = snapshot.filter(s => s.aliveAtDusk && getCharacter(s.characterId).team === team);
+    const demon = snapshot.find(s => getCharacter(s.characterId).team === 'demon');
+    for (const r of receivers) {
+      const ctx = await loadInfoContext(tx, gameId, phase, r.seatId);
+      await writeInfo(tx, {
+        gameId, phase, playerId: r.playerId, infoType: step, text: renderInfo(step, { type: step }, ctx), truth: 'n_a', note: null,
+        shownPlayer1: step === 'minion_info' ? (demon?.playerId ?? null) : null, shownPlayer2: null, shownCharacter: null, shownNumber: null,
+        release: false,
+      });
+    }
+    await logEvent(tx, { gameId, phase, actor: 'st', type: 'info_sent', payload: { step } });
+    return { ring: [game.st_channel_key] };
+  });
+}
+
+const HIDDEN_TYPES = `('role', 'role_reminder', 'nothing')`;
+
+/** Info sent this phase, by seat id (for the Storyteller's checklist). */
+export async function sentInfoFor(db: Db, gameId: string, phase: string): Promise<Map<string, SentInfo[]>> {
+  const { rows } = await db.query<{
+    seat_id: string; info_type: string; info_text: string; info_is_true: 'true' | 'false' | 'n_a'; released: boolean;
+    p1: string | null; p2: string | null; shown_character_id: string | null; shown_number: number | null;
+  }>(
+    `select s.id as seat_id, i.info_type, i.info_text, i.info_is_true, i.released_at is not null as released,
+            s1.id as p1, s2.id as p2, i.shown_character_id, i.shown_number
+     from info_given i
+     join seats s on s.game_id = i.game_id and s.player_id = i.player_id
+     left join seats s1 on s1.game_id = i.game_id and s1.player_id = i.shown_player_1_id
+     left join seats s2 on s2.game_id = i.game_id and s2.player_id = i.shown_player_2_id
+     where i.game_id = $1 and i.phase = $2 and i.info_type not in ${HIDDEN_TYPES}
+     order by i.sent_at`,
+    [gameId, phase],
+  );
+  const out = new Map<string, SentInfo[]>();
+  for (const r of rows) {
+    let draft: InfoDraft;
+    if (r.info_type === 'two_players_one_character') draft = { type: r.info_type, playerSeatIds: [r.p1 ?? '', r.p2 ?? ''], characterId: r.shown_character_id ?? '' };
+    else if (r.info_type === 'number') draft = { type: 'number', number: r.shown_number ?? 0 };
+    else if (r.info_type === 'character') draft = { type: 'character', characterId: r.shown_character_id ?? '', ...(r.p1 ? { playerSeatId: r.p1 } : {}) };
+    else draft = { type: r.info_type as 'minion_info' | 'demon_info' | 'grimoire' };
+    const list = out.get(r.seat_id) ?? [];
+    list.push({ infoType: r.info_type, text: r.info_text, truth: r.info_is_true, released: r.released, draft });
+    out.set(r.seat_id, list);
+  }
+  return out;
+}
+
+export type { InfoKind };
