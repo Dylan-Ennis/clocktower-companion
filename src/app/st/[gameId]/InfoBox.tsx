@@ -1,0 +1,131 @@
+'use client';
+
+import { useState } from 'react';
+import { Button, Select } from '@/components/ui';
+import { renderInfo, type InfoContext, type InfoDraft } from '@/lib/rules/info';
+import type { NightRowCharacter, StView } from './types';
+
+type Act = (fn: () => Promise<unknown>) => Promise<void>;
+type Post = (path: string, body?: unknown) => Promise<unknown>;
+
+const PAIR_TEAM: Record<string, string> = { washerwoman: 'townsfolk', librarian: 'outsider', investigator: 'minion' };
+const MAX: Record<string, number> = { chef: 15, empath: 2 };
+
+/** Enough of the grimoire to preview the sentence the player will read. */
+export function previewContext(view: StView, receiverSeatId: string, picks: string[]): InfoContext {
+  return {
+    seats: view.seats.map(s => ({
+      seatId: s.id, seatNumber: s.seatNumber, name: s.displayName, characterId: s.currentCharacterId ?? 'chef',
+      aliveNow: s.isAlive, drunkShownCharacterId: s.drunkShownCharacterId,
+    })),
+    receiverSeatId, redHerringSeatId: null, picks, executedSeatId: null, poisonedSeatIds: [], bluffs: [],
+  };
+}
+
+const TRUTH: Record<string, string> = { true: 'true', false: 'false', n_a: '' };
+
+/** The info row: the true answer is filled in; the ST adjusts with a few taps and sends. */
+export function InfoBox({ row, view, act, post }: { row: NightRowCharacter; view: StView; act: Act; post: Post }) {
+  const info = row.info!;
+  const start = info.sent?.draft ?? info.suggestion;
+  if (!start) {
+    return (
+      <p className="mt-2 text-mist">
+        {info.kind === 'fortuneteller' ? 'Their info appears here once they choose.' : 'Nothing to tell them yet.'}
+      </p>
+    );
+  }
+  return <InfoForm key={JSON.stringify(start)} row={row} start={start} view={view} act={act} post={post} />;
+}
+
+function InfoForm({ row, start, view, act, post }: { row: NightRowCharacter; start: InfoDraft; view: StView; act: Act; post: Post }) {
+  const info = row.info!;
+  const [draft, setDraft] = useState<InfoDraft>(start);
+  const [countsAsTrue, setCountsAsTrue] = useState(false);
+  const kind = info.kind;
+  const ctx = previewContext(view, row.seatId, row.submission?.targetSeatIds ?? []);
+  const preview = renderInfo(kind, draft, ctx);
+  const send = () => act(() => post('info', { seatId: row.seatId, draft, countsAsTrue }));
+  const seatOptions = view.seats.map(s => <option key={s.id} value={s.id}>{s.seatNumber}. {s.displayName}</option>);
+
+  return (
+    <div className="mt-3 rounded-lg border border-azure/40 bg-azure/10 p-3">
+      <p className="font-display text-xs uppercase tracking-[0.2em] text-gold">Their info</p>
+
+      {draft.type === 'two_players_one_character' && (
+        <div className="mt-2 grid gap-2 sm:grid-cols-3">
+          {[0, 1].map(i => (
+            <Select key={i} aria-label={`Player ${i + 1}`} value={draft.playerSeatIds[i]}
+              onChange={e => {
+                const ids = [...draft.playerSeatIds] as [string, string];
+                ids[i] = e.target.value;
+                setDraft({ ...draft, playerSeatIds: ids });
+              }}>
+              {seatOptions}
+            </Select>
+          ))}
+          <Select aria-label="Character" value={draft.characterId} onChange={e => setDraft({ ...draft, characterId: e.target.value })}>
+            {view.characters.filter(c => c.team === PAIR_TEAM[kind]).map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </Select>
+        </div>
+      )}
+
+      {kind === 'librarian' && (
+        <label className="mt-2 flex min-h-12 items-center gap-2 text-sm">
+          <input type="checkbox" className="h-5 w-5 accent-gold" checked={draft.type === 'number'}
+            onChange={e => setDraft(e.target.checked ? { type: 'number', number: 0 }
+              : { type: 'two_players_one_character', playerSeatIds: [view.seats[0].id, view.seats[1].id], characterId: view.characters.find(c => c.team === 'outsider')!.id })} />
+          No Outsiders in play
+        </label>
+      )}
+
+      {draft.type === 'number' && (kind === 'chef' || kind === 'empath') && (
+        <div className="mt-2 flex items-center gap-3">
+          <Button variant="ghost" block={false} className="font-body" aria-label="Less" disabled={draft.number <= 0}
+            onClick={() => setDraft({ type: 'number', number: draft.number - 1 })}>−</Button>
+          <span className="w-10 text-center font-display text-3xl text-gold">{draft.number}</span>
+          <Button variant="ghost" block={false} className="font-body" aria-label="More" disabled={draft.number >= MAX[kind]}
+            onClick={() => setDraft({ type: 'number', number: draft.number + 1 })}>+</Button>
+        </div>
+      )}
+
+      {draft.type === 'number' && kind === 'fortuneteller' && (
+        <div className="mt-2 flex gap-2">
+          {[1, 0].map(n => (
+            <Button key={n} variant={draft.number === n ? 'primary' : 'ghost'} block={false} onClick={() => setDraft({ type: 'number', number: n })}>
+              {n === 1 ? 'Yes' : 'No'}
+            </Button>
+          ))}
+        </div>
+      )}
+
+      {draft.type === 'character' && (
+        <div className="mt-2 max-w-xs">
+          <Select aria-label="Character" value={draft.characterId} onChange={e => setDraft({ ...draft, characterId: e.target.value })}>
+            {view.characters.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </Select>
+        </div>
+      )}
+
+      {draft.type !== 'grimoire' && <p className="mt-2 italic text-parchment">&ldquo;{preview}&rdquo;</p>}
+
+      {info.registrationPossible && (
+        <label className="mt-2 flex min-h-12 items-center gap-2 text-sm text-mist">
+          <input type="checkbox" className="h-5 w-5 accent-gold" checked={countsAsTrue} onChange={e => setCountsAsTrue(e.target.checked)} />
+          Counts as true (a Spy or Recluse registering)
+        </label>
+      )}
+
+      <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1">
+        <Button block={false} onClick={send}>
+          {draft.type === 'grimoire' ? (info.sent ? 'Send the grimoire again' : 'Send the grimoire') : info.sent ? 'Send again' : 'Send'}
+        </Button>
+        {info.sent && (
+          <span className="text-sm text-mist">
+            Sent{TRUTH[info.sent.truth] ? ` · ${TRUTH[info.sent.truth]}` : ''}{info.sent.released ? '' : ' · reaches them at dawn'}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}

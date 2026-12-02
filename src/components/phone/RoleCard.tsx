@@ -10,16 +10,15 @@ export interface RevealCard {
   abilityText: string;
 }
 
-const SECONDS = 10;
+export const CARD_SECONDS = 10;
 
-/** Shows a role once for 10 seconds (or until "Got it"), then calls onDone so the parent forgets it. */
-export function RoleCard({ card, onDone }: { card: RevealCard; onDone: () => void }) {
-  const [left, setLeft] = useState(SECONDS);
-
+/** Counts a view-once card down from 10 seconds, then calls onDone. Returns the seconds left. */
+export function useCardTimer(onDone: () => void): number {
+  const [left, setLeft] = useState(CARD_SECONDS);
   useEffect(() => {
     const started = Date.now();
     const id = window.setInterval(() => {
-      const remaining = SECONDS - Math.floor((Date.now() - started) / 1000);
+      const remaining = CARD_SECONDS - Math.floor((Date.now() - started) / 1000);
       setLeft(Math.max(0, remaining));
       if (remaining <= 0) {
         window.clearInterval(id);
@@ -28,6 +27,12 @@ export function RoleCard({ card, onDone }: { card: RevealCard; onDone: () => voi
     }, 250);
     return () => window.clearInterval(id);
   }, [onDone]);
+  return left;
+}
+
+/** Shows a role once for 10 seconds (or until "Got it"), then calls onDone so the parent forgets it. */
+export function RoleCard({ card, onDone }: { card: RevealCard; onDone: () => void }) {
+  const left = useCardTimer(onDone);
 
   const evil = card.team === 'minion' || card.team === 'demon';
   return (
@@ -44,7 +49,7 @@ export function RoleCard({ card, onDone }: { card: RevealCard; onDone: () => voi
       </div>
       <div className="w-full">
         <div className="mb-3 h-1 w-full overflow-hidden rounded-full bg-dusk">
-          <div className="h-full bg-gold transition-[width] duration-300 ease-linear" style={{ width: `${(left / SECONDS) * 100}%` }} />
+          <div className="h-full bg-gold transition-[width] duration-300 ease-linear" style={{ width: `${(left / CARD_SECONDS) * 100}%` }} />
         </div>
         <Button variant="ghost" onClick={onDone} className="min-h-16 text-lg">
           Got it ({left})

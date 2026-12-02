@@ -3,6 +3,8 @@
 import { useState } from 'react';
 import { Button, Card, Select, teamStyle } from '@/components/ui';
 import { api } from '@/lib/client/api';
+import { InfoBox } from './InfoBox';
+import { RavenPreset } from './RavenPreset';
 import type { KillOutcome, KillSuggestion, NightRowCharacter, NightView, StView } from './types';
 
 type Act = (fn: () => Promise<unknown>) => Promise<void>;
@@ -73,8 +75,16 @@ export function NightPanel({ view, act }: { view: StView; act: Act }) {
         <ol className="mt-4 flex flex-col gap-2">
           {night.rows.map((row, i) =>
             row.kind === 'special' ? (
-              <li key={`s${i}`} className="rounded-lg border border-gold/10 px-3 py-2 font-display text-sm tracking-wider text-mist">
-                {STEP_LABEL[row.step] ?? row.step}
+              <li key={`s${i}`} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-gold/10 px-3 py-2 font-display text-sm tracking-wider text-mist">
+                <span>{STEP_LABEL[row.step] ?? row.step}</span>
+                {(row.step === 'minion_info' || row.step === 'demon_info') && (
+                  <span className="flex items-center gap-3 font-body text-base tracking-normal">
+                    {row.sent && <span>Sent · reaches them at dawn</span>}
+                    <Button block={false} variant={row.sent ? 'ghost' : 'primary'} onClick={() => act(() => post('team-info', { step: row.step }))}>
+                      {row.sent ? 'Send again' : 'Send'}
+                    </Button>
+                  </span>
+                )}
               </li>
             ) : (
               <CharacterRow key={`${row.seatId}-${row.actingAs}`} row={row} nameOf={nameOf} charName={charName}
@@ -136,7 +146,9 @@ function CharacterRow({ row, nameOf, charName, teamOf, post, act, view }: {
       </div>
 
       {row.kill && <KillBox row={row} nameOf={nameOf} view={view} act={act} post={post} />}
-      {row.trigger && <TriggerBox row={row} nameOf={nameOf} act={act} post={post} />}
+      {row.info && <InfoBox row={row} view={view} act={act} post={post} />}
+      {row.trigger && !row.raven?.answer && <TriggerBox row={row} nameOf={nameOf} act={act} post={post} />}
+      {row.raven && <RavenPreset row={row} view={view} act={act} post={post} />}
     </li>
   );
 }

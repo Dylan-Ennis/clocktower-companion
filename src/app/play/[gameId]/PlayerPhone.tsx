@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import { PromptPicker, type PromptView } from '@/components/phone/PromptPicker';
+import { InfoCard, type InfoCardData } from '@/components/phone/InfoCard';
 import { RoleCard, type RevealCard } from '@/components/phone/RoleCard';
 import { SharedScreen } from '@/components/phone/SharedScreen';
 import { Card, ErrorText, Sigil } from '@/components/ui';
@@ -18,11 +19,12 @@ type PhoneView = { channelKey: string } & (
 );
 
 const POLL_MS = 4000;
+const isInfoCard = (c: RevealCard | InfoCardData): c is InfoCardData => c.kind === 'info' || c.kind === 'nothing';
 
 export function PlayerPhone() {
   const { gameId } = useParams<{ gameId: string }>();
   const [view, setView] = useState<PhoneView | null>(null);
-  const [card, setCard] = useState<RevealCard | null>(null);
+  const [card, setCard] = useState<RevealCard | InfoCardData | null>(null);
   const [prompt, setPrompt] = useState<PromptView | null>(null);
   const [notSeated, setNotSeated] = useState(false);
   const [error, setError] = useState('');
@@ -61,7 +63,7 @@ export function PlayerPhone() {
   async function reveal() {
     setBusy(true);
     try {
-      const r = await api<{ card: RevealCard | null }>(`/api/games/${gameId}/reveal`, { method: 'POST' });
+      const r = await api<{ card: RevealCard | InfoCardData | null }>(`/api/games/${gameId}/reveal`, { method: 'POST' });
       setCard(r.card);
       if (!r.card) await refresh();
     } catch (err) {
@@ -123,7 +125,7 @@ export function PlayerPhone() {
     );
   }
 
-  if (card) return <RoleCard card={card} onDone={done} />;
+  if (card) return isInfoCard(card) ? <InfoCard card={card} onDone={done} /> : <RoleCard card={card} onDone={done} />;
   if (prompt) {
     return (
       <>
