@@ -112,6 +112,25 @@ export async function loadFacts(
   return { facts, actions, overrides };
 }
 
+/** The seat whose Scarlet Woman became the Imp during the day before this night, if any. */
+export async function becameDemonToday(tx: Db, gameId: string, night: number): Promise<string | null> {
+  if (night < 2) return null;
+  const { rows } = await tx.query<{ id: string }>(
+    `select s.id from role_changes rc join seats s on s.game_id = rc.game_id and s.player_id = rc.player_id
+     where rc.game_id = $1 and rc.phase = $2 and rc.cause = 'scarlet_woman' and rc.to_character_id = 'imp' limit 1`,
+    [gameId, `D${night - 1}`],
+  );
+  return rows[0]?.id ?? null;
+}
+
+/** Whether someone was executed during the day before this night (for the Undertaker). */
+export async function executedToday(tx: Db, gameId: string, night: number): Promise<boolean> {
+  if (night < 2) return false;
+  const { rows } = await tx.query(
+    `select 1 from deaths where game_id = $1 and phase = $2 and cause = 'execution' limit 1`, [gameId, `D${night - 1}`]);
+  return rows.length > 0;
+}
+
 async function startPhase(tx: Db, gameId: string, from: string, to: string): Promise<void> {
   await tx.query('update phases set ended_at = now() where game_id = $1 and phase = $2', [gameId, from]);
   const { rows: [{ alive }] } = await tx.query<{ alive: number }>(
@@ -145,15 +164,7 @@ export async function openNight(db: Db, gameId: string): Promise<Rings> {
     }
     const night = nightNumber(phase);
 
-    let becameDemonTodaySeatId: string | null = null;
-    if (night > 1) {
-      const { rows } = await tx.query<{ id: string }>(
-        `select s.id from role_changes rc join seats s on s.game_id = rc.game_id and s.player_id = rc.player_id
-         where rc.game_id = $1 and rc.phase = $2 and rc.cause = 'scarlet_woman' and rc.to_character_id = 'imp' limit 1`,
-        [gameId, `D${night - 1}`],
-      );
-      becameDemonTodaySeatId = rows[0]?.id ?? null;
-    }
+    const becameDemonTodaySeatId = await becameDemonToday(tx, gameId, night);
 
     const { rows: seats } = await tx.query<{
       id: string; current_character_id: string; drunk_shown_character_id: string | null; is_alive: boolean;

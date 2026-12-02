@@ -1,6 +1,7 @@
 import type { Db } from '@/server/db';
 import { charactersForScript, type Character } from '@/lib/characters';
 import { AppError } from '@/server/errors';
+import { nightView, type NightView } from '@/server/nightSt';
 import { isUuid } from '@/server/sql';
 
 export interface StSeat {
@@ -17,8 +18,10 @@ export interface StSeat {
 }
 
 export interface StView {
-  game: { id: string; roomCode: string; status: string; playerCount: number; currentPhase: string | null; isPractice: boolean; scriptId: string };
+  game: { id: string; roomCode: string; status: string; playerCount: number; currentPhase: string | null; isPractice: boolean; scriptId: string; channelKey: string };
   seats: StSeat[];
+  /** The live night (or day) controls; null until the game starts. */
+  night: NightView | null;
   setup: { bluffs: (string | null)[]; redHerringSeatId: string | null; drunkShownCharacterId: string | null; baronInPlay: boolean } | null;
   characters: Pick<Character, 'id' | 'name' | 'team' | 'defaultAlignment' | 'abilityText'>[];
 }
@@ -28,7 +31,8 @@ export async function stView(db: Db, gameId: string): Promise<StView> {
   if (!isUuid(gameId)) throw new AppError('NOT_FOUND', 'Game not found');
   const { rows: [g] } = await db.query<{
     id: string; room_code: string; status: string; player_count: number; current_phase: string | null; is_practice: boolean; script_id: string;
-  }>('select id, room_code, status, player_count, current_phase, is_practice, script_id from games where id = $1', [gameId]);
+    st_channel_key: string;
+  }>('select id, room_code, status, player_count, current_phase, is_practice, script_id, st_channel_key from games where id = $1', [gameId]);
   if (!g) throw new AppError('NOT_FOUND', 'Game not found');
 
   const { rows: seatRows } = await db.query<{
@@ -54,8 +58,9 @@ export async function stView(db: Db, gameId: string): Promise<StView> {
   return {
     game: {
       id: g.id, roomCode: g.room_code, status: g.status, playerCount: g.player_count,
-      currentPhase: g.current_phase, isPractice: g.is_practice, scriptId: g.script_id,
+      currentPhase: g.current_phase, isPractice: g.is_practice, scriptId: g.script_id, channelKey: g.st_channel_key,
     },
+    night: g.status === 'in_progress' ? await nightView(db, gameId) : null,
     seats: seatRows.map(r => ({
       id: r.id, playerId: r.player_id, seatNumber: r.seat_number, displayName: r.display_name, released: r.released_at !== null,
       currentCharacterId: r.current_character_id, drunkShownCharacterId: r.drunk_shown_character_id,

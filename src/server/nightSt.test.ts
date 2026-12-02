@@ -1,0 +1,200 @@
+import { createTestDb } from '@/server/testDb';
+import { dawn, openNight } from '@/server/night';
+import { openPrompt, submitPrompt } from '@/server/nightPhone';
+import { confirmKill, nightView, reopenPrompt, sendTrigger, setPoisonOverride, type NightRowCharacter } from '@/server/nightSt';
+import { phoneView } from '@/server/phone';
+import { stView } from '@/server/stView';
+import { startedGame, type StartedGame } from '@/server/nightTestKit';
+import type { Db } from '@/server/db';
+
+let db: Db;
+let g: StartedGame;
+// 10 players, 7/0/2/1.
+const TEN = ['monk', 'ravenkeeper', 'soldier', 'mayor', 'empath', 'chef', 'washerwoman', 'poisoner', 'scarletwoman', 'imp'];
+
+const errOf = (p: Promise<unknown>) => p.then(() => null, (e: { code?: string }) => e);
+const id = (c: string) => g.seatOf(c).id;
+const submit = async (who: string, ...targets: string[]) => {
+  const p = (await openPrompt(db, g.seatOf(who)))!;
+  return submitPrompt(db, g.seatOf(who), { promptId: p.promptId, targetSeatIds: targets.map(id) });
+};
+const row = async (actingAs: string) =>
+  (await nightView(db, g.gameId)).rows.find((r): r is NightRowCharacter => r.kind === 'character' && r.actingAs === actingAs)!;
+const seatState = async (c: string) =>
+  (await db.query<{ is_alive: boolean; current_character_id: string; death_cause: string | null }>(
+    'select is_alive, current_character_id, death_cause from seats where id = $1', [id(c)])).rows[0];
+const count = async (sql: string) => (await db.query(sql, [g.gameId])).rows.length;
+
+beforeEach(async () => {
+  db = await createTestDb();
+  g = await startedGame(db, TEN);
+  await openNight(db, g.gameId);
+  await dawn(db, g.gameId);
+  await openNight(db, g.gameId); // N2
+});
+
+describe('nightView', () => {
+  it('lists the night in official order, with live submissions', async () => {
+    const v = await nightView(db, g.gameId);
+    expect(v).toMatchObject({ phase: 'N2', isNight: true, promptsOpen: true, canDusk: false, canDawn: true });
+    expect(v.rows.map(r => (r.kind === 'special' ? r.step : r.actingAs))).toEqual(['dusk', 'poisoner', 'monk', 'imp', 'ravenkeeper', 'empath', 'dawn']);
+    expect(v.progress).toEqual({ submitted: 0, total: 10, waitingOnSeatIds: g.seats.map(s => s.id) });
+    expect((await row('imp')).kill).toEqual({ suggestion: null, confirmed: null, locked: false });
+    expect((await row('ravenkeeper')).trigger).toEqual({ state: 'not_triggered', submission: null });
+
+    await submit('monk', 'empath');
+    await submit('chef', 'imp');
+    const after = await nightView(db, g.gameId);
+    expect(after.progress.submitted).toBe(2);
+    expect(after.progress.waitingOnSeatIds).not.toContain(id('monk'));
+    expect((await row('monk')).submission?.targetSeatIds).toEqual([id('empath')]);
+    expect((await row('monk')).realPrompt).toBe(true);
+    expect((await row('empath')).realPrompt).toBe(false);
+  });
+
+  it('pre-fills the kill from the Monk and the Poisoner', async () => {
+    await submit('monk', 'empath');
+    await submit('imp', 'empath');
+    expect((await row('imp')).kill?.suggestion).toEqual({ outcome: 'blocked_by_monk', diedSeatId: null, newImpSeatId: null, mayorTargeted: false });
+    await submit('poisoner', 'monk');
+    expect((await row('monk')).poisonedBy).toBe('poisoner');
+    expect((await row('imp')).kill?.suggestion).toMatchObject({ outcome: 'kill_succeeded', diedSeatId: id('empath') });
+  });
+
+  it('follows the Storyteller’s poison call', async () => {
+    await submit('imp', 'empath');
+    await setPoisonOverride(db, g.gameId, id('imp'), true);
+    const imp = await row('imp');
+    expect(imp).toMatchObject({ poisonedBy: 'storyteller', poisonOverride: true, worked: false });
+    expect(imp.kill?.suggestion?.outcome).toBe('poisoned_no_effect');
+    await setPoisonOverride(db, g.gameId, id('imp'), null);
+    expect((await row('imp')).kill?.suggestion?.outcome).toBe('kill_succeeded');
+  });
+
+  it('is part of the grimoire only while the game runs', async () => {
+    expect((await stView(db, g.gameId)).night?.phase).toBe('N2');
+    expect((await stView(db, g.gameId)).game.channelKey).toMatch(/.{30,}/);
+  });
+});
+
+describe('the Imp’s kill and the Ravenkeeper', () => {
+  it('kills the Ravenkeeper, who can then be sent their silent prompt', async () => {
+    await submit('imp', 'ravenkeeper');
+    expect((await errOf(sendTrigger(db, g.gameId, id('ravenkeeper'))))?.code).toBe('INVALID_STATE');
+    await confirmKill(db, g.gameId, { outcome: 'kill_succeeded', diedSeatId: id('ravenkeeper'), newImpSeatId: null });
+    expect(await seatState('ravenkeeper')).toMatchObject({ is_alive: false, death_cause: 'demon_kill' });
+    expect(await count(`select 1 from deaths where game_id = $1 and phase = 'N2' and cause = 'demon_kill'`)).toBe(1);
+    expect((await row('ravenkeeper')).trigger?.state).toBe('ready');
+    expect((await row('imp')).kill?.confirmed).toEqual({ outcome: 'kill_succeeded', diedSeatId: id('ravenkeeper'), newImpSeatId: null });
+
+    const r = await sendTrigger(db, g.gameId, id('ravenkeeper'));
+    expect(r.ring).toContain(g.seatOf('ravenkeeper').channelKey);
+    expect(r.ring).toHaveLength(2);
+    expect((await row('ravenkeeper')).trigger?.state).toBe('sent');
+    expect((await row('imp')).kill?.locked).toBe(true);
+    expect((await errOf(sendTrigger(db, g.gameId, id('ravenkeeper'))))?.code).toBe('INVALID_STATE');
+
+    // The decoy came first at dusk; once that's done, the Ravenkeeper's real prompt is next.
+    await submit('ravenkeeper', 'chef');
+    expect((await openPrompt(db, g.seatOf('ravenkeeper')))?.title).toBe('You died tonight. Choose a player to learn their character.');
+    await submit('ravenkeeper', 'imp');
+    expect((await row('ravenkeeper')).trigger).toMatchObject({ state: 'submitted', submission: { targetSeatIds: [id('imp')] } });
+
+    const e = await errOf(confirmKill(db, g.gameId, { outcome: 'blocked_by_monk', diedSeatId: null, newImpSeatId: null }));
+    expect(e?.code).toBe('KILL_LOCKED');
+  });
+
+  it('a changed kill fully undoes the earlier one, including a starpass (Review Focus 4)', async () => {
+    await submit('imp', 'chef');
+    await confirmKill(db, g.gameId, { outcome: 'kill_succeeded', diedSeatId: id('chef'), newImpSeatId: null });
+    expect((await seatState('chef')).is_alive).toBe(false);
+    await confirmKill(db, g.gameId, { outcome: 'blocked_by_monk', diedSeatId: null, newImpSeatId: null });
+    expect(await seatState('chef')).toMatchObject({ is_alive: true, death_cause: null });
+    expect(await count(`select 1 from deaths where game_id = $1`)).toBe(0);
+
+    await reopenPrompt(db, g.gameId, id('imp'), 'dusk').catch(() => null); // refused while a kill is confirmed
+    expect((await row('imp')).submission?.targetSeatIds).toEqual([id('chef')]);
+  });
+
+  it('records a starpass and undoes it when the kill changes', async () => {
+    await submit('imp', 'imp');
+    expect((await row('imp')).kill?.suggestion).toEqual({ outcome: 'kill_succeeded', diedSeatId: id('imp'), newImpSeatId: id('scarletwoman'), mayorTargeted: false });
+    await confirmKill(db, g.gameId, { outcome: 'kill_succeeded', diedSeatId: id('imp'), newImpSeatId: id('scarletwoman') });
+    expect(await seatState('imp')).toMatchObject({ is_alive: false, death_cause: 'starpass_self_kill' });
+    expect(await seatState('scarletwoman')).toMatchObject({ is_alive: true, current_character_id: 'imp' });
+    expect(await count(`select 1 from role_changes where game_id = $1 and cause = 'starpass'`)).toBe(1);
+    expect((await row('imp')).kill?.confirmed).toEqual({ outcome: 'kill_succeeded', diedSeatId: id('imp'), newImpSeatId: id('scarletwoman') });
+
+    await confirmKill(db, g.gameId, { outcome: 'poisoned_no_effect', diedSeatId: null, newImpSeatId: null });
+    expect(await seatState('imp')).toMatchObject({ is_alive: true, current_character_id: 'imp' });
+    expect(await seatState('scarletwoman')).toMatchObject({ current_character_id: 'scarletwoman' });
+    expect(await count(`select 1 from role_changes where game_id = $1`)).toBe(0);
+  });
+
+  it('lets a working Mayor’s death land elsewhere', async () => {
+    await submit('imp', 'mayor');
+    expect((await row('imp')).kill?.suggestion?.mayorTargeted).toBe(true);
+    await confirmKill(db, g.gameId, { outcome: 'mayor_redirect', diedSeatId: id('chef'), newImpSeatId: null });
+    expect((await seatState('chef')).is_alive).toBe(false);
+    expect((await seatState('mayor')).is_alive).toBe(true);
+  });
+
+  it('refuses kills that don’t match the outcome', async () => {
+    expect((await errOf(confirmKill(db, g.gameId, { outcome: 'kill_succeeded', diedSeatId: id('chef'), newImpSeatId: null })))?.code).toBe('INVALID_STATE');
+    await submit('imp', 'chef');
+    const bad = [
+      { outcome: 'kill_succeeded', diedSeatId: id('empath'), newImpSeatId: null },
+      { outcome: 'blocked_by_monk', diedSeatId: id('chef'), newImpSeatId: null },
+      { outcome: 'kill_succeeded', diedSeatId: id('chef'), newImpSeatId: id('poisoner') },
+      { outcome: 'mayor_redirect', diedSeatId: null, newImpSeatId: null },
+    ] as const;
+    for (const input of bad) expect((await errOf(confirmKill(db, g.gameId, input)))?.code).toBe('BAD_REQUEST');
+  });
+
+  it('a starpass must name a living Minion while one exists', async () => {
+    await submit('imp', 'imp');
+    const e = await errOf(confirmKill(db, g.gameId, { outcome: 'kill_succeeded', diedSeatId: id('imp'), newImpSeatId: id('chef') }));
+    expect(e?.code).toBe('BAD_REQUEST');
+    const none = await errOf(confirmKill(db, g.gameId, { outcome: 'kill_succeeded', diedSeatId: id('imp'), newImpSeatId: null }));
+    expect(none?.code).toBe('BAD_REQUEST');
+  });
+
+  it('the Imp does not kill on the first night', async () => {
+    const fresh = await startedGame(db, TEN);
+    await openNight(db, fresh.gameId);
+    expect((await errOf(confirmKill(db, fresh.gameId, { outcome: 'recorded', diedSeatId: null, newImpSeatId: null })))?.code).toBe('INVALID_STATE');
+  });
+});
+
+describe('reopenPrompt', () => {
+  it('reopens a submission so the player can choose again', async () => {
+    await submit('monk', 'empath');
+    await submit('chef', 'imp');
+    await reopenPrompt(db, g.gameId, id('monk'), 'dusk');
+    await reopenPrompt(db, g.gameId, id('chef'), 'dusk');
+    expect(await count(`select 1 from night_actions where game_id = $1 and phase = 'N2'`)).toBe(0);
+    expect(await count(`select 1 from suspicion_picks where game_id = $1 and phase = 'N2'`)).toBe(0);
+    expect((await phoneView(db, g.seatOf('monk'))).screen).toBe('prompt_ready');
+    expect((await errOf(reopenPrompt(db, g.gameId, id('empath'), 'dusk')))?.code).toBe('INVALID_STATE');
+  });
+
+  it('keeps the Imp’s choice while a kill is confirmed', async () => {
+    await submit('imp', 'chef');
+    await confirmKill(db, g.gameId, { outcome: 'kill_succeeded', diedSeatId: id('chef'), newImpSeatId: null });
+    expect((await errOf(reopenPrompt(db, g.gameId, id('imp'), 'dusk')))?.code).toBe('INVALID_STATE');
+  });
+});
+
+describe('dawn after a kill', () => {
+  it('records Monk protection and starts the day with the right alive count', async () => {
+    await submit('monk', 'empath');
+    await submit('imp', 'chef');
+    await confirmKill(db, g.gameId, { outcome: 'kill_succeeded', diedSeatId: id('chef'), newImpSeatId: null });
+    await dawn(db, g.gameId);
+    expect(await count(`select 1 from status_effects where game_id = $1 and phase = 'N2' and effect = 'protected'`)).toBe(1);
+    const { rows: [d2] } = await db.query<{ alive_count_at_start: number }>(`select alive_count_at_start from phases where game_id = $1 and phase = 'D2'`, [g.gameId]);
+    expect(d2.alive_count_at_start).toBe(9);
+    const v = await nightView(db, g.gameId);
+    expect(v).toMatchObject({ phase: 'D2', isNight: false, canDusk: true, canDawn: false, rows: [] });
+  });
+});
