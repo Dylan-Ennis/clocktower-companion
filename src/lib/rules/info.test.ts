@@ -1,4 +1,4 @@
-import { checkInfo, infoKindFor, renderInfo, resolveRaven, suggestInfo, validDraft, type InfoContext, type InfoSeat } from '@/lib/rules/info';
+import { checkInfo, infoKindFor, renderInfo, resolveRaven, samePreset, suggestInfo, validDraft, type InfoContext, type InfoSeat } from '@/lib/rules/info';
 
 // A circle of 9. Seat ids are s1..s9, names P1..P9. Evil: the Imp (2), Poisoner (6), Spy (9).
 const CHARS = ['washerwoman', 'imp', 'empath', 'recluse', 'chef', 'poisoner', 'fortuneteller', 'drunk', 'spy'];
@@ -169,6 +169,14 @@ describe('validDraft', () => {
     expect(validDraft('fortuneteller', { type: 'number', number: 2 }, c)).toBe(false);
     expect(validDraft('chef', { type: 'number', number: 1.5 }, c)).toBe(false);
     expect(validDraft('undertaker', { type: 'character', characterId: 'nobody' }, c)).toBe(false);
+  });
+});
+
+describe('samePreset', () => {
+  it('ignores key order, as the database reorders keys', () => {
+    expect(samePreset({ default: 'imp', bySeat: { b: 'spy', a: 'monk' } }, { bySeat: { a: 'monk', b: 'spy' }, default: 'imp' } as never)).toBe(true);
+    expect(samePreset({ default: 'imp', bySeat: { a: 'monk' } }, { default: 'imp', bySeat: { a: 'spy' } })).toBe(false);
+    expect(samePreset(null, { default: 'correct', bySeat: {} })).toBe(false);
   });
 });
 

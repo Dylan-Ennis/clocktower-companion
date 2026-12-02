@@ -4,7 +4,7 @@ import { dawn, openNight } from '@/server/night';
 import { loadInfoContext, sendInfo, sendTeamInfo, sentInfoFor, setRavenPreset } from '@/server/nightInfo';
 import { openPrompt, submitPrompt } from '@/server/nightPhone';
 import { confirmKill, reopenPrompt, sendTrigger } from '@/server/nightSt';
-import { phoneView } from '@/server/phone';
+import { phoneView, revealNext } from '@/server/phone';
 import { startedGame, type StartedGame } from '@/server/nightTestKit';
 import type { Db } from '@/server/db';
 
@@ -94,6 +94,22 @@ describe('sendTeamInfo', () => {
   });
 });
 
+describe('one card per dawn', () => {
+  it('merges the Spy’s Minion info and grimoire into a single card', async () => {
+    const spyGame = await startedGame(db, ['monk', 'empath', 'chef', 'washerwoman', 'soldier', 'spy', 'imp']);
+    await openNight(db, spyGame.gameId);
+    await sendTeamInfo(db, spyGame.gameId, 'minion_info');
+    await sendInfo(db, spyGame.gameId, spyGame.seatOf('spy').id, { draft: { type: 'grimoire' } });
+    await dawn(db, spyGame.gameId);
+    const card = await revealNext(db, spyGame.seatOf('spy'));
+    expect(card).toMatchObject({ kind: 'info' });
+    const text = (card as { text: string }).text;
+    expect(text).toMatch(/^Your Demon is P7\./);
+    expect(text).toContain('\n\n1. P1: Monk');
+    expect(await revealNext(db, spyGame.seatOf('spy'))).toBeNull();
+  });
+});
+
 describe('the Spy', () => {
   it('is sent the whole grimoire', async () => {
     const spyGame = await startedGame(db, ['monk', 'empath', 'chef', 'washerwoman', 'soldier', 'spy', 'imp']);
@@ -119,6 +135,7 @@ describe('the Ravenkeeper preset and instant answer (Review Focus 2)', () => {
     };
     await openNight(db, r.gameId);
     await dawn(db, r.gameId);
+    for (const s of r.seats) await revealNext(db, s); // night 1's dawn cards
     await openNight(db, r.gameId);
     await choose('imp', 'ravenkeeper');
     await confirmKill(db, r.gameId, { outcome: 'kill_succeeded', diedSeatId: id('ravenkeeper'), newImpSeatId: null });
@@ -150,12 +167,26 @@ describe('the Ravenkeeper preset and instant answer (Review Focus 2)', () => {
   it('a Recluse shown as evil is recorded as a registration call', async () => {
     expect((await answerFor('recluse', preset)).row).toMatchObject({ shown_character_id: 'imp', info_is_true: 'false', registered_as_note: 'Spy/Recluse registration' });
   });
-  it('is not released twice at dawn, and replaces "Nothing new" for that seat', async () => {
+  it('is not released twice, and the Ravenkeeper still gets a dawn card like everyone else', async () => {
     const { r } = await answerFor('empath', null);
+    const rk = r.seatOf('ravenkeeper');
+    expect(await revealNext(db, rk)).toMatchObject({ kind: 'info', text: 'P5 is the Empath.' });
     await dawn(db, r.gameId);
     const { rows } = await db.query<{ info_type: string }>(
-      `select info_type from info_given where game_id = $1 and phase = 'N2' and player_id = $2`, [r.gameId, r.seatOf('ravenkeeper').playerId]);
-    expect(rows.map(x => x.info_type)).toEqual(['character']);
+      `select info_type from info_given where game_id = $1 and phase = 'N2' and player_id = $2 order by sent_at`, [r.gameId, rk.playerId]);
+    expect(rows.map(x => x.info_type)).toEqual(['character', 'nothing']);
+    expect((await phoneView(db, rk)).screen).toBe('reveal_ready');
+  });
+
+  it('a Librarian switched from "no Outsiders" to a pair is left with one answer (review: critical)', async () => {
+    const lib = await startedGame(db, ELEVEN);
+    await openNight(db, lib.gameId);
+    const seat = lib.seatOf('librarian').id;
+    await sendInfo(db, lib.gameId, seat, { draft: { type: 'number', number: 0 } });
+    await sendInfo(db, lib.gameId, seat, { draft: { type: 'two_players_one_character', playerSeatIds: [lib.seatOf('recluse').id, lib.seatOf('monk').id], characterId: 'recluse' } });
+    const { rows } = await db.query<{ info_type: string }>(
+      `select info_type from info_given where game_id = $1 and player_id = $2 and info_type not in ('role')`, [lib.gameId, lib.seatOf('librarian').playerId]);
+    expect(rows.map(x => x.info_type)).toEqual(['two_players_one_character']);
   });
 
   it('cannot be reopened once the answer has been shown', async () => {

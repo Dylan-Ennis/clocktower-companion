@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { Button, Select } from '@/components/ui';
-import { renderInfo, type InfoContext, type InfoDraft } from '@/lib/rules/info';
+import { checkInfo, renderInfo, type InfoContext, type InfoDraft } from '@/lib/rules/info';
 import type { NightRowCharacter, StView } from './types';
 
 type Act = (fn: () => Promise<unknown>) => Promise<void>;
@@ -41,10 +41,14 @@ export function InfoBox({ row, view, act, post }: { row: NightRowCharacter; view
 function InfoForm({ row, start, view, act, post }: { row: NightRowCharacter; start: InfoDraft; view: StView; act: Act; post: Post }) {
   const info = row.info!;
   const [draft, setDraft] = useState<InfoDraft>(start);
-  const [countsAsTrue, setCountsAsTrue] = useState(false);
+  // Ticked for one exact answer: editing the answer clears it.
+  const [countedFor, setCountedFor] = useState<string | null>(null);
   const kind = info.kind;
   const ctx = previewContext(view, row.seatId, row.submission?.targetSeatIds ?? []);
   const preview = renderInfo(kind, draft, ctx);
+  // The Undertaker's executed player isn't in this view, so the server's flag covers them.
+  const registrationPossible = checkInfo(kind, draft, ctx).involvesRegistration || (kind === 'undertaker' && info.registrationPossible);
+  const countsAsTrue = registrationPossible && countedFor === JSON.stringify(draft);
   const send = () => act(() => post('info', { seatId: row.seatId, draft, countsAsTrue }));
   const seatOptions = view.seats.map(s => <option key={s.id} value={s.id}>{s.seatNumber}. {s.displayName}</option>);
 
@@ -109,9 +113,10 @@ function InfoForm({ row, start, view, act, post }: { row: NightRowCharacter; sta
 
       {draft.type !== 'grimoire' && <p className="mt-2 italic text-parchment">&ldquo;{preview}&rdquo;</p>}
 
-      {info.registrationPossible && (
+      {registrationPossible && (
         <label className="mt-2 flex min-h-12 items-center gap-2 text-sm text-mist">
-          <input type="checkbox" className="h-5 w-5 accent-gold" checked={countsAsTrue} onChange={e => setCountsAsTrue(e.target.checked)} />
+          <input type="checkbox" className="h-5 w-5 accent-gold" checked={countsAsTrue}
+            onChange={e => setCountedFor(e.target.checked ? JSON.stringify(draft) : null)} />
           Counts as true (a Spy or Recluse registering)
         </label>
       )}

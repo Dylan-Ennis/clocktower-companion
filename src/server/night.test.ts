@@ -158,7 +158,9 @@ describe('the dawn release (Review Focus 1)', () => {
     await confirmKill(db, g.gameId, { outcome: 'kill_succeeded', diedSeatId: imp.id, newImpSeatId: g.seatOf('poisoner').id });
     await dawn(db, g.gameId);
     const card = await revealNext(db, g.seatOf('poisoner'));
-    expect(card).toMatchObject({ kind: 'role_reminder', characterName: 'Imp', team: 'demon' });
+    // Same look as every other dawn card, so nobody can spot the new Imp's phone.
+    expect(card).toMatchObject({ kind: 'info' });
+    expect((card as { text: string }).text).toMatch(/^You are now the Imp\. /);
     expect(await revealNext(db, g.seatOf('poisoner'))).toBeNull();
     expect(await revealNext(db, imp)).toMatchObject({ kind: 'nothing' });
   });

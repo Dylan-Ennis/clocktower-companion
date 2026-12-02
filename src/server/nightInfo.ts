@@ -110,6 +110,12 @@ export async function sendInfo(db: Db, gameId: string, seatId: string, input: Se
     const counted = !!input.countsAsTrue && check.involvesRegistration;
     const playerOf = (id: string | undefined) => (id ? (snapshot.find(s => s.seatId === id)?.playerId ?? null) : null);
 
+    // One answer per player: a Librarian switched from "no Outsiders" to a pair keeps only the pair.
+    // (Minion and Demon info are separate messages and stay.)
+    await tx.query(
+      `delete from info_given where game_id = $1 and phase = $2 and player_id = $3 and released_at is null
+         and info_type in ('two_players_one_character', 'number', 'character', 'grimoire')`,
+      [gameId, phase, seat.playerId]);
     await writeInfo(tx, {
       gameId, phase, playerId: seat.playerId, infoType: draft.type,
       text: renderInfo(kind, draft, ctx),

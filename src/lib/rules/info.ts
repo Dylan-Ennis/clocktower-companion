@@ -226,6 +226,13 @@ export interface RavenPreset {
   bySeat: Record<string, string>;
 }
 
+/** Whether two presets say the same thing (the database stores keys in its own order). */
+export function samePreset(a: RavenPreset | null, b: RavenPreset | null): boolean {
+  if (!a || !b) return false;
+  const norm = (p: RavenPreset) => JSON.stringify([p.default, Object.entries(p.bySeat).sort(([x], [y]) => x.localeCompare(y))]);
+  return norm(a) === norm(b);
+}
+
 /** The character the Ravenkeeper is shown for their pick. */
 export function resolveRaven(preset: RavenPreset | null, pickSeatId: string, seats: InfoSeat[]): string {
   const real = seats.find(s => s.seatId === pickSeatId)?.characterId ?? '';

@@ -266,9 +266,15 @@ revisit this rule for that script (for example, a second round for everyone).
 
 ### 9c. Plan 4 rulings (builder calls, made while building info)
 
-- **Every seat gets a card at every dawn**, dead or alive. Seats with no info get "Nothing new
-  for you tonight", stored as `info_given` with `info_type = nothing`. Stats should filter
-  these out.
+- **Every seat gets exactly one card at every dawn**, dead or alive. Seats with no info get
+  "Nothing new for you tonight", stored as `info_given` with `info_type = nothing` (stats should
+  filter these out). Anything shown earlier that night doesn't count, so the dead Ravenkeeper's
+  phone lights up at dawn too.
+- **One card per release:** everything released to a player at the same moment is one card. On
+  night 1 the Spy gets Minion info and the grimoire together, so nobody taps twice.
+- **All dawn cards look alike:** a starpass's new Imp gets "You are now the Imp. …" as a dawn
+  card, not a role token. A long card (the grimoire) shows longer: 10 seconds plus 2 per line
+  past three, up to 40 seconds.
 - **Info cards carry a finished sentence** in `info_text`, written at send time. The structured
   columns are kept for stats. The Librarian's "no Outsiders" is `number 0`. The Fortune
   Teller's yes/no is `number 1/0`.
@@ -279,7 +285,7 @@ revisit this rule for that script (for example, a second round for everyone).
   after dawn.
 - **Minion info, Demon info and the Spy's grimoire are generated and sent with one tap**, with
   no editing in v1.
-- **A starpass's new Imp gets their role card at dawn automatically**, since the ST already
+- **A starpass's new Imp gets their card at dawn automatically**, since the ST already
   confirmed the kill.
 - **Ravenkeeper preset storage:** stored as `{ default, bySeat }` on the Ravenkeeper's dusk
   prompt row, with precedence applied when the map is built. A Ravenkeeper's prompt can't be

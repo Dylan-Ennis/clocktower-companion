@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { Button, Select } from '@/components/ui';
+import { samePreset } from '@/lib/rules/info';
 import type { NightRowCharacter, StView } from './types';
 
 type Act = (fn: () => Promise<unknown>) => Promise<void>;
@@ -25,7 +26,7 @@ export function RavenPreset({ row, view, act, post }: { row: NightRowCharacter; 
       </p>
     );
   }
-  return <PresetForm key={JSON.stringify(raven.preset)} row={row} view={view} act={act} post={post} />;
+  return <PresetForm key={raven.preset ? 'saved' : 'new'} row={row} view={view} act={act} post={post} />;
 }
 
 function PresetForm({ row, view, act, post }: { row: NightRowCharacter; view: StView; act: Act; post: Post }) {
@@ -43,7 +44,7 @@ function PresetForm({ row, view, act, post }: { row: NightRowCharacter; view: St
   if (raven.recluseSeatId) bySeat[raven.recluseSeatId] = recluseShow;
   if (raven.spySeatId) bySeat[raven.spySeatId] = spyShow; // last, so the Spy row wins
   const preset = { default: main, bySeat };
-  const isSaved = saved !== null && JSON.stringify(saved) === JSON.stringify(preset);
+  const isSaved = samePreset(saved, preset);
   const options = view.characters.map(c => <option key={c.id} value={c.id}>{c.name}</option>);
 
   return (

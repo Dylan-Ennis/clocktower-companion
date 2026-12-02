@@ -195,10 +195,13 @@ export async function openNight(db: Db, gameId: string): Promise<Rings> {
  * tonight learns it; sent info is released; everyone else gets "Nothing new for you tonight".
  */
 async function releaseDawnCards(tx: Db, gameId: string, phase: string): Promise<void> {
+  // Written as a sentence so it looks like every other dawn card (a role token would stand out).
   await tx.query(
-    `insert into info_given (game_id, phase, player_id, info_type, shown_character_id, info_is_true, released_at)
-     select game_id, phase, player_id, 'role_reminder', to_character_id, 'true', now()
-     from role_changes where game_id = $1 and phase = $2 and cause = 'starpass'`,
+    `insert into info_given (game_id, phase, player_id, info_type, shown_character_id, info_text, info_is_true, released_at)
+     select rc.game_id, rc.phase, rc.player_id, 'role_reminder', rc.to_character_id,
+            'You are now the ' || c.name || '. ' || c.ability_text, 'true', now()
+     from role_changes rc join characters c on c.id = rc.to_character_id
+     where rc.game_id = $1 and rc.phase = $2 and rc.cause = 'starpass'`,
     [gameId, phase]);
   await tx.query(
     'update info_given set released_at = now() where game_id = $1 and phase = $2 and released_at is null',
@@ -210,9 +213,9 @@ async function releaseDawnCards(tx: Db, gameId: string, phase: string): Promise<
      where s.game_id = $1 and not exists (
        select 1 from info_given i
        where i.game_id = s.game_id and i.phase = $2::text and i.player_id = s.player_id
-         -- The start-of-game role card and a role re-sent earlier tonight don't count;
-         -- a starpass role card added just now does.
-         and i.info_type <> 'role' and not (i.info_type = 'role_reminder' and i.sent_at < now())
+         -- Only a card released by this dawn counts. Anything shown earlier tonight (the
+         -- Ravenkeeper's answer, a re-sent role) doesn't, so every phone still lights up now.
+         and i.released_at = now()
      )`,
     [gameId, phase]);
 }
