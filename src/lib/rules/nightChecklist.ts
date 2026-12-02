@@ -41,6 +41,7 @@ export function actingCharacterFor(seat: NightSeat): Character {
 
 /** The ST's checklist for one night, in official night order. */
 export function buildNightChecklist(ctx: NightContext): ChecklistStep[] {
+  if (!Number.isInteger(ctx.night) || ctx.night < 1) throw new RangeError(`Night numbers start at 1 (got ${ctx.night})`);
   const script = getScript(ctx.scriptId);
   const firstNight = ctx.night === 1;
   const orderOf = (c: Character) => (firstNight ? c.firstNightOrder : c.otherNightOrder);
@@ -59,7 +60,8 @@ export function buildNightChecklist(ctx: NightContext): ChecklistStep[] {
     actingAs: acting.id,
     isDrunk: seat.characterId === 'drunk',
     trigger: acting.trigger,
-    hints: acting.hints,
+    // The Drunk's row also reminds the ST that their ability never works.
+    hints: seat.characterId === 'drunk' ? [...acting.hints, ...getCharacter('drunk').hints] : acting.hints,
   });
 
   for (const seat of ctx.seats) {

@@ -14,6 +14,8 @@ export interface InfoSeat {
   /** Alive right now (at dawn the Empath reads who is alive after the kill). */
   aliveNow: boolean;
   drunkShownCharacterId: string | null;
+  /** The seat's side now (from seats.current_alignment); defaults to the character's usual side. */
+  alignment?: 'good' | 'evil';
 }
 
 export interface InfoContext {
@@ -28,6 +30,9 @@ export interface InfoContext {
   /** Poisoned tonight (shown in the Spy's grimoire). */
   poisonedSeatIds: string[];
   bluffs: string[];
+  /** Tonight's Monk protection and Butler master, for the Spy's grimoire. */
+  protectedSeatId?: string | null;
+  masterSeatId?: string | null;
 }
 
 export type InfoDraft =
@@ -53,7 +58,7 @@ export function infoKindFor(actingAs: string): InfoKind | null {
 const charOf = (id: string) => {
   try { return getCharacter(id); } catch { return null; }
 };
-const isEvil = (s: InfoSeat) => getCharacter(s.characterId).defaultAlignment === 'evil';
+const isEvil = (s: InfoSeat) => (s.alignment ?? getCharacter(s.characterId).defaultAlignment) === 'evil';
 const teamOf = (s: InfoSeat) => getCharacter(s.characterId).team;
 const registers = (s: InfoSeat | undefined) => !!s && (s.characterId === 'spy' || s.characterId === 'recluse');
 const seatById = (ctx: InfoContext, id: string | null | undefined) => ctx.seats.find(s => s.seatId === id);
@@ -189,7 +194,8 @@ export function renderInfo(kind: InfoKind | 'minion_info' | 'demon_info', draft:
   }
   if (kind === 'demon_info') {
     const minions = ctx.seats.filter(s => teamOf(s) === 'minion');
-    return `Your Minions: ${listNames(minions.map(s => s.name))}. Three characters not in play: ${listNames(ctx.bluffs.map(charName))}.`;
+    const bluffs = ctx.bluffs.length ? ` Three characters not in play: ${listNames(ctx.bluffs.map(charName))}.` : '';
+    return `Your Minions: ${listNames(minions.map(s => s.name))}.${bluffs}`;
   }
   switch (draft.type) {
     case 'two_players_one_character':
@@ -209,7 +215,13 @@ export function renderInfo(kind: InfoKind | 'minion_info' | 'demon_info', draft:
       return ctx.seats
         .map(s => {
           const shown = s.drunkShownCharacterId ? ` (thinks ${charName(s.drunkShownCharacterId)})` : '';
-          const marks = `${s.aliveNow ? '' : ' · dead'}${ctx.poisonedSeatIds.includes(s.seatId) ? ' · poisoned' : ''}`;
+          const marks = [
+            !s.aliveNow && 'dead',
+            ctx.poisonedSeatIds.includes(s.seatId) && 'poisoned',
+            ctx.redHerringSeatId === s.seatId && 'red herring',
+            ctx.protectedSeatId === s.seatId && 'protected',
+            ctx.masterSeatId === s.seatId && 'master',
+          ].filter(Boolean).map(m => ` · ${m}`).join('');
           return `${s.seatNumber}. ${s.name}: ${charName(s.characterId)}${shown}${marks}`;
         })
         .join('\n');

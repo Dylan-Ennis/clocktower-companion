@@ -31,6 +31,7 @@ function realPrompt(c: Character, header: string | null = null): PlayerPrompt {
 
 /** The single prompt a seat gets at dusk: its real form, or the decoy. */
 export function duskPromptFor(seat: NightSeat, night: number, becameDemonTodaySeatId: string | null): PlayerPrompt {
+  if (!Number.isInteger(night) || night < 1) throw new RangeError(`Night numbers start at 1 (got ${night})`);
   if (!seat.aliveAtDusk) return DECOY_PROMPT;
   const acting = actingCharacterFor(seat);
   const actsTonight = (night === 1 ? acting.firstNightOrder : acting.otherNightOrder) !== null;

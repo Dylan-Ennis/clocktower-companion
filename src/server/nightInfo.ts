@@ -6,7 +6,10 @@ import {
 } from '@/lib/rules/info';
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
-import { loadFacts, loadSnapshot, lockNightGame, nightNumber, requireNight, type Rings } from '@/server/night';
+import { buildNightChecklist } from '@/lib/rules/nightChecklist';
+import {
+  becameDemonToday, executedToday, loadFacts, loadSnapshot, lockNightGame, nightNumber, requireNight, type Rings, type SnapshotSeat,
+} from '@/server/night';
 
 export interface SentInfo {
   infoType: string;
@@ -24,9 +27,10 @@ const REGISTRATION_NOTE = 'Spy/Recluse registration';
 export async function loadInfoContext(tx: Db, gameId: string, phase: string, receiverSeatId: string): Promise<InfoContext> {
   const { rows: seatRows } = await tx.query<{
     id: string; seat_number: number; display_name: string; current_character_id: string; is_alive: boolean;
-    drunk_shown_character_id: string | null; player_id: string;
+    drunk_shown_character_id: string | null; player_id: string; current_alignment: 'good' | 'evil' | null;
   }>(
-    `select s.id, s.seat_number, p.display_name, s.current_character_id, s.is_alive, s.drunk_shown_character_id, s.player_id
+    `select s.id, s.seat_number, p.display_name, s.current_character_id, s.is_alive, s.drunk_shown_character_id, s.player_id,
+            s.current_alignment
      from seats s join players p on p.id = s.player_id where s.game_id = $1 order by s.seat_number`,
     [gameId],
   );
@@ -60,18 +64,20 @@ export async function loadInfoContext(tx: Db, gameId: string, phase: string, rec
     : { rows: [] as { player_id: string }[] };
 
   const snapshot = await loadSnapshot(tx, gameId, phase);
-  const poisonedSeatIds = snapshot.length ? Object.keys((await loadFacts(tx, gameId, phase, snapshot)).facts.poisonedBy) : [];
+  const facts = snapshot.length ? (await loadFacts(tx, gameId, phase, snapshot)).facts : null;
 
   return {
     seats: seatRows.map(s => ({
       seatId: s.id, seatNumber: s.seat_number, name: s.display_name, characterId: s.current_character_id,
-      aliveNow: s.is_alive, drunkShownCharacterId: s.drunk_shown_character_id,
+      aliveNow: s.is_alive, drunkShownCharacterId: s.drunk_shown_character_id, alignment: s.current_alignment ?? undefined,
     })),
     receiverSeatId,
     redHerringSeatId: setup?.red_herring_player_id ? (seatOfPlayer.get(setup.red_herring_player_id) ?? null) : null,
     picks,
     executedSeatId: executed ? (seatOfPlayer.get(executed.player_id) ?? null) : null,
-    poisonedSeatIds,
+    poisonedSeatIds: facts ? Object.keys(facts.poisonedBy) : [],
+    protectedSeatId: facts?.protectedSeatId ?? null,
+    masterSeatId: facts?.masterSeatId ?? null,
     bluffs: setup ? [setup.demon_bluff_1, setup.demon_bluff_2, setup.demon_bluff_3].filter((b): b is string => !!b) : [],
   };
 }
@@ -105,6 +111,7 @@ export async function sendInfo(db: Db, gameId: string, seatId: string, input: Se
     if (!seat) throw new AppError(snapshot.length ? 'NOT_FOUND' : 'INVALID_STATE', snapshot.length ? 'Seat not found' : 'Send the night prompts (Dusk) first');
     const kind = infoKindFor(seat.actingAs);
     if (!kind || kind === 'ravenkeeper') throw new AppError('INVALID_STATE', 'This player gets no info from you tonight');
+    if (!(await wakesTonight(tx, gameId, phase, snapshot, seatId))) throw new AppError('INVALID_STATE', 'This player does not wake tonight');
 
     const ctx = await loadInfoContext(tx, gameId, phase, seatId);
     const draft = input.draft;
@@ -156,6 +163,52 @@ export async function sendTeamInfo(db: Db, gameId: string, step: 'minion_info' |
     await logEvent(tx, { gameId, phase, actor: 'st', type: 'info_sent', payload: { step } });
     return { ring: [game.st_channel_key] };
   });
+}
+
+/** Whether this seat has a row on tonight's checklist (a Washerwoman on night 3 doesn't). */
+async function wakesTonight(tx: Db, gameId: string, phase: string, snapshot: SnapshotSeat[], seatId: string): Promise<boolean> {
+  const night = nightNumber(phase);
+  const { rows: [game] } = await tx.query<{ script_id: string }>('select script_id from games where id = $1', [gameId]);
+  const rows = buildNightChecklist({
+    scriptId: game.script_id, night, playerCount: snapshot.length,
+    seats: snapshot.map(s => ({ seatId: s.seatId, characterId: s.characterId, drunkShownCharacterId: s.drunkShownCharacterId, aliveAtDusk: s.aliveAtDusk })),
+    executedToday: await executedToday(tx, gameId, night),
+    becameDemonTodaySeatId: await becameDemonToday(tx, gameId, night),
+  });
+  return rows.some(r => r.kind === 'character' && r.seatId === seatId);
+}
+
+/**
+ * At dawn, before release: checks each unreleased answer again against the final grimoire (the
+ * kill may have changed after it was sent). The text is the ST's and stays; only the truth moves.
+ * An answer the ST counted as true for a Spy or Recluse is left alone.
+ */
+export async function recheckInfoAtDawn(tx: Db, gameId: string, phase: string): Promise<void> {
+  const { rows } = await tx.query<{
+    id: string; info_type: string; seat_id: string; acting: string | null; p1: string | null; p2: string | null;
+    shown_character_id: string | null; shown_number: number | null;
+  }>(
+    `select i.id, i.info_type, s.id as seat_id, np.acting_character_id as acting, s1.id as p1, s2.id as p2,
+            i.shown_character_id, i.shown_number
+     from info_given i
+     join seats s on s.game_id = i.game_id and s.player_id = i.player_id
+     left join night_prompts np on np.seat_id = s.id and np.phase = i.phase and np.kind = 'dusk'
+     left join seats s1 on s1.game_id = i.game_id and s1.player_id = i.shown_player_1_id
+     left join seats s2 on s2.game_id = i.game_id and s2.player_id = i.shown_player_2_id
+     where i.game_id = $1 and i.phase = $2 and i.released_at is null and i.registered_as_note is null
+       and i.info_type in ('two_players_one_character', 'number', 'character')`,
+    [gameId, phase]);
+  for (const r of rows) {
+    const kind = r.acting ? infoKindFor(r.acting) : null;
+    if (!kind) continue;
+    const draft: InfoDraft = r.info_type === 'two_players_one_character'
+      ? { type: 'two_players_one_character', playerSeatIds: [r.p1 ?? '', r.p2 ?? ''], characterId: r.shown_character_id ?? '' }
+      : r.info_type === 'number'
+        ? { type: 'number', number: r.shown_number ?? 0 }
+        : { type: 'character', characterId: r.shown_character_id ?? '', ...(r.p1 ? { playerSeatId: r.p1 } : {}) };
+    const ctx = await loadInfoContext(tx, gameId, phase, r.seat_id);
+    await tx.query('update info_given set info_is_true = $2 where id = $1', [r.id, checkInfo(kind, draft, ctx).truth]);
+  }
 }
 
 const HIDDEN_TYPES = `('role', 'role_reminder', 'nothing')`;

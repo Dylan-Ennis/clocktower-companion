@@ -36,7 +36,11 @@ export interface NightRowCharacter {
   info: InfoPanel | null;
   raven: RavenPanel | null;
 }
-export interface InfoPanel { kind: InfoKind; suggestion: InfoDraft | null; sent: SentInfo | null; registrationPossible: boolean }
+export interface InfoPanel {
+  kind: InfoKind; suggestion: InfoDraft | null; sent: SentInfo | null; registrationPossible: boolean;
+  /** A word for the ST when the pre-fill can't be the truth. */
+  note: string | null;
+}
 export interface RavenPanel {
   preset: RavenPreset | null;
   spySeatId: string | null;
@@ -138,6 +142,10 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
       suggestion,
       sent: mine[mine.length - 1] ?? null,
       registrationPossible: suggestion ? checkInfo(kind, suggestion, ctx).involvesRegistration : false,
+      note: kind === 'librarian' && ctx.seats.filter(s => getCharacter(s.characterId).team === 'outsider').every(s => s.seatId === seatId && s.characterId === 'drunk')
+        && ctx.seats.some(s => s.seatId === seatId && s.characterId === 'drunk')
+        ? 'The Drunk is the only Outsider: any answer gives them false info.'
+        : null,
     };
   };
 
