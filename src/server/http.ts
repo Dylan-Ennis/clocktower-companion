@@ -94,6 +94,19 @@ export function strArray(o: Obj, key: string, maxItems = 30): string[] {
   }
   return v as string[];
 }
+/** true, false or null; the key must be present. */
+export function nullableBool(o: Obj, key: string): boolean | null {
+  const v = o[key];
+  if (v === null) return null;
+  if (typeof v !== 'boolean') throw new AppError('BAD_REQUEST', `${key} must be true, false or null`);
+  return v;
+}
+/** One of a fixed list of strings. */
+export function oneOf<T extends string>(o: Obj, key: string, values: readonly T[]): T {
+  const v = o[key];
+  if (typeof v !== 'string' || !values.includes(v as T)) throw new AppError('BAD_REQUEST', `${key} must be one of: ${values.join(', ')}`);
+  return v as T;
+}
 /** `{ playerId }` or `{ newName }`. */
 export function playerChoice(v: unknown): { playerId: string } | { newName: string } {
   const o = obj(v);

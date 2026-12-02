@@ -1,4 +1,4 @@
-import { newRoomCode, newGroupCode, newSecret, hashSecret, normalizeCode, cleanName, nameKey } from '@/server/codes';
+import { newRoomCode, newGroupCode, newSecret, hashSecret, normalizeCode, cleanName, nameKey, newChannelKey } from '@/server/codes';
 import { AppError, httpStatus } from '@/server/errors';
 
 describe('codes', () => {
@@ -41,5 +41,13 @@ describe('errors', () => {
     expect(httpStatus('BAD_REQUEST')).toBe(400);
     expect(httpStatus('INVALID_NAME')).toBe(400);
     expect(httpStatus('NAME_TAKEN')).toBe(409);
+  });
+});
+
+describe('newChannelKey', () => {
+  it('is 64 hex characters, so it can never spell a character name', () => {
+    const a = newChannelKey();
+    expect(a).toMatch(/^[0-9a-f]{64}$/);
+    expect(newChannelKey()).not.toBe(a);
   });
 });

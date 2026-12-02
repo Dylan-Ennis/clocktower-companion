@@ -1,6 +1,6 @@
 import type { Db } from '@/server/db';
 import { getScript } from '@/lib/characters';
-import { hashSecret, newRoomCode, newSecret, normalizeCode } from '@/server/codes';
+import { hashSecret, newChannelKey, newRoomCode, newSecret, normalizeCode } from '@/server/codes';
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
 import { createPlayer, getPlayer, type PlayerSummary } from '@/server/players';
@@ -127,7 +127,7 @@ export async function joinGame(
       if (!existing[0].released_at) throw new AppError('ALREADY_SEATED', 'That name is already in this game. Ask the Storyteller.');
       await tx.query(
         'update seats set released_at = null, seat_token_hash = $2, channel_key = $3 where id = $1',
-        [existing[0].id, hashSecret(seatToken), newSecret()],
+        [existing[0].id, hashSecret(seatToken), newChannelKey()],
       );
       await logEvent(tx, { gameId: game.id, phase: game.current_phase, actor: `seat:${existing[0].id}`, type: 'seat_reclaimed' });
       return { gameId: game.id, seatId: existing[0].id, seatToken, player };
@@ -140,7 +140,7 @@ export async function joinGame(
     const { rows: [seat] } = await tx.query<{ id: string }>(
       `insert into seats (game_id, player_id, seat_number, seat_token_hash, channel_key)
        values ($1, $2, $3, $4, $5) returning id`,
-      [game.id, player.id, n + 1, hashSecret(seatToken), newSecret()],
+      [game.id, player.id, n + 1, hashSecret(seatToken), newChannelKey()],
     );
     await logEvent(tx, { gameId: game.id, phase: null, actor: `seat:${seat.id}`, type: 'seat_joined', payload: { playerId: player.id, seatNumber: n + 1 } });
     return { gameId: game.id, seatId: seat.id, seatToken, player };

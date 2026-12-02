@@ -51,8 +51,8 @@ describe('openPrompt', () => {
 
   it('never carries a character beyond the prompt’s own words', async () => {
     for (const s of g.seats) {
-      const { title: _t, header: _h, ...rest } = (await openPrompt(db, s))!;
-      const text = JSON.stringify(rest).toLowerCase();
+      const p = (await openPrompt(db, s))!;
+      const text = JSON.stringify({ ...p, title: '', header: '' }).toLowerCase();
       for (const c of charactersForScript('trouble-brewing')) {
         expect(text).not.toContain(`"${c.id}"`);
         expect(text).not.toContain(c.name.toLowerCase());

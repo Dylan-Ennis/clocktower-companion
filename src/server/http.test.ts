@@ -1,4 +1,4 @@
-import { json, handle, readJson, cookieNames, setAuthCookie } from '@/server/http';
+import { json, handle, readJson, cookieNames, setAuthCookie, nullableBool, oneOf } from '@/server/http';
 import { AppError } from '@/server/errors';
 
 describe('http helpers', () => {
@@ -33,5 +33,20 @@ describe('http helpers', () => {
     expect(c).toMatch(/SameSite=Lax/i);
     expect(c).toMatch(/Path=\//);
     expect(c).toMatch(/Max-Age=2592000/);
+  });
+});
+
+describe('night validators', () => {
+  it('nullableBool accepts true, false and null only', () => {
+    expect(nullableBool({ p: true }, 'p')).toBe(true);
+    expect(nullableBool({ p: false }, 'p')).toBe(false);
+    expect(nullableBool({ p: null }, 'p')).toBeNull();
+    expect(() => nullableBool({ p: 'yes' }, 'p')).toThrow(expect.objectContaining({ code: 'BAD_REQUEST' }));
+    expect(() => nullableBool({}, 'p')).toThrow(expect.objectContaining({ code: 'BAD_REQUEST' }));
+  });
+  it('oneOf only accepts listed values', () => {
+    expect(oneOf({ k: 'dusk' }, 'k', ['dusk', 'triggered'] as const)).toBe('dusk');
+    expect(() => oneOf({ k: 'noon' }, 'k', ['dusk', 'triggered'] as const)).toThrow(expect.objectContaining({ code: 'BAD_REQUEST' }));
+    expect(() => oneOf({}, 'k', ['dusk'] as const)).toThrow(expect.objectContaining({ code: 'BAD_REQUEST' }));
   });
 });

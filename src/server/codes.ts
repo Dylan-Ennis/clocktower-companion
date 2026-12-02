@@ -20,6 +20,11 @@ export function newSecret(): string {
   return randomBytes(32).toString('base64url');
 }
 
+/** A doorbell channel name. Hex, so it can never happen to spell a character name. */
+export function newChannelKey(): string {
+  return randomBytes(32).toString('hex');
+}
+
 export function hashSecret(secret: string): string {
   return createHash('sha256').update(secret).digest('hex');
 }
