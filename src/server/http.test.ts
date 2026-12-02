@@ -1,4 +1,4 @@
-import { json, handle, readJson, cookieNames, setAuthCookie, nullableBool, oneOf } from '@/server/http';
+import { json, handle, readJson, cookieNames, setAuthCookie, nullableBool, oneOf, infoDraft, ravenPreset } from '@/server/http';
 import { AppError } from '@/server/errors';
 
 describe('http helpers', () => {
@@ -48,5 +48,25 @@ describe('night validators', () => {
     expect(oneOf({ k: 'dusk' }, 'k', ['dusk', 'triggered'] as const)).toBe('dusk');
     expect(() => oneOf({ k: 'noon' }, 'k', ['dusk', 'triggered'] as const)).toThrow(expect.objectContaining({ code: 'BAD_REQUEST' }));
     expect(() => oneOf({}, 'k', ['dusk'] as const)).toThrow(expect.objectContaining({ code: 'BAD_REQUEST' }));
+  });
+});
+
+describe('info validators', () => {
+  it('infoDraft accepts each shape', () => {
+    expect(infoDraft({ type: 'two_players_one_character', playerSeatIds: ['a', 'b'], characterId: 'chef' })).toEqual({ type: 'two_players_one_character', playerSeatIds: ['a', 'b'], characterId: 'chef' });
+    expect(infoDraft({ type: 'number', number: 2 })).toEqual({ type: 'number', number: 2 });
+    expect(infoDraft({ type: 'character', characterId: 'imp' })).toEqual({ type: 'character', characterId: 'imp' });
+    expect(infoDraft({ type: 'character', characterId: 'imp', playerSeatId: 'a' })).toEqual({ type: 'character', characterId: 'imp', playerSeatId: 'a' });
+    expect(infoDraft({ type: 'grimoire' })).toEqual({ type: 'grimoire' });
+  });
+  it('infoDraft rejects anything else', () => {
+    for (const bad of [{ type: 'secret' }, { type: 'two_players_one_character', playerSeatIds: ['a', 'b', 'c'], characterId: 'chef' }, { type: 'number', number: 1.5 }, 'x', null]) {
+      expect(() => infoDraft(bad)).toThrow(expect.objectContaining({ code: 'BAD_REQUEST' }));
+    }
+  });
+  it('ravenPreset needs a default and a map', () => {
+    expect(ravenPreset({ default: 'correct', bySeat: { a: 'imp' } })).toEqual({ default: 'correct', bySeat: { a: 'imp' } });
+    expect(() => ravenPreset({ default: 'correct', bySeat: 'imp' })).toThrow(expect.objectContaining({ code: 'BAD_REQUEST' }));
+    expect(() => ravenPreset({ default: 'correct', bySeat: { a: 3 } })).toThrow(expect.objectContaining({ code: 'BAD_REQUEST' }));
   });
 });

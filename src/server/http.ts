@@ -1,4 +1,5 @@
 import { AppError, httpStatus } from '@/server/errors';
+import type { InfoDraft, RavenPreset } from '@/lib/rules/info';
 
 const THIRTY_DAYS = 60 * 60 * 24 * 30;
 
@@ -106,6 +107,39 @@ export function oneOf<T extends string>(o: Obj, key: string, values: readonly T[
   const v = o[key];
   if (typeof v !== 'string' || !values.includes(v as T)) throw new AppError('BAD_REQUEST', `${key} must be one of: ${values.join(', ')}`);
   return v as T;
+}
+/** The shape of an info draft (the service checks what it means). */
+export function infoDraft(v: unknown): InfoDraft {
+  const o = obj(v);
+  const id = (key: string) => str(o, key, 64);
+  switch (o.type) {
+    case 'two_players_one_character': {
+      const seats = strArray(o, 'playerSeatIds', 2);
+      if (seats.length !== 2) throw new AppError('BAD_REQUEST', 'Choose two players');
+      return { type: o.type, playerSeatIds: [seats[0], seats[1]], characterId: id('characterId') };
+    }
+    case 'number':
+      return { type: 'number', number: int(o, 'number') };
+    case 'character': {
+      const seat = optStr(o, 'playerSeatId', 64);
+      return { type: 'character', characterId: id('characterId'), ...(seat ? { playerSeatId: seat } : {}) };
+    }
+    case 'grimoire':
+    case 'minion_info':
+    case 'demon_info':
+      return { type: o.type };
+    default:
+      throw new AppError('BAD_REQUEST', 'Unknown kind of info');
+  }
+}
+/** `{ default, bySeat }` for the Ravenkeeper. */
+export function ravenPreset(v: unknown): RavenPreset {
+  const o = obj(v);
+  const bySeat = obj(o.bySeat);
+  if (Object.values(bySeat).some(x => typeof x !== 'string' || x.length > 64) || Object.keys(bySeat).length > 30) {
+    throw new AppError('BAD_REQUEST', 'bySeat must map seats to characters');
+  }
+  return { default: str(o, 'default', 64), bySeat: bySeat as Record<string, string> };
 }
 /** `{ playerId }` or `{ newName }`. */
 export function playerChoice(v: unknown): { playerId: string } | { newName: string } {
