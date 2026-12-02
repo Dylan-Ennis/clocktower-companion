@@ -103,7 +103,7 @@ export function StatsPage() {
 
       <Card>
         <h2 className="text-lg">All the data</h2>
-        <p className="text-mist">Every finished game as CSV files, for Excel or Python. Text that looks like a formula starts with &lsquo;, so spreadsheets don&apos;t run it.</p>
+        <p className="text-mist">Every finished game as CSV files, for Excel or Python. Text that looks like a formula starts with an apostrophe (Text that looks like a formula starts with &lsquo;, soapos;), so spreadsheets don&apos;t run it.</p>
         <a href={`/api/groups/${encodeURIComponent(stats.group.groupCode)}/export`}
           className="mt-3 inline-flex min-h-12 items-center rounded-xl border border-gold/40 bg-dusk/60 px-5 font-display tracking-wider text-parchment hover:border-gold/80">
           Download all data (CSV)

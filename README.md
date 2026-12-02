@@ -26,7 +26,16 @@ The Storyteller always makes the calls. The app carries information privately an
 - **The day log:** the Storyteller logs nominations and the vote count (or every vote, with ghost votes), and the app works out the votes needed and who is on the block. Executions, Slayer shots and the Virgin are a tap each, with the result pre-filled (including the Scarlet Woman taking over), and any death can be undone the same day.
 - **The end of the game:** the app suggests when a team has won (the Demon executed or shot, the Saint executed, the final two, with a hint for the Mayor) and the Storyteller confirms. Every phone then shows who won. Dead players' phones show that they're dead and whether their ghost vote is used.
 
-Coming next: stats per group, the player merge tool, and a CSV export. See [the design](docs/superpowers/specs/2026-12-01-clocktower-companion-design.md) and [plans](docs/superpowers/plans).
+- **Stats:** each group has a page at `/stats/<group code>` with:
+  - games played, and good vs evil wins overall, by player count and by script;
+  - the win rate by role;
+  - each player's games and wins as good and as evil.
+
+  Every rate shows its game count. Only finished games count, and practice games are hidden unless you tick "Include practice games".
+- **Merging players:** a Storyteller with the admin code can merge two names for the same person; their games move to the name kept.
+- **CSV export:** "Download all data (CSV)" gives every table for the group's finished games as CSV files in a zip, for Excel or Python. Secret columns (seat tokens, codes, channel names) are left out. Text that starts with `=`, `+`, `-`, `@`, a tab or a carriage return gets a leading `'` so spreadsheets don't treat it as a formula; strip it in Python if you need the raw text.
+
+Coming next: deploying to Vercel, a full-game browser test, and a tidy-up of the smaller issues noted along the way. See [the design](docs/superpowers/specs/2026-12-01-clocktower-companion-design.md) and [plans](docs/superpowers/plans).
 
 ## How privacy is enforced
 

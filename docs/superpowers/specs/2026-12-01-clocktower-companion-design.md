@@ -373,6 +373,24 @@ As in the spec, scoped to one group, opened with the group code. CSV export of e
 table, filtered to that group, as a zip download. Practice games (`is_practice`) are
 excluded from stats by default with a toggle to include them. **(builder call)**
 
+### 12a. Plan 6 rulings (builder calls, made while building stats)
+
+- **Stats and the export only use ended games,** so a player with the group code can't read
+  the roles of a game in progress. Practice games are left out of stats unless toggled, and are
+  always in the export, which has an `is_practice` column.
+- **A role** is the character a seat was dealt; **a win** is the seat's final side matching the
+  winning team (so a Minion who became the Imp is judged as evil). A player's good and evil
+  games come from their final side.
+- **The export leaves out secrets:** seat token hashes, channel names, the ST code hash and
+  channel, and the admin code hash.
+- **CSV formula guard:** text starting with `=`, `+`, `-`, `@`, tab or carriage return gets a
+  leading `'`.
+- **Merging** needs the admin code. It's refused across groups, for the same player, for two
+  players who were in the same game (seated or as Storyteller), and while either is in a game
+  that hasn't ended. Every reference moves to the kept player (a test checks the list against
+  the database's own foreign keys), the merged player is removed, and each affected game gets a
+  `player_merged` event. A merge can't be undone.
+
 ## 13. Build order
 
 No game date is set (Dylan), so the spec's build order stands, with the identity work
