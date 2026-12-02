@@ -53,8 +53,11 @@ describe('exportGroup (Review Focus 1)', () => {
     expect(Object.keys(files).sort()).toEqual([
       'characters.csv', 'day_abilities.csv', 'deaths.csv', 'events.csv', 'game_setup.csv', 'games.csv', 'groups.csv', 'info_given.csv',
       'night_actions.csv', 'night_prompts.csv', 'nominations.csv', 'phases.csv', 'players.csv', 'role_changes.csv', 'script_characters.csv', 'scripts.csv',
-      'seats.csv', 'status_effects.csv', 'suspicion_picks.csv', 'votes.csv',
-    ]);
+      'seats.csv', 'status_effects.csv', 'suspicion_picks.csv', 'votes.csv', 'README.txt',
+    ].sort());
+    expect(files['README.txt']).toMatch(/finished games/);
+    expect(files['README.txt']).toMatch(/apostrophe/);
+    expect(files['README.txt']).toMatch(/UTF-8/);
     const lines = (f: string) => files[f].trimEnd().split('\r\n');
     expect(lines('seats.csv')).toHaveLength(1 + 5);
     expect(files['seats.csv']).not.toContain(running.gameId);
@@ -79,7 +82,7 @@ describe('export coverage (review)', () => {
     const files = await exportGroup(db, groupId);
     const { rows } = await db.query<{ table_name: string }>(
       `select table_name from information_schema.tables where table_schema = 'public' and table_type = 'BASE TABLE'`);
-    expect(Object.keys(files).sort()).toEqual(rows.map(r => `${r.table_name}.csv`).sort());
+    expect(Object.keys(files).filter(f => f.endsWith('.csv')).sort()).toEqual(rows.map(r => `${r.table_name}.csv`).sort());
   });
 
   it('never exports a column that looks secret', async () => {
@@ -87,7 +90,7 @@ describe('export coverage (review)', () => {
     const { groupId } = await createGroup(db, 'G');
     const files = await exportGroup(db, groupId);
     const safe = new Set(['group_code', 'room_code', 'name_key']);
-    for (const [name, text] of Object.entries(files)) {
+    for (const [name, text] of Object.entries(files).filter(([f]) => f.endsWith('.csv'))) {
       const header = text.split('\r\n')[0].split(',');
       const risky = header.filter(c => /hash|key|token|code/.test(c) && !safe.has(c));
       expect({ name, risky }).toEqual({ name, risky: [] });

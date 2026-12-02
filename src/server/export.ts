@@ -69,10 +69,31 @@ export async function exportGroup(db: Db, groupId: string): Promise<Record<strin
     const { rows } = await db.query<Record<string, unknown>>(sql, params);
     files[`${table}.csv`] = toCsv(columns, rows);
   }
+  files['README.txt'] = EXPORT_README;
   return files;
 }
 
-/** The CSV files as one zip. */
+const EXPORT_README = [
+  'Clocktower Companion: data export',
+  '',
+  'One CSV file per database table, for this group only, and only for finished games',
+  '(a game still being played is never included). Practice games are included, marked in',
+  'games.csv by the is_practice column.',
+  '',
+  'Format: comma-separated, a header row first, quotes around any cell with a comma, quote',
+  'or line break (quotes inside are doubled), empty cells for missing values, times in ISO 8601.',
+  'The files are UTF-8: in Excel use Data > From Text/CSV so accented names show correctly.',
+  '',
+  'Formula guard: text that starts with = + - @ or a tab has an apostrophe (') added in front,',
+  'so a spreadsheet does not run it as a formula. In Python, strip one leading apostrophe from',
+  'such text if you need the raw value.',
+  '',
+  'Left out on purpose: seat tokens, codes and channel names (they are secrets, not game data).',
+  '',
+].join('
+');
+
+/** The files as one zip. */
 export function zipFiles(files: Record<string, string>): Uint8Array {
   return zipSync(Object.fromEntries(Object.entries(files).map(([name, text]) => [name, strToU8(text)])));
 }

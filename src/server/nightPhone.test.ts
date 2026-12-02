@@ -2,6 +2,7 @@ import { createTestDb } from '@/server/testDb';
 import { charactersForScript } from '@/lib/characters';
 import { dawn, openNight } from '@/server/night';
 import { openPrompt, submitPrompt } from '@/server/nightPhone';
+import { confirmKill } from '@/server/nightSt';
 import { phoneView } from '@/server/phone';
 import { releaseSeat, seatFromToken } from '@/server/games';
 import { startedGame, type StartedGame } from '@/server/nightTestKit';
@@ -161,7 +162,11 @@ describe('a kill confirmed mid-night stays hidden until dawn (Review Focus 1)', 
     await openNight(db, g.gameId);
     const victim = g.seatOf('chef');
     const before = await phoneView(db, victim);
-    await db.query(`update seats set is_alive = false, died_in_phase = 'N2', death_cause = 'demon_kill' where id = $1`, [victim.id]);
+    // The real path: the Imp chooses, the Storyteller confirms.
+    await submit('imp', 'chef');
+    await confirmKill(db, g.gameId, { outcome: 'kill_succeeded', diedSeatId: victim.id, newImpSeatId: null });
+    const { rows } = await db.query<{ is_alive: boolean }>('select is_alive from seats where id = $1', [victim.id]);
+    expect(rows[0].is_alive).toBe(false);
     const p = await promptOf('empath');
     expect(p.players.find(x => x.seatId === victim.id)?.alive).toBe(true);
     expect(await phoneView(db, victim)).toEqual(before);
