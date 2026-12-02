@@ -48,7 +48,7 @@ function clientDb(client: PoolClient): Db {
   return db;
 }
 
-function poolDb(pool: Pool): Db {
+export function poolDb(pool: Pool): Db {
   return {
     query: async <T,>(sql: string, params?: unknown[]) => ({ rows: (await pool.query(sql, params)).rows as T[] }),
     transaction: async fn => {
