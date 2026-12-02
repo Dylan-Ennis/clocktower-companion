@@ -131,6 +131,15 @@ export async function executedToday(tx: Db, gameId: string, night: number): Prom
   return rows.length > 0;
 }
 
+/** Seats poisoned during day k: poison from night k lasts through the day. */
+export async function poisonedOnDay(tx: Db, gameId: string, day: number): Promise<Set<string>> {
+  const { rows } = await tx.query<{ seat_id: string }>(
+    `select s.id as seat_id from status_effects e join seats s on s.game_id = e.game_id and s.player_id = e.player_id
+     where e.game_id = $1 and e.phase = $2 and e.effect = 'poisoned'`,
+    [gameId, `N${day}`]);
+  return new Set(rows.map(r => r.seat_id));
+}
+
 async function startPhase(tx: Db, gameId: string, from: string, to: string): Promise<void> {
   await tx.query('update phases set ended_at = now() where game_id = $1 and phase = $2', [gameId, from]);
   const { rows: [{ alive }] } = await tx.query<{ alive: number }>(
