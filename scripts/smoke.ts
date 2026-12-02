@@ -181,6 +181,19 @@ async function main() {
     assert(me.screen === 'ended' && me.winningTeam === 'good' && !leaksCharacter(me), `${p.name}'s phone shows "Good wins" and nothing else`);
   }
   assert((await st.call('POST', `/api/games/${gameId}/st/dusk`)).status === 409, 'nothing more can happen after the end');
+
+  // ------------------------------------------------------------ stats, merge, export
+  const code = group.data.groupCode;
+  const withPractice = await outsider.call('GET', `/api/groups/${code}/stats?practice=1`);
+  assert(withPractice.status === 200 && withPractice.data.totals.games === 1 && withPractice.data.totals.goodWins === 1, 'stats count the finished practice game when asked');
+  assert((await outsider.call('GET', `/api/groups/${code}/stats`)).data.totals.games === 0, 'practice games stay out of stats by default');
+  assert(withPractice.data.isAdmin === false, 'a stranger is not the group admin');
+  const merge = await outsider.call('POST', `/api/groups/${code}/merge`, { fromPlayerId: annaId, keepPlayerId: annaId });
+  assert(merge.status === 403, 'merging players needs the admin code');
+  const zip = await fetch(`${base}/api/groups/${code}/export`);
+  const bytes = new Uint8Array(await zip.arrayBuffer());
+  assert(zip.status === 200 && zip.headers.get('content-type') === 'application/zip' && bytes[0] === 0x50 && bytes[1] === 0x4b, 'the CSV export downloads as a zip');
+  assert(zip.headers.get('cache-control') === 'no-store', 'the export is never cached');
   console.log('\nSMOKE PASSED');
 }
 
