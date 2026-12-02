@@ -1,8 +1,8 @@
 import type { Db } from '@/server/db';
 import { getCharacter } from '@/lib/characters';
 import {
-  checkInfo, infoKindFor, renderInfo, validDraft,
-  type InfoContext, type InfoDraft, type InfoKind,
+  checkInfo, infoKindFor, renderInfo, resolveRaven, validDraft,
+  type InfoContext, type InfoDraft, type InfoKind, type RavenPreset,
 } from '@/lib/rules/info';
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
@@ -181,4 +181,54 @@ export async function sentInfoFor(db: Db, gameId: string, phase: string): Promis
   return out;
 }
 
-export type { InfoKind };
+export type { InfoKind, RavenPreset };
+
+/**
+ * The ST's preset answer for the Ravenkeeper, set before they pick (design §9). The answer is
+ * shown the moment they submit, so it must be ready in advance.
+ */
+export async function setRavenPreset(db: Db, gameId: string, seatId: string, preset: RavenPreset): Promise<Rings> {
+  return db.transaction(async tx => {
+    const game = await lockNightGame(tx, gameId);
+    const phase = requireNight(game);
+    const snapshot = await loadSnapshot(tx, gameId, phase);
+    const seat = snapshot.find(s => s.seatId === seatId);
+    if (!seat || infoKindFor(seat.actingAs) !== 'ravenkeeper') throw new AppError('INVALID_STATE', 'Only the Ravenkeeper has a preset');
+    const known = (id: unknown) => {
+      if (typeof id !== 'string') return false;
+      try { getCharacter(id); return true; } catch { return false; }
+    };
+    const okDefault = preset?.default === 'correct' || known(preset?.default);
+    const entries = preset?.bySeat && typeof preset.bySeat === 'object' ? Object.entries(preset.bySeat) : null;
+    if (!okDefault || !entries || entries.some(([k, v]) => !snapshot.some(s => s.seatId === k) || !known(v))) {
+      throw new AppError('BAD_REQUEST', 'That preset names an unknown player or character');
+    }
+    const { rows } = await tx.query(
+      `select 1 from night_prompts where game_id = $1 and phase = $2 and seat_id = $3 and kind = 'triggered' and submitted_at is not null`,
+      [gameId, phase, seatId]);
+    if (rows.length) throw new AppError('INVALID_STATE', 'The Ravenkeeper has already chosen');
+    await tx.query(
+      `update night_prompts set preset = $4 where game_id = $1 and phase = $2 and seat_id = $3 and kind = 'dusk'`,
+      [gameId, phase, seatId, JSON.stringify({ default: preset.default, bySeat: Object.fromEntries(entries) })]);
+    await logEvent(tx, { gameId, phase, actor: 'st', type: 'raven_preset_set', payload: { seatId, preset } });
+    return { ring: [game.st_channel_key] };
+  });
+}
+
+/** Called inside the Ravenkeeper's submission: their answer, released at once. */
+export async function answerRavenkeeper(tx: Db, gameId: string, phase: string, seatId: string, playerId: string, pickSeatId: string): Promise<void> {
+  const { rows: [dusk] } = await tx.query<{ preset: RavenPreset | null }>(
+    `select preset from night_prompts where game_id = $1 and phase = $2 and seat_id = $3 and kind = 'dusk'`, [gameId, phase, seatId]);
+  const ctx = await loadInfoContext(tx, gameId, phase, seatId);
+  const shown = resolveRaven(dusk?.preset ?? null, pickSeatId, ctx.seats);
+  const draft: InfoDraft = { type: 'character', characterId: shown, playerSeatId: pickSeatId };
+  const check = checkInfo('ravenkeeper', draft, ctx);
+  const pick = ctx.seats.find(s => s.seatId === pickSeatId);
+  const registered = !!pick && (pick.characterId === 'spy' || pick.characterId === 'recluse') && shown !== pick.characterId;
+  const { rows: [p] } = await tx.query<{ player_id: string }>('select player_id from seats where id = $1', [pickSeatId]);
+  await writeInfo(tx, {
+    gameId, phase, playerId, infoType: 'character', text: renderInfo('ravenkeeper', draft, ctx), truth: check.truth,
+    note: registered ? REGISTRATION_NOTE : null, shownPlayer1: p?.player_id ?? null, shownPlayer2: null,
+    shownCharacter: shown, shownNumber: null, release: true,
+  });
+}

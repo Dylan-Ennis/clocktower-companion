@@ -195,6 +195,12 @@ export async function reopenPrompt(db: Db, gameId: string, seatId: string, kind:
       [gameId, phase, seatId, kind],
     );
     if (!p || !p.submitted_at || p.closed_at) throw new AppError('INVALID_STATE', 'There is nothing to reopen');
+    if (kind === 'triggered') {
+      const { rows: shown } = await tx.query(
+        `select 1 from info_given where game_id = $1 and phase = $2 and player_id = $3 and info_type = 'character' and released_at is not null`,
+        [gameId, phase, seat.playerId]);
+      if (shown.length) throw new AppError('INVALID_STATE', 'Their answer has already been shown');
+    }
     if (p.record_as === 'night_action') {
       const { rows: [a] } = await tx.query<{ outcome: string | null }>(
         'select outcome from night_actions where game_id = $1 and phase = $2 and player_id = $3', [gameId, phase, seat.playerId]);

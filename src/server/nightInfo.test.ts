@@ -1,7 +1,9 @@
 import { createTestDb } from '@/server/testDb';
-import { suggestInfo } from '@/lib/rules/info';
+import { suggestInfo, type RavenPreset } from '@/lib/rules/info';
 import { dawn, openNight } from '@/server/night';
-import { loadInfoContext, sendInfo, sendTeamInfo, sentInfoFor } from '@/server/nightInfo';
+import { loadInfoContext, sendInfo, sendTeamInfo, sentInfoFor, setRavenPreset } from '@/server/nightInfo';
+import { openPrompt, submitPrompt } from '@/server/nightPhone';
+import { confirmKill, reopenPrompt, sendTrigger } from '@/server/nightSt';
 import { phoneView } from '@/server/phone';
 import { startedGame, type StartedGame } from '@/server/nightTestKit';
 import type { Db } from '@/server/db';
@@ -102,5 +104,65 @@ describe('the Spy', () => {
     expect(r.info_text.split('\n')).toHaveLength(7);
     expect(r.info_text.split('\n')[6]).toBe('7. P7: Imp');
     expect(r.info_is_true).toBe('n_a');
+  });
+});
+
+describe('the Ravenkeeper preset and instant answer (Review Focus 2)', () => {
+  // 11 players, 7/1/2/1, with a Spy and a Recluse.
+  const ELEVEN = ['monk', 'ravenkeeper', 'soldier', 'mayor', 'empath', 'washerwoman', 'librarian', 'recluse', 'spy', 'poisoner', 'imp'];
+  const answerFor = async (pick: string, preset: ((seat: (c: string) => string) => RavenPreset) | null) => {
+    const r = await startedGame(db, ELEVEN);
+    const id = (c: string) => r.seatOf(c).id;
+    const choose = async (who: string, target: string) => {
+      const p = (await openPrompt(db, r.seatOf(who)))!;
+      await submitPrompt(db, r.seatOf(who), { promptId: p.promptId, targetSeatIds: [id(target)] });
+    };
+    await openNight(db, r.gameId);
+    await dawn(db, r.gameId);
+    await openNight(db, r.gameId);
+    await choose('imp', 'ravenkeeper');
+    await confirmKill(db, r.gameId, { outcome: 'kill_succeeded', diedSeatId: id('ravenkeeper'), newImpSeatId: null });
+    if (preset) await setRavenPreset(db, r.gameId, id('ravenkeeper'), preset(id));
+    await sendTrigger(db, r.gameId, id('ravenkeeper'));
+    await choose('ravenkeeper', 'monk'); // the dusk decoy comes first
+    await choose('ravenkeeper', pick);
+    const { rows: [row] } = await db.query<{ shown_character_id: string; info_is_true: string; registered_as_note: string | null; info_text: string; released: boolean }>(
+      `select shown_character_id, info_is_true, registered_as_note, info_text, released_at is not null as released
+       from info_given where game_id = $1 and info_type = 'character'`, [r.gameId]);
+    return { row, screen: (await phoneView(db, r.seatOf('ravenkeeper'))).screen, r, id };
+  };
+  const preset = (seat: (c: string) => string): RavenPreset => ({ default: 'imp', bySeat: { [seat('spy')]: 'spy', [seat('recluse')]: 'imp', [seat('imp')]: 'monk' } });
+
+  it('with no preset, shows the truth at once', async () => {
+    const { row, screen } = await answerFor('imp', null);
+    expect(row).toMatchObject({ shown_character_id: 'imp', info_is_true: 'true', released: true, info_text: 'P11 is the Imp.' });
+    expect(screen).toBe('reveal_ready');
+  });
+  it('picking the Spy uses the Spy entry', async () => {
+    expect((await answerFor('spy', preset)).row).toMatchObject({ shown_character_id: 'spy', info_is_true: 'true' });
+  });
+  it('picking the real holder of the fake uses the backup', async () => {
+    expect((await answerFor('imp', preset)).row).toMatchObject({ shown_character_id: 'monk', info_is_true: 'false' });
+  });
+  it('anyone else gets the main fake', async () => {
+    expect((await answerFor('empath', preset)).row).toMatchObject({ shown_character_id: 'imp', info_is_true: 'false', registered_as_note: null });
+  });
+  it('a Recluse shown as evil is recorded as a registration call', async () => {
+    expect((await answerFor('recluse', preset)).row).toMatchObject({ shown_character_id: 'imp', info_is_true: 'false', registered_as_note: 'Spy/Recluse registration' });
+  });
+  it('cannot be reopened once the answer has been shown', async () => {
+    const { r, id } = await answerFor('empath', null);
+    expect((await errOf(reopenPrompt(db, r.gameId, id('ravenkeeper'), 'triggered')))?.code).toBe('INVALID_STATE');
+  });
+
+  it('the preset is refused once they have chosen, or when it names an unknown character', async () => {
+    const { r, id } = await answerFor('empath', null);
+    expect((await errOf(setRavenPreset(db, r.gameId, id('ravenkeeper'), { default: 'correct', bySeat: {} })))?.code).toBe('INVALID_STATE');
+    const fresh = await startedGame(db, ELEVEN);
+    await openNight(db, fresh.gameId);
+    const rk = fresh.seatOf('ravenkeeper').id;
+    expect((await errOf(setRavenPreset(db, fresh.gameId, rk, { default: 'nobody', bySeat: {} })))?.code).toBe('BAD_REQUEST');
+    expect((await errOf(setRavenPreset(db, fresh.gameId, rk, { default: 'correct', bySeat: { nope: 'imp' } })))?.code).toBe('BAD_REQUEST');
+    expect((await errOf(setRavenPreset(db, fresh.gameId, fresh.seatOf('monk').id, { default: 'correct', bySeat: {} })))?.code).toBe('INVALID_STATE');
   });
 });
