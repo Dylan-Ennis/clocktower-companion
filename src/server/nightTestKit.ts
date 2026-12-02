@@ -8,6 +8,7 @@ import { saveSetup, startGame } from '@/server/setup';
 
 export interface StartedGame {
   gameId: string;
+  groupId: string;
   roomCode: string;
   /** Seats in seat order; seat i holds characters[i]. Player names are P1, P2, … */
   seats: SeatRow[];
@@ -15,10 +16,23 @@ export interface StartedGame {
   seatOf: (characterId: string) => SeatRow;
 }
 
-export async function startedGame(db: Db, characters: string[], opts: { drunkShown?: string; revealRoles?: boolean } = {}): Promise<StartedGame> {
-  const { groupId } = await createGroup(db, 'Night group');
-  const g = await createGame(db, { groupId, scriptId: 'trouble-brewing', playerCount: characters.length, storyteller: { newName: 'ST' }, isPractice: true });
-  for (let i = 0; i < characters.length; i++) await joinGame(db, { roomCode: g.roomCode, player: { newName: `P${i + 1}` } });
+export async function startedGame(
+  db: Db, characters: string[],
+  opts: { drunkShown?: string; revealRoles?: boolean; groupId?: string; isPractice?: boolean; names?: string[] } = {},
+): Promise<StartedGame> {
+  const groupId = opts.groupId ?? (await createGroup(db, 'Night group')).groupId;
+  // Names already in the group (a second game) are reused as returning players.
+  const { rows: known } = await db.query<{ id: string; display_name: string }>('select id, display_name from players where group_id = $1', [groupId]);
+  const st = known.find(k => k.display_name === 'ST');
+  const g = await createGame(db, {
+    groupId, scriptId: 'trouble-brewing', playerCount: characters.length,
+    storyteller: st ? { playerId: st.id } : { newName: 'ST' }, isPractice: opts.isPractice ?? true,
+  });
+  for (let i = 0; i < characters.length; i++) {
+    const name = opts.names?.[i] ?? `P${i + 1}`;
+    const existing = known.find(k => k.display_name === name);
+    await joinGame(db, { roomCode: g.roomCode, player: existing ? { playerId: existing.id } : { newName: name } });
+  }
   const before = await listSeats(db, g.gameId);
   const drunkShown = characters.includes('drunk') ? (opts.drunkShown ?? 'monk') : null;
   const bluffs = charactersForScript('trouble-brewing')
@@ -37,6 +51,7 @@ export async function startedGame(db: Db, characters: string[], opts: { drunkSho
   if (opts.revealRoles !== false) for (const s of seats) await revealNext(db, s);
   return {
     gameId: g.gameId,
+    groupId,
     roomCode: g.roomCode,
     seats,
     seatOf: id => {
