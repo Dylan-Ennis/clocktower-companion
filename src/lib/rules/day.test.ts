@@ -1,0 +1,99 @@
+import { onTheBlock, scarletWomanTakes, slayerShot, suggestWin, virginTrigger, voteThreshold, type DaySeat } from '@/lib/rules/day';
+
+const seat = (characterId: string, n: number, opts: Partial<DaySeat> = {}): DaySeat => ({
+  seatId: characterId, seatNumber: n, characterId, alive: true, poisoned: false, ...opts,
+});
+const TOWN = ['washerwoman', 'slayer', 'virgin', 'saint', 'mayor', 'recluse', 'spy', 'scarletwoman', 'imp'].map((c, i) => seat(c, i + 1));
+const at = (id: string, seats = TOWN) => seats.find(s => s.seatId === id)!;
+const kill = (ids: string[], seats = TOWN) => seats.map(s => (ids.includes(s.seatId) ? { ...s, alive: false } : s));
+
+describe('voteThreshold', () => {
+  it('is half the living players, rounded up', () => {
+    expect(voteThreshold(5)).toBe(3);
+    expect(voteThreshold(6)).toBe(3);
+    expect(voteThreshold(7)).toBe(4);
+  });
+});
+
+describe('onTheBlock (Review Focus 1)', () => {
+  it('is the highest count that meets its threshold', () => {
+    expect(onTheBlock([{ id: 'a', voteCount: 4, threshold: 4 }, { id: 'b', voteCount: 5, threshold: 4 }])).toBe('b');
+  });
+  it('is nobody below threshold', () => {
+    expect(onTheBlock([{ id: 'a', voteCount: 3, threshold: 4 }])).toBeNull();
+  });
+  it('is nobody on a tie at the top', () => {
+    expect(onTheBlock([{ id: 'a', voteCount: 5, threshold: 4 }, { id: 'b', voteCount: 5, threshold: 4 }])).toBeNull();
+  });
+  it('ignores ties below the top', () => {
+    expect(onTheBlock([{ id: 'a', voteCount: 4, threshold: 4 }, { id: 'b', voteCount: 4, threshold: 4 }, { id: 'c', voteCount: 6, threshold: 4 }])).toBe('c');
+  });
+});
+
+describe('slayerShot', () => {
+  it('a healthy Slayer kills the Imp', () => {
+    expect(slayerShot(at('slayer'), at('imp'), false)).toEqual({ hit: true, registrationPossible: false });
+  });
+  it('misses when poisoned, already used, the Drunk, or not the Slayer', () => {
+    expect(slayerShot({ ...at('slayer'), poisoned: true }, at('imp'), false).hit).toBe(false);
+    expect(slayerShot(at('slayer'), at('imp'), true).hit).toBe(false);
+    expect(slayerShot(seat('drunk', 2), at('imp'), false).hit).toBe(false);
+    expect(slayerShot(at('mayor'), at('imp'), false).hit).toBe(false);
+  });
+  it('flags a Recluse target', () => {
+    expect(slayerShot(at('slayer'), at('recluse'), false)).toEqual({ hit: false, registrationPossible: true });
+  });
+});
+
+describe('virginTrigger', () => {
+  it('triggers on a Townsfolk nominator', () => {
+    expect(virginTrigger(at('virgin'), at('washerwoman'), false)).toEqual({ triggers: true, registrationPossible: false });
+  });
+  it('does not trigger on an Outsider or Minion, when poisoned, or the second time', () => {
+    expect(virginTrigger(at('virgin'), at('saint'), false).triggers).toBe(false);
+    expect(virginTrigger(at('virgin'), at('scarletwoman'), false).triggers).toBe(false);
+    expect(virginTrigger({ ...at('virgin'), poisoned: true }, at('washerwoman'), false).triggers).toBe(false);
+    expect(virginTrigger(at('virgin'), at('washerwoman'), true).triggers).toBe(false);
+  });
+  it('flags a Spy nominator', () => {
+    expect(virginTrigger(at('virgin'), at('spy'), false)).toEqual({ triggers: false, registrationPossible: true });
+  });
+});
+
+describe('scarletWomanTakes', () => {
+  it('takes over with 5 alive before the death', () => {
+    expect(scarletWomanTakes(TOWN, 'imp', 5)).toBe('scarletwoman');
+  });
+  it('not with 4, not poisoned, not dead', () => {
+    expect(scarletWomanTakes(TOWN, 'imp', 4)).toBeNull();
+    expect(scarletWomanTakes(TOWN.map(s => (s.seatId === 'scarletwoman' ? { ...s, poisoned: true } : s)), 'imp', 9)).toBeNull();
+    expect(scarletWomanTakes(kill(['scarletwoman']), 'imp', 8)).toBeNull();
+  });
+});
+
+describe('suggestWin', () => {
+  const base = { isDay: true, demonDeathCause: null, saintExecutedToday: null, executedToday: false };
+  it('good wins when no Demon is alive, with the reason from how it died', () => {
+    expect(suggestWin({ ...base, seats: kill(['imp']), demonDeathCause: 'execution' }).win).toEqual({ team: 'good', reason: 'demon_executed' });
+    expect(suggestWin({ ...base, seats: kill(['imp']), demonDeathCause: 'slayer_shot' }).win).toEqual({ team: 'good', reason: 'demon_killed_by_slayer' });
+    expect(suggestWin({ ...base, seats: kill(['imp']), demonDeathCause: 'other' }).win).toEqual({ team: 'good', reason: 'other' });
+  });
+  it('no win while the Scarlet Woman carries on as the Imp', () => {
+    const seats = kill(['imp']).map(s => (s.seatId === 'scarletwoman' ? { ...s, characterId: 'imp' } : s));
+    expect(suggestWin({ ...base, seats, demonDeathCause: 'execution' }).win).toBeNull();
+  });
+  it('evil wins when a healthy Saint is executed', () => {
+    expect(suggestWin({ ...base, seats: kill(['saint']), saintExecutedToday: { poisoned: false }, executedToday: true }).win).toEqual({ team: 'evil', reason: 'saint_executed' });
+    expect(suggestWin({ ...base, seats: kill(['saint']), saintExecutedToday: { poisoned: true }, executedToday: true }).win).toBeNull();
+  });
+  it('evil wins with two alive', () => {
+    const two = kill(['washerwoman', 'slayer', 'virgin', 'saint', 'mayor', 'recluse', 'spy']);
+    expect(suggestWin({ ...base, seats: two }).win).toEqual({ team: 'evil', reason: 'final_two' });
+  });
+  it('hints at the Mayor by day with 3 alive and no execution', () => {
+    const three = kill(['washerwoman', 'slayer', 'virgin', 'saint', 'recluse', 'spy']);
+    expect(suggestWin({ ...base, seats: three })).toEqual({ win: null, mayorHint: true });
+    expect(suggestWin({ ...base, seats: three, executedToday: true }).mayorHint).toBe(false);
+    expect(suggestWin({ ...base, seats: three, isDay: false }).mayorHint).toBe(false);
+  });
+});

@@ -1,0 +1,86 @@
+/**
+ * Day rules: the vote threshold, who is on the block, and pre-fills for the Slayer, the Virgin,
+ * the Scarlet Woman and the end of the game. Pure. The Storyteller confirms every result.
+ */
+import { getCharacter } from '@/lib/characters';
+
+export interface DaySeat {
+  seatId: string;
+  seatNumber: number;
+  /** The real character. */
+  characterId: string;
+  alive: boolean;
+  /** Poisoned today (poison lasts from last night through the day). */
+  poisoned: boolean;
+}
+
+export type WinReason = 'demon_executed' | 'demon_killed_by_slayer' | 'final_two' | 'saint_executed' | 'mayor_win' | 'other';
+export const WIN_REASONS: readonly WinReason[] = ['demon_executed', 'demon_killed_by_slayer', 'final_two', 'saint_executed', 'mayor_win', 'other'];
+export interface WinSuggestion { team: 'good' | 'evil'; reason: WinReason }
+
+const team = (s: DaySeat) => getCharacter(s.characterId).team;
+/** Not poisoned and not the Drunk. */
+const healthy = (s: DaySeat) => !s.poisoned && s.characterId !== 'drunk';
+
+/** Votes needed to put someone on the block: half the living players, rounded up. */
+export function voteThreshold(aliveCount: number): number {
+  return Math.ceil(aliveCount / 2);
+}
+
+/** The nomination on the block: the highest count that meets its threshold; a tie at the top means nobody. */
+export function onTheBlock(noms: { id: string; voteCount: number; threshold: number }[]): string | null {
+  const eligible = noms.filter(n => n.voteCount >= n.threshold);
+  if (!eligible.length) return null;
+  const top = Math.max(...eligible.map(n => n.voteCount));
+  const leaders = eligible.filter(n => n.voteCount === top);
+  return leaders.length === 1 ? leaders[0].id : null;
+}
+
+/** A public Slayer shot: only a healthy, unused, real Slayer hits, and only the Demon. */
+export function slayerShot(shooter: DaySeat, target: DaySeat, slayerUsed: boolean): { hit: boolean; registrationPossible: boolean } {
+  const works = shooter.characterId === 'slayer' && healthy(shooter) && !slayerUsed;
+  return {
+    hit: works && team(target) === 'demon',
+    registrationPossible: works && target.characterId === 'recluse',
+  };
+}
+
+/** The Virgin's first nomination: a Townsfolk nominator is executed, if the Virgin is healthy. */
+export function virginTrigger(virgin: DaySeat, nominator: DaySeat, virginNominatedBefore: boolean): { triggers: boolean; registrationPossible: boolean } {
+  const works = virgin.characterId === 'virgin' && healthy(virgin) && !virginNominatedBefore;
+  return {
+    triggers: works && team(nominator) === 'townsfolk',
+    registrationPossible: works && nominator.characterId === 'spy',
+  };
+}
+
+/** The Scarlet Woman becomes the Imp if the Demon dies with 5 or more alive just before, and she is alive and healthy. */
+export function scarletWomanTakes(seats: DaySeat[], deadDemonSeatId: string, aliveBeforeDeath: number): string | null {
+  if (aliveBeforeDeath < 5) return null;
+  const sw = seats.find(s => s.characterId === 'scarletwoman' && s.seatId !== deadDemonSeatId);
+  return sw && sw.alive && healthy(sw) ? sw.seatId : null;
+}
+
+/** Whether the game looks over. Never ends it: the Storyteller confirms. */
+export function suggestWin(input: {
+  seats: DaySeat[];
+  isDay: boolean;
+  demonDeathCause: string | null;
+  saintExecutedToday: { poisoned: boolean } | null;
+  executedToday: boolean;
+}): { win: WinSuggestion | null; mayorHint: boolean } {
+  const alive = input.seats.filter(s => s.alive);
+  const demonAlive = alive.some(s => team(s) === 'demon');
+  if (!demonAlive) {
+    const reason: WinReason = input.demonDeathCause === 'execution' ? 'demon_executed'
+      : input.demonDeathCause === 'slayer_shot' ? 'demon_killed_by_slayer' : 'other';
+    return { win: { team: 'good', reason }, mayorHint: false };
+  }
+  if (input.saintExecutedToday && !input.saintExecutedToday.poisoned) {
+    return { win: { team: 'evil', reason: 'saint_executed' }, mayorHint: false };
+  }
+  if (alive.length <= 2) return { win: { team: 'evil', reason: 'final_two' }, mayorHint: false };
+  const mayor = alive.find(s => s.characterId === 'mayor');
+  const mayorHint = input.isDay && alive.length === 3 && !input.executedToday && !!mayor && healthy(mayor);
+  return { win: null, mayorHint };
+}
