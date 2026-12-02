@@ -3,15 +3,19 @@
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
+import { PromptPicker, type PromptView } from '@/components/phone/PromptPicker';
 import { RoleCard, type RevealCard } from '@/components/phone/RoleCard';
 import { SharedScreen } from '@/components/phone/SharedScreen';
 import { Card, ErrorText, Sigil } from '@/components/ui';
 import { api, ApiError } from '@/lib/client/api';
+import { useDoorbell } from '@/lib/client/useDoorbell';
 
-type PhoneView =
+type PhoneView = { channelKey: string } & (
   | { screen: 'lobby'; displayName: string; seatNumber: number }
   | { screen: 'reveal_ready'; displayName: string }
-  | { screen: 'waiting'; displayName: string };
+  | { screen: 'prompt_ready'; displayName: string }
+  | { screen: 'waiting'; displayName: string }
+);
 
 const POLL_MS = 4000;
 
@@ -19,13 +23,17 @@ export function PlayerPhone() {
   const { gameId } = useParams<{ gameId: string }>();
   const [view, setView] = useState<PhoneView | null>(null);
   const [card, setCard] = useState<RevealCard | null>(null);
+  const [prompt, setPrompt] = useState<PromptView | null>(null);
   const [notSeated, setNotSeated] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
   const refresh = useCallback(async () => {
     try {
-      setView(await api<PhoneView>(`/api/games/${gameId}/me`));
+      const v = await api<PhoneView>(`/api/games/${gameId}/me`);
+      setView(v);
+      // Dawn (or the ST) closed the prompt while it was open: put it away.
+      if (v.screen !== 'prompt_ready') setPrompt(null);
       setError('');
     } catch (err) {
       if (err instanceof ApiError && (err.status === 403 || err.status === 404)) setNotSeated(true);
@@ -48,6 +56,8 @@ export function PlayerPhone() {
     };
   }, [refresh]);
 
+  useDoorbell(view?.channelKey, refresh);
+
   async function reveal() {
     setBusy(true);
     try {
@@ -56,6 +66,40 @@ export function PlayerPhone() {
       if (!r.card) await refresh();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not reveal. Try again.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // The prompt waits behind the same "Tap to reveal" card as everything else.
+  async function showPrompt() {
+    setBusy(true);
+    try {
+      const r = await api<{ prompt: PromptView | null }>(`/api/games/${gameId}/prompt`);
+      setPrompt(r.prompt);
+      if (!r.prompt) await refresh();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not open. Try again.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submit(targetSeatIds: string[]) {
+    if (!prompt) return;
+    setBusy(true);
+    setError('');
+    try {
+      await api(`/api/games/${gameId}/prompt`, { method: 'POST', body: { promptId: prompt.promptId, targetSeatIds } });
+      setPrompt(null);
+      await refresh();
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'PROMPT_CLOSED') {
+        setPrompt(null);
+        await refresh();
+      } else {
+        setError(err instanceof ApiError ? err.message : 'Could not send. Try again.');
+      }
     } finally {
       setBusy(false);
     }
@@ -80,6 +124,14 @@ export function PlayerPhone() {
   }
 
   if (card) return <RoleCard card={card} onDone={done} />;
+  if (prompt) {
+    return (
+      <>
+        <PromptPicker key={prompt.promptId} prompt={prompt} onSubmit={submit} busy={busy} />
+        <div className="fixed inset-x-4 bottom-28 mx-auto max-w-md"><ErrorText>{error}</ErrorText></div>
+      </>
+    );
+  }
   if (!view) return <div className="flex flex-1 items-center justify-center"><Sigil size={110} /></div>;
 
   if (view.screen === 'lobby') {
@@ -101,7 +153,11 @@ export function PlayerPhone() {
 
   return (
     <>
-      <SharedScreen name={view.displayName} onReveal={view.screen === 'reveal_ready' ? reveal : undefined} busy={busy} />
+      <SharedScreen
+        name={view.displayName}
+        onReveal={view.screen === 'reveal_ready' ? reveal : view.screen === 'prompt_ready' ? showPrompt : undefined}
+        busy={busy}
+      />
       <ErrorText>{error}</ErrorText>
     </>
   );
