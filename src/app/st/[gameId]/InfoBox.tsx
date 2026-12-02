@@ -59,6 +59,7 @@ function InfoForm({ row, start, view, act, post }: { row: NightRowCharacter; sta
   return (
     <div className="mt-3 rounded-lg border border-azure/40 bg-azure/10 p-3">
       <p className="font-display text-xs uppercase tracking-[0.2em] text-gold">Their info</p>
+      {info.note && <p className="mt-1 text-sm text-ember">{info.note}</p>}
 
       {draft.type === 'two_players_one_character' && (
         <div className="mt-2 grid gap-2 sm:grid-cols-3">
