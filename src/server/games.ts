@@ -17,6 +17,8 @@ export interface SeatRow {
   releasedAt: string | null;
   currentCharacterId: string | null;
   isAlive: boolean;
+  /** The seat's own doorbell channel name. */
+  channelKey: string;
 }
 
 interface GameRow {
@@ -29,12 +31,12 @@ interface GameRow {
 
 const SEAT_SELECT = `
   select s.id, s.game_id, s.player_id, s.seat_number, p.display_name, s.released_at,
-         s.current_character_id, s.is_alive
+         s.current_character_id, s.is_alive, s.channel_key
   from seats s join players p on p.id = s.player_id`;
 
 type SeatDbRow = {
   id: string; game_id: string; player_id: string; seat_number: number; display_name: string;
-  released_at: string | null; current_character_id: string | null; is_alive: boolean;
+  released_at: string | null; current_character_id: string | null; is_alive: boolean; channel_key: string;
 };
 
 const toSeat = (r: SeatDbRow): SeatRow => ({
@@ -46,6 +48,7 @@ const toSeat = (r: SeatDbRow): SeatRow => ({
   releasedAt: r.released_at,
   currentCharacterId: r.current_character_id,
   isAlive: r.is_alive,
+  channelKey: r.channel_key,
 });
 
 export async function resolvePlayer(tx: Db, groupId: string, choice: PlayerChoice): Promise<PlayerSummary> {
