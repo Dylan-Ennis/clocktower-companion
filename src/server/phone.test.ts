@@ -34,9 +34,9 @@ describe('phoneView', () => {
   it('reveal_ready after start, waiting after the reveal', async () => {
     await setUp();
     await startGame(db, gameId);
-    expect(await phoneView(db, seats[0])).toEqual({ screen: 'reveal_ready', displayName: 'A' });
+    expect(await phoneView(db, seats[0])).toEqual({ screen: 'reveal_ready', displayName: 'A', life: { dead: false, ghostVoteUsed: false } });
     await revealNext(db, seats[0]);
-    expect(await phoneView(db, seats[0])).toEqual({ screen: 'waiting', displayName: 'A' });
+    expect(await phoneView(db, seats[0])).toEqual({ screen: 'waiting', displayName: 'A', life: { dead: false, ghostVoteUsed: false } });
   });
   it('never contains any character id or name', async () => {
     await setUp();

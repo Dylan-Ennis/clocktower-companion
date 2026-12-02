@@ -1,0 +1,66 @@
+import type { Db } from '@/server/db';
+import { getCharacter } from '@/lib/characters';
+import { suggestWin, type WinReason, type WinSuggestion } from '@/lib/rules/day';
+import { daySeats, executionDoneOn } from '@/server/day';
+import { AppError } from '@/server/errors';
+import { logEvent } from '@/server/events';
+import { lockNightGame, nightNumber, type Rings } from '@/server/night';
+
+export type { WinReason, WinSuggestion };
+
+/** Order of phases: N1 < D1 < N2 < D2 … */
+const phaseRank = (phase: string) => nightNumber(phase) * 2 + (phase.startsWith('D') ? 1 : 0);
+
+/** Whether the game looks over. The ST confirms; nothing ends by itself. */
+export async function winSuggestion(db: Db, gameId: string): Promise<{ win: WinSuggestion | null; mayorHint: boolean }> {
+  const { rows: [game] } = await db.query<{ status: string; current_phase: string | null }>(
+    'select status, current_phase from games where id = $1', [gameId]);
+  if (!game || game.status !== 'in_progress' || !game.current_phase) return { win: null, mayorHint: false };
+  const phase = game.current_phase;
+  const isDay = phase.startsWith('D');
+  const seats = await daySeats(db, gameId, nightNumber(phase));
+  const { rows: deaths } = await db.query<{ player_id: string; phase: string; cause: string }>(
+    'select player_id, phase, cause::text as cause from deaths where game_id = $1', [gameId]);
+
+  // How the most recent Demon died (a starpassed Imp's seat still says imp).
+  const demonPlayers = new Set(seats.filter(s => getCharacter(s.characterId).team === 'demon').map(s => s.playerId));
+  const demonDeaths = deaths.filter(d => demonPlayers.has(d.player_id)).sort((a, b) => phaseRank(b.phase) - phaseRank(a.phase));
+
+  const saint = seats.find(s => s.characterId === 'saint');
+  const saintExecuted = isDay && saint && deaths.some(d => d.player_id === saint.playerId && d.phase === phase && d.cause === 'execution');
+
+  return suggestWin({
+    seats,
+    isDay,
+    demonDeathCause: demonDeaths[0]?.cause ?? null,
+    saintExecutedToday: saintExecuted ? { poisoned: saint.poisoned } : null,
+    executedToday: isDay ? await executionDoneOn(db, gameId, phase) : false,
+  });
+}
+
+/** The ST ends the game: the result, and each seat's final state, for stats. */
+export async function endGame(
+  db: Db, gameId: string, input: { winningTeam: 'good' | 'evil'; winReason: WinReason; notes: string | null },
+): Promise<Rings> {
+  return db.transaction(async tx => {
+    const game = await lockNightGame(tx, gameId);
+    if (game.status !== 'in_progress') throw new AppError('INVALID_STATE', 'The game is not running');
+    const { rows: [{ final_day }] } = await tx.query<{ final_day: number }>(
+      `select coalesce(max(substring(phase from 2)::int), 0)::int as final_day from phases where game_id = $1 and phase like 'D%'`, [gameId]);
+    const { rows: [{ alive }] } = await tx.query<{ alive: number }>(
+      'select count(*)::int as alive from seats where game_id = $1 and is_alive', [gameId]);
+    await tx.query(
+      `update games set status = 'ended', ended_at = now(), winning_team = $2, win_reason = $3, notes = $4,
+                        final_day = $5, final_alive_count = $6
+       where id = $1`,
+      [gameId, input.winningTeam, input.winReason, input.notes, final_day, alive]);
+    await tx.query(
+      `update seats set final_character_id = current_character_id, final_alignment = current_alignment, survived = is_alive
+       where game_id = $1`, [gameId]);
+    await tx.query('update night_prompts set closed_at = now() where game_id = $1 and closed_at is null', [gameId]);
+    await tx.query('update phases set ended_at = now() where game_id = $1 and ended_at is null', [gameId]);
+    await logEvent(tx, { gameId, phase: game.current_phase, actor: 'st', type: 'game_ended', payload: input });
+    const { rows } = await tx.query<{ channel_key: string }>('select channel_key from seats where game_id = $1', [gameId]);
+    return { ring: [...rows.map(r => r.channel_key), game.st_channel_key] };
+  });
+}

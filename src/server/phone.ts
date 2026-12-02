@@ -7,30 +7,51 @@ import { hasOpenPrompt } from '@/server/nightPhone';
  * Everything a player's phone may know, right now. It never carries role or info content:
  * that only travels through revealNext(), once.
  */
+/** Whether this player is dead, as far as the table knows right now. */
+export type Life = { dead: boolean; ghostVoteUsed: boolean };
+
 export type PhoneView =
   | { screen: 'lobby'; displayName: string; seatNumber: number }
-  | { screen: 'reveal_ready'; displayName: string }
-  | { screen: 'prompt_ready'; displayName: string }
-  | { screen: 'waiting'; displayName: string };
+  | { screen: 'reveal_ready'; displayName: string; life: Life }
+  | { screen: 'prompt_ready'; displayName: string; life: Life }
+  | { screen: 'waiting'; displayName: string; life: Life }
+  | { screen: 'ended'; displayName: string; winningTeam: 'good' | 'evil' };
 
 export type RevealCard =
   | { kind: 'role' | 'role_reminder'; characterName: string; team: 'townsfolk' | 'outsider' | 'minion' | 'demon'; abilityText: string }
   | { kind: 'info' | 'nothing'; text: string };
 
 export async function phoneView(db: Db, seat: SeatRow): Promise<PhoneView> {
-  const { rows: [game] } = await db.query<{ status: string }>('select status from games where id = $1', [seat.gameId]);
+  const { rows: [game] } = await db.query<{ status: string; current_phase: string | null; winning_team: 'good' | 'evil' | null }>(
+    'select status, current_phase, winning_team from games where id = $1', [seat.gameId]);
   if (game.status === 'lobby' || game.status === 'setup') {
     return { screen: 'lobby', displayName: seat.displayName, seatNumber: seat.seatNumber };
   }
+  if (game.status === 'ended') return { screen: 'ended', displayName: seat.displayName, winningTeam: game.winning_team ?? 'good' };
+  const life = await lifeOf(db, seat, game.current_phase);
   const { rows } = await db.query(
     `select 1 from info_given
      where game_id = $1 and player_id = $2 and released_at is not null and viewed_at is null limit 1`,
     [seat.gameId, seat.playerId],
   );
-  if (rows.length) return { screen: 'reveal_ready', displayName: seat.displayName };
+  if (rows.length) return { screen: 'reveal_ready', displayName: seat.displayName, life };
   // A prompt waits behind the same "Tap to reveal" card, so an unattended phone never shows it.
-  if (await hasOpenPrompt(db, seat)) return { screen: 'prompt_ready', displayName: seat.displayName };
-  return { screen: 'waiting', displayName: seat.displayName };
+  if (await hasOpenPrompt(db, seat)) return { screen: 'prompt_ready', displayName: seat.displayName, life };
+  return { screen: 'waiting', displayName: seat.displayName, life };
+}
+
+/**
+ * By day, death is public at once. At night the phone goes by who was alive at dusk, so a kill
+ * confirmed during the night never shows before dawn.
+ */
+async function lifeOf(db: Db, seat: SeatRow, phase: string | null): Promise<Life> {
+  const { rows: [s] } = await db.query<{ is_alive: boolean; ghost_vote_used: boolean; alive_at_dusk: boolean | null }>(
+    `select s.is_alive, s.ghost_vote_used,
+            (select np.alive_at_dusk from night_prompts np where np.seat_id = s.id and np.phase = $2 and np.kind = 'dusk') as alive_at_dusk
+     from seats s where s.id = $1`,
+    [seat.id, phase ?? '']);
+  const alive = phase?.startsWith('N') ? (s.alive_at_dusk ?? true) : s.is_alive;
+  return { dead: !alive, ghostVoteUsed: s.ghost_vote_used };
 }
 
 /**
