@@ -291,6 +291,29 @@ revisit this rule for that script (for example, a second round for everyone).
   prompt row, with precedence applied when the map is built. A Ravenkeeper's prompt can't be
   reopened once their answer has been shown.
 
+### 9d. Plan 5 rulings (builder calls, made while building the day)
+
+- **Votes needed** are half the living players, rounded up, counted when the nomination is made.
+  On the block is the highest count that meets its threshold; a tie at the top means nobody.
+- **Nomination rules are enforced:** the nominator is alive and nominates once a day; each player
+  can be nominated once a day. The ST can delete a nomination that wasn't executed.
+- **One execution a day.** A Virgin trigger is that day's execution, and the Undertaker reads it
+  as one. Executing a dead nominee counts as the execution but adds no death.
+- **Poison lasts through the day:** "poisoned today" means poisoned the night before.
+- **Pre-fills the ST confirms:** a Slayer shot hits only for a healthy real Slayer's first shot
+  at the Demon (a Recluse target is the ST's call). The Virgin triggers on her first nomination
+  by a real Townsfolk (a Spy nominator is the ST's call). The Scarlet Woman takes over when the
+  Demon dies by day with 5 or more alive and her healthy.
+- **The win is only suggested** (Demon dead → good; healthy Saint executed → evil; two left →
+  evil; a Mayor hint with three left and no execution). The ST ends the game.
+- **Phones show death only when it's public:** by day at once, at night from who was alive at
+  dusk. "You are dead · ghost vote ready/used".
+- **Ghost votes** are tracked from each vote at the "every vote" level, or by the ST's toggle.
+- **Undo** covers today's deaths (execution, Slayer, Virgin, other); night kills are changed in
+  the kill box.
+- **Nominations record when they were made** (a small schema addition), so the day keeps its
+  order and the Virgin's first nomination is known.
+
 ## 10. Storyteller dashboard (deltas from the spec)
 
 The spec's six ST screens stand. Additions:

@@ -1,6 +1,6 @@
 // End-to-end HTTP smoke test. Start `npm run dev` (no DATABASE_URL → in-memory DB), then:
 //   npx tsx scripts/smoke.ts [baseUrl]
-// Plays a 5-player game from the lobby through two nights and a dawn release, with one cookie jar per "phone".
+// Plays a 5-player game from the lobby through two nights, a dawn release, a day and the end, with one cookie jar per "phone".
 import { charactersForScript } from '../src/lib/characters';
 
 const base = process.argv[2] ?? 'http://localhost:3000';
@@ -161,6 +161,26 @@ async function main() {
   assert((await st.call('POST', `/api/games/${gameId}/st/dawn`)).status === 200, 'Dawn ends night 2');
   const day2 = (await st.call('GET', `/api/games/${gameId}/st`)).data;
   assert(day2.night.phase === 'D2' && day2.seats.find((s: { id: string }) => s.id === seatWith('empath')).isAlive === false, 'day 2 begins with the Empath dead');
+
+  // ------------------------------------------------------------ day 2 and the end
+  const nominated = await st.call('POST', `/api/games/${gameId}/st/nominate`, { nominatorSeatId: seatWith('chef'), nomineeSeatId: seatWith('imp') });
+  assert(nominated.status === 200 && nominated.data.nominationId, 'the Storyteller logs a nomination');
+  const dayView = (await st.call('GET', `/api/games/${gameId}/st`)).data.day;
+  assert(dayView.aliveCount === 4 && dayView.threshold === 2, 'four alive, so two votes are needed');
+  await st.call('POST', `/api/games/${gameId}/st/votes`, { nominationId: nominated.data.nominationId, count: 3 });
+  const onBlock = (await st.call('GET', `/api/games/${gameId}/st`)).data.day.nominations[0];
+  assert(onBlock.onTheBlock === true, 'three votes put the Imp on the block');
+  assert((await st.call('POST', `/api/games/${gameId}/st/execute`, { nominationId: onBlock.id, scarletWomanTakesOver: false })).status === 200, 'the Imp is executed');
+  const impLife = (await phoneWith('imp').call('GET', `/api/games/${gameId}/me`)).data.life;
+  assert(impLife?.dead === true && impLife.ghostVoteUsed === false, 'the executed player’s phone shows they are dead, ghost vote ready');
+  const suggestion = (await st.call('GET', `/api/games/${gameId}/st`)).data.end.suggestion;
+  assert(suggestion?.team === 'good' && suggestion.reason === 'demon_executed', 'the app suggests good wins: the Demon was executed');
+  assert((await st.call('POST', `/api/games/${gameId}/st/end`, { winningTeam: 'good', winReason: 'demon_executed', notes: 'smoke' })).status === 200, 'the Storyteller ends the game');
+  for (const p of phones) {
+    const me = (await p.call('GET', `/api/games/${gameId}/me`)).data;
+    assert(me.screen === 'ended' && me.winningTeam === 'good' && !leaksCharacter(me), `${p.name}'s phone shows "Good wins" and nothing else`);
+  }
+  assert((await st.call('POST', `/api/games/${gameId}/st/dusk`)).status === 409, 'nothing more can happen after the end');
   console.log('\nSMOKE PASSED');
 }
 

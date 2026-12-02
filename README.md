@@ -23,7 +23,10 @@ The Storyteller always makes the calls. The app carries information privately an
 - **Dawn release:** at Dawn every phone shows the same "Tap to reveal" card at the same moment: the player's info, "Nothing new for you tonight", or (after the Imp passes the Demon on) their new role. Each card shows once.
 - **The Ravenkeeper:** the Storyteller sets the answer in advance: correct info, or a fake, with separate answers for the Spy, the Recluse and the real holder of the fake. A killed Ravenkeeper sees their answer the moment they pick.
 
-Coming next: the day log (nominations, votes, executions), the end of the game, and stats with CSV export. See [the design](docs/superpowers/specs/2026-12-01-clocktower-companion-design.md) and [plans](docs/superpowers/plans).
+- **The day log:** the Storyteller logs nominations and the vote count (or every vote, with ghost votes), and the app works out the votes needed and who is on the block. Executions, Slayer shots and the Virgin are a tap each, with the result pre-filled (including the Scarlet Woman taking over), and any death can be undone the same day.
+- **The end of the game:** the app suggests when a team has won (the Demon executed or shot, the Saint executed, the final two, with a hint for the Mayor) and the Storyteller confirms. Every phone then shows who won. Dead players' phones show that they're dead and whether their ghost vote is used.
+
+Coming next: stats per group, the player merge tool, and a CSV export. See [the design](docs/superpowers/specs/2026-12-01-clocktower-companion-design.md) and [plans](docs/superpowers/plans).
 
 ## How privacy is enforced
 
