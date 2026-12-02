@@ -1,6 +1,7 @@
 import type { Db } from '@/server/db';
 import { getCharacter } from '@/lib/characters';
 import type { SeatRow } from '@/server/games';
+import { hasOpenPrompt } from '@/server/nightPhone';
 
 /**
  * Everything a player's phone may know, right now. It never carries role or info content:
@@ -9,6 +10,7 @@ import type { SeatRow } from '@/server/games';
 export type PhoneView =
   | { screen: 'lobby'; displayName: string; seatNumber: number }
   | { screen: 'reveal_ready'; displayName: string }
+  | { screen: 'prompt_ready'; displayName: string }
   | { screen: 'waiting'; displayName: string };
 
 export interface RevealCard {
@@ -28,7 +30,10 @@ export async function phoneView(db: Db, seat: SeatRow): Promise<PhoneView> {
      where game_id = $1 and player_id = $2 and released_at is not null and viewed_at is null limit 1`,
     [seat.gameId, seat.playerId],
   );
-  return rows.length ? { screen: 'reveal_ready', displayName: seat.displayName } : { screen: 'waiting', displayName: seat.displayName };
+  if (rows.length) return { screen: 'reveal_ready', displayName: seat.displayName };
+  // A prompt waits behind the same "Tap to reveal" card, so an unattended phone never shows it.
+  if (await hasOpenPrompt(db, seat)) return { screen: 'prompt_ready', displayName: seat.displayName };
+  return { screen: 'waiting', displayName: seat.displayName };
 }
 
 /** Returns the oldest released, unseen card for this seat and marks it seen in the same statement. */
