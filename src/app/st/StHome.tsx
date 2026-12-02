@@ -92,6 +92,12 @@ export function StHome() {
       )}
 
       {group && (
+        <Link href={`/stats/${group.groupCode}`} className="mt-4 inline-flex min-h-12 items-center justify-center font-display tracking-wider text-gold underline-offset-4 hover:underline">
+          Group stats
+        </Link>
+      )}
+
+      {group && (
         <button className="mt-auto min-h-12 text-center text-mist underline-offset-4 hover:underline" onClick={() => { storage.remove(GROUP_KEY); setGroup(null); }}>
           Use a different group
         </button>
