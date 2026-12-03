@@ -95,7 +95,9 @@ export async function revealNext(db: Db, seat: SeatRow): Promise<RevealCard | nu
   const role = rows.find(r => (r.info_type === 'role' || r.info_type === 'role_reminder') && !r.info_text && r.shown_character_id);
   if (role) {
     const c = getCharacter(role.shown_character_id!);
-    const team = rows.filter(r => (r.info_type === 'minion_info' || r.info_type === 'demon_info') && r.info_text).map(r => r.info_text);
+    let team = rows.filter(r => (r.info_type === 'minion_info' || r.info_type === 'demon_info') && r.info_text).map(r => r.info_text);
+    // A reminder repeats what they learned at the start, while they are still that character.
+    if (role.info_type === 'role_reminder' && !team.length) team = await startTeamInfo(db, seat, role.shown_character_id!);
     return {
       kind: role.info_type as 'role' | 'role_reminder', characterName: c.name,
       team: c.team as 'townsfolk' | 'outsider' | 'minion' | 'demon', abilityText: c.abilityText,
@@ -105,4 +107,20 @@ export async function revealNext(db: Db, seat: SeatRow): Promise<RevealCard | nu
   const said = rows.filter(r => r.info_type !== 'nothing' && r.info_text).sort((a, b) => a.sent_at.localeCompare(b.sent_at));
   if (!said.length) return { kind: 'nothing', text: rows[0].info_text ?? 'Nothing new for you tonight.' };
   return { kind: 'info', text: said.map(r => r.info_text).join('\n\n') };
+}
+
+/**
+ * The Minion/Demon info this player was shown with their role at the start, if the role they were
+ * shown then is the one being reminded of now (a Minion who has since become the Imp gets none).
+ */
+async function startTeamInfo(db: Db, seat: SeatRow, characterId: string): Promise<string[]> {
+  const { rows } = await db.query<{ info_text: string }>(
+    `select t.info_text from info_given t
+     where t.game_id = $1 and t.player_id = $2 and t.phase = 'N1'
+       and t.info_type in ('minion_info', 'demon_info') and t.info_text is not null
+       and exists (select 1 from info_given r where r.game_id = $1 and r.player_id = $2
+                     and r.info_type = 'role' and r.shown_character_id = $3)
+     order by t.sent_at, t.id`,
+    [seat.gameId, seat.playerId, characterId]);
+  return rows.map(r => r.info_text);
 }

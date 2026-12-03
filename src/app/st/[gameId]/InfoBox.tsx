@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { Button, Select } from '@/components/ui';
+import { createSaveQueue } from '@/lib/client/saveQueue';
 import { checkInfo, renderInfo, type InfoContext, type InfoDraft } from '@/lib/rules/info';
 import type { NightRowCharacter, StView } from './types';
 
@@ -35,17 +36,26 @@ export function InfoBox({ row, view, act, post }: { row: NightRowCharacter; view
       </p>
     );
   }
-  // Keyed on what was sent only, so a fresh suggestion (picks arriving) never wipes unsent edits.
-  return <InfoForm key={JSON.stringify(info.sent?.draft ?? null)} row={row} start={start} view={view} act={act} post={post} />;
+  // Not keyed on the saved answer: a save landing (or a late poll) never wipes the ST's newer edits.
+  return <InfoForm row={row} start={start} view={view} act={act} post={post} />;
 }
 
 function InfoForm({ row, start, view, act, post }: { row: NightRowCharacter; start: InfoDraft; view: StView; act: Act; post: Post }) {
   const info = row.info!;
-  const [edited, setDraft] = useState<InfoDraft | null>(null);
+  const [edited, setEdited] = useState<InfoDraft | null>(null);
+  const [touched, setTouched] = useState(false);
+  const setDraft = (d: InfoDraft) => { setEdited(d); setTouched(true); };
   const draft = edited ?? start;
   // Ticked for one exact answer: editing the answer clears it.
-  const initialCounted = info.sent?.counted ? JSON.stringify(info.sent.draft) : null;
-  const [countedFor, setCountedFor] = useState<string | null>(initialCounted);
+  const [countedFor, setCounted] = useState<string | null>(info.sent?.counted ? JSON.stringify(info.sent.draft) : null);
+  const setCountedFor = (v: string | null) => { setCounted(v); setTouched(true); };
+  // The saved answer was deleted (the player chose again): start over from the new suggestion.
+  const hasSent = !!info.sent;
+  const [hadSent, setHadSent] = useState(hasSent);
+  if (hasSent !== hadSent) {
+    setHadSent(hasSent);
+    if (!hasSent) { setEdited(null); setTouched(false); setCounted(null); }
+  }
   const kind = info.kind;
   const notMe = view.seats.filter(s => s.id !== row.seatId);
   const others: [string, string] = [notMe[0]?.id ?? '', notMe[1]?.id ?? ''];
@@ -54,16 +64,13 @@ function InfoForm({ row, start, view, act, post }: { row: NightRowCharacter; sta
   // The Undertaker's executed player isn't in this view, so the server's flag covers them.
   const registrationPossible = checkInfo(kind, draft, ctx).involvesRegistration || (kind === 'undertaker' && info.registrationPossible);
   const countsAsTrue = registrationPossible && countedFor === JSON.stringify(draft);
-  // Nothing to press: a change saves itself after a moment. Untouched, the suggestion goes out at dawn.
+  // Nothing to press: each change saves itself at once (Dawn waits for it). Untouched, the suggestion goes out at dawn.
   const wanted = JSON.stringify({ draft, countsAsTrue });
   const saved = info.sent ? JSON.stringify({ draft: info.sent.draft, countsAsTrue: info.sent.counted }) : null;
-  const touched = edited !== null || countedFor !== initialCounted;
   const saving = touched && wanted !== saved;
-  useEffect(() => {
-    if (!saving) return;
-    const t = window.setTimeout(() => { void act(() => post('info', { seatId: row.seatId, ...JSON.parse(wanted) })); }, 500);
-    return () => window.clearTimeout(t);
-  }, [saving, wanted, act, post, row.seatId]);
+  const [queue] = useState(() => createSaveQueue(body => act(() => post('info', { seatId: row.seatId, ...JSON.parse(body) }))));
+  useEffect(() => { if (!hasSent) queue.forget(); }, [hasSent, queue]);
+  useEffect(() => { if (touched) queue.want(wanted); }, [touched, wanted, queue]);
   const seatOptions = view.seats.map(s => <option key={s.id} value={s.id}>{s.seatNumber}. {s.displayName}</option>);
 
   return (

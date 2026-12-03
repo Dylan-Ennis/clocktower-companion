@@ -100,6 +100,26 @@ describe('evil team info on the role card (7+ players)', () => {
     expect(await revealNext(db, seats[5])).toBeNull();
     expect(await revealNext(db, seats[6])).toBeNull();
   });
+  it('a re-sent role shows the team info again (the card may have timed out)', async () => {
+    await setUp();
+    await startGame(db, gameId);
+    await revealNext(db, seats[5]);
+    await revealNext(db, seats[6]);
+    await resendRole(db, gameId, seats[5].id);
+    await resendRole(db, gameId, seats[6].id);
+    expect(await revealNext(db, seats[5])).toMatchObject({ kind: 'role_reminder', characterName: 'Baron', teamInfo: 'Your Demon is G.' });
+    const imp = await revealNext(db, seats[6]);
+    expect(imp && 'teamInfo' in imp ? imp.teamInfo : '').toMatch(/^Your Minions: F\./);
+  });
+  it('a reminder after a change of character leaves the old team info out', async () => {
+    await setUp();
+    await startGame(db, gameId);
+    await revealNext(db, seats[5]);
+    // The Baron became the Imp (say, after a starpass).
+    await db.query(`update seats set current_character_id = 'imp' where id = $1`, [seats[5].id]);
+    await resendRole(db, gameId, seats[5].id);
+    expect(await revealNext(db, seats[5])).not.toHaveProperty('teamInfo');
+  });
   it('good players get no team info', async () => {
     await setUp();
     await startGame(db, gameId);

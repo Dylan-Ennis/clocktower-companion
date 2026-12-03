@@ -245,6 +245,21 @@ describe('Dawn sends the info nobody sent', () => {
     const card = await revealNext(db, spyGame.seatOf('spy'));
     expect((card as { text: string }).text).toMatch(/^1\. P1: Monk/);
   });
+  it('a player the Demon killed tonight gets no info (they never woke)', async () => {
+    const k = await startedGame(db, ['monk', 'empath', 'chef', 'washerwoman', 'soldier', 'poisoner', 'imp']);
+    await openNight(db, k.gameId);
+    await dawn(db, k.gameId);
+    await openNight(db, k.gameId); // night 2
+    const imp = k.seatOf('imp');
+    const p = (await openPrompt(db, imp))!;
+    await submitPrompt(db, imp, { promptId: p.promptId, targetSeatIds: [k.seatOf('empath').id] });
+    await confirmKill(db, k.gameId, { outcome: 'kill_succeeded', diedSeatId: k.seatOf('empath').id, newImpSeatId: null });
+    await dawn(db, k.gameId);
+    const { rows: n2 } = await db.query(
+      `select 1 from info_given where game_id = $1 and phase = 'N2' and player_id = $2 and info_type = 'number'`,
+      [k.gameId, k.seatOf('empath').playerId]);
+    expect(n2).toHaveLength(0);
+  });
   it('a Fortune Teller who never chose gets "Nothing new"', async () => {
     const ft = await startedGame(db, ['fortuneteller', 'empath', 'chef', 'washerwoman', 'soldier', 'poisoner', 'imp']);
     await openNight(db, ft.gameId);

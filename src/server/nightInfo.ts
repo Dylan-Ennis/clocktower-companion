@@ -153,7 +153,7 @@ async function writeAnswer(
 /**
  * At dawn, before the recheck and release: every info row the ST didn't answer gets the app's
  * suggestion (the true answer, or the Spy's grimoire). A Fortune Teller who never chose has none,
- * so gets "Nothing new".
+ * so gets "Nothing new", and so does anyone killed tonight.
  */
 export async function autoSendInfoAtDawn(tx: Db, gameId: string, phase: string, snapshot: SnapshotSeat[]): Promise<void> {
   const night = nightNumber(phase);
@@ -169,6 +169,10 @@ export async function autoSendInfoAtDawn(tx: Db, gameId: string, phase: string, 
        and info_type in ('two_players_one_character', 'number', 'character', 'grimoire')`,
     [gameId, phase]);
   const done = new Set(answered.map(r => r.player_id));
+  // Killed tonight: they never woke, so they get nothing (the ST can still save an answer by hand).
+  const { rows: died } = await tx.query<{ player_id: string }>(
+    'select player_id from deaths where game_id = $1 and phase = $2', [gameId, phase]);
+  for (const d of died) done.add(d.player_id);
   const contextFor = await loadInfoGrimoire(tx, gameId, phase);
   for (const step of checklist) {
     if (step.kind !== 'character') continue;

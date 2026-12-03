@@ -27,9 +27,17 @@ export function StGame() {
   const failures = useRef(0);
   const [offline, setOffline] = useState(false);
 
+  // An answer older than one already shown is dropped: a poll that started before a save and
+  // lands after it never puts the old state back. (Slow answers still show, in order.)
+  const asked = useRef(0);
+  const shown = useRef(0);
   const refresh = useCallback(async () => {
+    const mine = ++asked.current;
     try {
-      setView(await api<StView>(`/api/games/${gameId}/st`));
+      const v = await api<StView>(`/api/games/${gameId}/st`);
+      if (mine < shown.current) return;
+      shown.current = mine;
+      setView(v);
       failures.current = 0;
       setOffline(false);
     } catch (err) {

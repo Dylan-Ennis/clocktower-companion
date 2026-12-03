@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { Button, Card, Select, teamStyle } from '@/components/ui';
 import { useConfirm } from '@/components/ui/Confirm';
 import { api } from '@/lib/client/api';
+import { flushSaves } from '@/lib/client/saveQueue';
 import { InfoBox } from './InfoBox';
 import { RavenPreset } from './RavenPreset';
 import type { KillOutcome, KillSuggestion, NightRowCharacter, NightView, StView } from './types';
@@ -44,7 +45,8 @@ export function NightPanel({ view, act }: { view: StView; act: Act }) {
       imp && !imp.kill?.confirmed ? 'the kill is not confirmed' : '',
     ].filter(Boolean);
     const msg = worries.length ? `Dawn now? (${worries.join(', ')}.) Open prompts will close.` : 'Dawn: end the night?';
-    if (await confirm(msg)) act(() => post('dawn'));
+    // An info change still on its way lands first, so dawn sends what the ST last chose.
+    if (await confirm(msg)) act(async () => { await flushSaves(); await post('dawn'); });
   }
 
   return (
