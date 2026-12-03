@@ -119,3 +119,16 @@ describe('evil team info on the role card (7+ players)', () => {
     expect(await revealNext(db, small[4])).not.toHaveProperty('teamInfo');
   });
 });
+
+describe('the finished game points to the next one', () => {
+  it('shows nothing until the Storyteller makes the next game with the same code', async () => {
+    await setUp();
+    await startGame(db, gameId);
+    await db.query(`update games set status = 'ended', ended_at = now(), winning_team = 'good' where id = $1`, [gameId]);
+    expect(await phoneView(db, seats[0])).toMatchObject({ screen: 'ended', nextRoomCode: null });
+    const { rows: [g] } = await db.query<{ group_id: string; room_code: string; st: string }>(
+      'select group_id, room_code, storyteller_player_id as st from games where id = $1', [gameId]);
+    await createGame(db, { groupId: g.group_id, scriptId: 'trouble-brewing', playerCount: 7, storyteller: { playerId: g.st }, isPractice: false, previousGameId: gameId });
+    expect(await phoneView(db, seats[0])).toMatchObject({ screen: 'ended', nextRoomCode: g.room_code });
+  });
+});

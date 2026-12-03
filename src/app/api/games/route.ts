@@ -16,6 +16,7 @@ export async function POST(req: Request) {
         playerCount: int(o, 'playerCount'),
         storyteller: playerChoice(o.storyteller),
         isPractice: bool(o, 'isPractice'),
+        previousGameId: o.previousGameId === undefined ? undefined : str(o, 'previousGameId', 40),
       };
     });
     const db = await getDb();
@@ -23,7 +24,7 @@ export async function POST(req: Request) {
     if (!group) throw new AppError('NOT_FOUND', 'No group with that code');
     await requireGroupAdmin(db, req, group.id);
     if (input.scriptId !== 'trouble-brewing') throw new AppError('BAD_REQUEST', 'Only Trouble Brewing is available for now');
-    const g = await createGame(db, { groupId: group.id, scriptId: input.scriptId, playerCount: input.playerCount, storyteller: input.storyteller, isPractice: input.isPractice });
+    const g = await createGame(db, { groupId: group.id, scriptId: input.scriptId, playerCount: input.playerCount, storyteller: input.storyteller, isPractice: input.isPractice, previousGameId: input.previousGameId });
     // stCode is returned once so the ST can open the grimoire on a second device (secret link).
     return setAuthCookie(json({ gameId: g.gameId, roomCode: g.roomCode, stCode: g.stCode }, { status: 201 }), cookieNames.st(g.gameId), g.stCode);
   });

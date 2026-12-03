@@ -1,5 +1,6 @@
 'use client';
 
+import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { Button, Card, Input, Select } from '@/components/ui';
 import { WIN_REASONS, type WinReason } from '@/lib/rules/day';
@@ -30,6 +31,8 @@ export function EndGamePanel({ view, act }: { view: StView; act: Act }) {
         <p className={`mt-2 font-display text-3xl ${good ? 'text-azure' : 'text-blood-bright'}`}>{good ? 'Good wins' : 'Evil wins'}</p>
         <p className="mt-1 text-mist">{REASON_LABEL[end.result.reason]}</p>
         {end.result.notes && <p className="mt-2 italic">&ldquo;{end.result.notes}&rdquo;</p>}
+        <NewGameButton view={view} />
+        <p className="mt-2 text-sm text-mist">Same group and room code. You can change the number of players.</p>
       </Card>
     );
   }
@@ -77,5 +80,16 @@ function EndForm({ view, act, notes, setNotes }: { view: StView; act: Act; notes
         </div>
       )}
     </Card>
+  );
+}
+
+/** Back to the create screen for the same group; the new game keeps this room code. */
+function NewGameButton({ view }: { view: StView }) {
+  const router = useRouter();
+  const { id, playerCount, roomCode } = view.game;
+  return (
+    <Button className="mt-5" onClick={() => router.push(`/st?after=${id}&players=${playerCount}&code=${roomCode}`)}>
+      New game
+    </Button>
   );
 }

@@ -67,15 +67,30 @@ export async function resolvePlayer(tx: Db, groupId: string, choice: PlayerChoic
 
 export async function createGame(
   db: Db,
-  input: { groupId: string; scriptId: string; playerCount: number; storyteller: PlayerChoice; isPractice: boolean },
+  input: {
+    groupId: string; scriptId: string; playerCount: number; storyteller: PlayerChoice; isPractice: boolean;
+    /** "New game" after this one: the new game keeps its room code, so the table types nothing new. */
+    previousGameId?: string;
+  },
 ): Promise<{ gameId: string; roomCode: string; stCode: string }> {
   getScript(input.scriptId); // throws for unknown scripts
   if (!Number.isInteger(input.playerCount) || input.playerCount < 5 || input.playerCount > 15) {
     throw new AppError('BAD_REQUEST', 'Player count must be 5 to 15');
   }
+  let reuse: string | null = null;
+  if (input.previousGameId !== undefined) {
+    const { rows: [prev] } = isUuid(input.previousGameId)
+      ? await db.query<{ room_code: string; status: string; group_id: string }>(
+          'select room_code, status, group_id from games where id = $1', [input.previousGameId])
+      : { rows: [] };
+    if (!prev || prev.group_id !== input.groupId) throw new AppError('NOT_FOUND', 'Game not found');
+    if (prev.status !== 'ended') throw new AppError('INVALID_STATE', 'Finish that game first');
+    reuse = prev.room_code;
+  }
   const stCode = newSecret();
   for (let attempt = 0; attempt < 10; attempt++) {
-    const roomCode = newRoomCode();
+    // The earlier game's code first; if a running game has taken it since, a fresh one.
+    const roomCode = attempt === 0 && reuse ? reuse : newRoomCode();
     try {
       return await db.transaction(async tx => {
         const storyteller = await resolvePlayer(tx, input.groupId, input.storyteller);
@@ -86,7 +101,10 @@ export async function createGame(
         );
         await logEvent(tx, {
           gameId: game.id, phase: null, actor: 'st', type: 'game_created',
-          payload: { scriptId: input.scriptId, playerCount: input.playerCount, storytellerPlayerId: storyteller.id, isPractice: input.isPractice },
+          payload: {
+            scriptId: input.scriptId, playerCount: input.playerCount, storytellerPlayerId: storyteller.id, isPractice: input.isPractice,
+            ...(input.previousGameId ? { previousGameId: input.previousGameId } : {}),
+          },
         });
         return { gameId: game.id, roomCode, stCode };
       }).catch(friendlyMerge);

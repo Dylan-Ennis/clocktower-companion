@@ -15,7 +15,11 @@ export type PhoneView =
   | { screen: 'reveal_ready'; displayName: string; life: Life }
   | { screen: 'prompt_ready'; displayName: string; life: Life }
   | { screen: 'waiting'; displayName: string; life: Life }
-  | { screen: 'ended'; displayName: string; winningTeam: 'good' | 'evil' };
+  | {
+      screen: 'ended'; displayName: string; winningTeam: 'good' | 'evil';
+      /** Set once the Storyteller has made the next game with the same code. */
+      nextRoomCode: string | null;
+    };
 
 export type RevealCard =
   | {
@@ -31,7 +35,12 @@ export async function phoneView(db: Db, seat: SeatRow): Promise<PhoneView> {
   if (game.status === 'lobby' || game.status === 'setup') {
     return { screen: 'lobby', displayName: seat.displayName, seatNumber: seat.seatNumber };
   }
-  if (game.status === 'ended') return { screen: 'ended', displayName: seat.displayName, winningTeam: game.winning_team ?? 'good' };
+  if (game.status === 'ended') {
+    const { rows: [next] } = await db.query<{ room_code: string }>(
+      `select n.room_code from games g join games n on n.group_id = g.group_id and n.room_code = g.room_code
+       where g.id = $1 and n.status in ('lobby', 'setup') limit 1`, [seat.gameId]);
+    return { screen: 'ended', displayName: seat.displayName, winningTeam: game.winning_team ?? 'good', nextRoomCode: next?.room_code ?? null };
+  }
   const life = await lifeOf(db, seat, game.current_phase);
   const { rows } = await db.query(
     `select 1 from info_given

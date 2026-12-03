@@ -17,7 +17,7 @@ type PhoneView = { channelKey: string } & (
   | { screen: 'reveal_ready'; displayName: string; life: Life }
   | { screen: 'prompt_ready'; displayName: string; life: Life }
   | { screen: 'waiting'; displayName: string; life: Life }
-  | { screen: 'ended'; displayName: string; winningTeam: 'good' | 'evil' }
+  | { screen: 'ended'; displayName: string; winningTeam: 'good' | 'evil'; nextRoomCode: string | null }
 );
 
 const POLL_MS = 4000;
@@ -177,7 +177,17 @@ export function PlayerPhone() {
             {good ? 'Good wins' : 'Evil wins'}
           </p>
         </div>
-        <Link href="/" className="inline-flex min-h-12 items-center px-3 text-mist underline-offset-4 hover:underline">Home</Link>
+        <div className="flex w-full flex-col items-center gap-2">
+          {view.nextRoomCode ? (
+            <Link href={`/join?code=${view.nextRoomCode}`}
+              className="inline-flex min-h-16 w-full items-center justify-center rounded-xl border border-gold/60 bg-gradient-to-b from-blood-bright to-blood font-display text-lg tracking-wider text-parchment">
+              Join the next game
+            </Link>
+          ) : (
+            <p className="text-sm text-mist">If the Storyteller starts another game, you can join it from here.</p>
+          )}
+          <Link href="/" className="inline-flex min-h-12 items-center px-3 text-mist underline-offset-4 hover:underline">Home</Link>
+        </div>
       </div>
     );
   }

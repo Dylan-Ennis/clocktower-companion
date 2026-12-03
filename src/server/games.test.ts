@@ -34,6 +34,41 @@ describe('createGame', () => {
   });
 });
 
+describe('a new game after one ends', () => {
+  const end = (gameId: string) => db.query(`update games set status = 'ended', ended_at = now() where id = $1`, [gameId]);
+  const next = async (previousGameId: string, group = groupId) => {
+    const { rows: [p] } = await db.query<{ id: string }>('select storyteller_player_id as id from games where id = $1', [previousGameId]);
+    return createGame(db, { groupId: group, scriptId: 'trouble-brewing', playerCount: 6, storyteller: group === groupId ? { playerId: p.id } : { newName: 'Story Teller' }, isPractice: false, previousGameId });
+  };
+
+  it("reuses the finished game's room code", async () => {
+    const first = await newGame();
+    await end(first.gameId);
+    const second = await next(first.gameId);
+    expect(second.roomCode).toBe(first.roomCode);
+    expect(await gameByRoomCode(db, first.roomCode)).toMatchObject({ id: second.gameId, status: 'lobby', playerCount: 6 });
+  });
+  it('is refused while the earlier game is still running', async () => {
+    const first = await newGame();
+    expect(await errCode(next(first.gameId))).toBe('INVALID_STATE');
+  });
+  it('only follows a game of the same group', async () => {
+    const first = await newGame();
+    await end(first.gameId);
+    const other = (await createGroup(db, 'Other')).groupId;
+    expect(await errCode(next(first.gameId, other))).toBe('NOT_FOUND');
+  });
+  it('gets a fresh code if another game took it in the meantime', async () => {
+    const first = await newGame();
+    await end(first.gameId);
+    const { rows: [p] } = await db.query<{ id: string }>('select storyteller_player_id as id from games where id = $1', [first.gameId]);
+    const other = await createGame(db, { groupId, scriptId: 'trouble-brewing', playerCount: 5, storyteller: { playerId: p.id }, isPractice: false });
+    await db.query(`update games set room_code = $1 where id = $2`, [first.roomCode, other.gameId]);
+    const second = await next(first.gameId);
+    expect(second.roomCode).not.toBe(first.roomCode);
+  });
+});
+
 describe('joinGame', () => {
   it('seats new players in join order', async () => {
     const g = await newGame();

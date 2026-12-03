@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Button, Card, ErrorText, Input, Label, Select, Sigil, Title } from '@/components/ui';
 import { api, ApiError, storage } from '@/lib/client/api';
@@ -13,9 +13,18 @@ interface PlayerSummary { id: string; displayName: string }
 
 const GROUP_KEY = 'cc_st_group';
 const GAMES_KEY = 'cc_st_games';
+const ST_NAME_KEY = 'cc_st_name';
+
+/** "New game" from a finished game: same group, same room code. */
+interface After { gameId: string; players: number; roomCode: string }
 
 export function StHome() {
   const router = useRouter();
+  const params = useSearchParams();
+  const afterId = params.get('after');
+  const after: After | null = afterId
+    ? { gameId: afterId, players: Number(params.get('players')) || 7, roomCode: (params.get('code') ?? '').toUpperCase().slice(0, 4) }
+    : null;
   const [group, setGroup] = useState<GroupInfo | null>(null);
   const [loading, setLoading] = useState(true);
   const [newCodes, setNewCodes] = useState<{ groupCode: string; adminCode: string } | null>(null);
@@ -63,7 +72,7 @@ export function StHome() {
       )}
 
       {group ? (
-        <NewGame group={group} onCreated={(gameId, roomCode, stCode) => {
+        <NewGame group={group} after={after} onCreated={(gameId, roomCode, stCode) => {
           const games = [{ gameId, roomCode, createdAt: Date.now(), stCode }, ...recent].slice(0, 8);
           storage.set(GAMES_KEY, games);
           router.push(`/st/${gameId}`);
@@ -91,17 +100,7 @@ export function StHome() {
         </Card>
       )}
 
-      {group && (
-        <Link href={`/stats/${group.groupCode}`} className="mt-4 inline-flex min-h-12 items-center justify-center font-display tracking-wider text-gold underline-offset-4 hover:underline">
-          Group stats
-        </Link>
-      )}
-
-      {group && (
-        <button className="mt-auto min-h-12 text-center text-mist underline-offset-4 hover:underline" onClick={() => { storage.remove(GROUP_KEY); setGroup(null); }}>
-          Use a different group
-        </button>
-      )}
+      {group && <GroupDetails group={group} onLeave={() => { storage.remove(GROUP_KEY); setGroup(null); }} />}
     </div>
   );
 }
@@ -174,9 +173,39 @@ function OpenGroup({ onOpened }: { onOpened: (g: GroupInfo) => void }) {
   );
 }
 
-function NewGame({ group, onCreated }: { group: GroupInfo; onCreated: (gameId: string, roomCode: string, stCode: string) => void }) {
-  const [count, setCount] = useState(7);
-  const [stName, setStName] = useState('');
+/** The group's code and stats, out of the way until the Storyteller opens them. */
+function GroupDetails({ group, onLeave }: { group: GroupInfo; onLeave: () => void }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="mt-auto flex flex-col items-center">
+      <Button variant="quiet" block={false} aria-expanded={open} onClick={() => setOpen(o => !o)}>
+        {open ? 'Hide group details' : 'Group details'}
+      </Button>
+      {open && (
+        <Card className="mt-2 w-full">
+          <p className="text-mist">{group.name}</p>
+          <p className="mt-2">Group code <span className="font-display tracking-[0.25em] text-gold">{group.groupCode}</span></p>
+          <p className="mt-1 text-sm text-mist">
+            Only you need this: it opens the group&apos;s stats, and (with the admin code you saved when the group was made) lets
+            you run games from another device. Players only need the room code.
+          </p>
+          <Link href={`/stats/${group.groupCode}`} className="mt-3 inline-flex min-h-12 items-center font-display tracking-wider text-gold underline-offset-4 hover:underline">
+            Group stats
+          </Link>
+          <button className="block min-h-12 text-mist underline-offset-4 hover:underline" onClick={onLeave}>
+            Use a different group
+          </button>
+        </Card>
+      )}
+    </div>
+  );
+}
+
+function NewGame({ group, after, onCreated }: {
+  group: GroupInfo; after: After | null; onCreated: (gameId: string, roomCode: string, stCode: string) => void;
+}) {
+  const [count, setCount] = useState(after?.players ?? 7);
+  const [stName, setStName] = useState(() => storage.get<string>(ST_NAME_KEY) ?? '');
   const [players, setPlayers] = useState<PlayerSummary[]>([]);
   const [practice, setPractice] = useState(false);
   const [error, setError] = useState('');
@@ -196,8 +225,10 @@ function NewGame({ group, onCreated }: { group: GroupInfo; onCreated: (gameId: s
       const r = await api<{ gameId: string; roomCode: string; stCode: string }>('/api/games', {
         method: 'POST',
         body: { groupCode: group.groupCode, scriptId: 'trouble-brewing', playerCount: count, isPractice: practice,
-          storyteller: existing ? { playerId: existing.id } : { newName: stName } },
+          storyteller: existing ? { playerId: existing.id } : { newName: stName },
+          ...(after ? { previousGameId: after.gameId } : {}) },
       });
+      storage.set(ST_NAME_KEY, stName.trim());
       onCreated(r.gameId, r.roomCode, r.stCode);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not create the game.');
@@ -208,7 +239,9 @@ function NewGame({ group, onCreated }: { group: GroupInfo; onCreated: (gameId: s
   return (
     <Card>
       <h2 className="text-lg">New game</h2>
-      <p className="mb-3 text-mist">Group code <span className="font-display tracking-[0.25em] text-gold">{group.groupCode}</span></p>
+      {after?.roomCode
+        ? <p className="mb-3 text-mist">Same room code: <span className="font-display tracking-[0.25em] text-gold">{after.roomCode}</span>. Players from the last game tap &ldquo;Join the next game&rdquo;; anyone new joins with the code.</p>
+        : <div className="mb-3" />}
       <form onSubmit={submit} className="flex flex-col gap-4">
         <div>
           <Label htmlFor="script">Script</Label>
