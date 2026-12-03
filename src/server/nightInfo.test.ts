@@ -15,7 +15,11 @@ const errOf = (p: Promise<unknown>) => p.then(() => null, (e: { code?: string })
 const rows = async () =>
   (await db.query<{ player_id: string; info_type: string; info_text: string; info_is_true: string; released_at: string | null }>(
     `select player_id, info_type, info_text, info_is_true, released_at from info_given
-     where game_id = $1 and info_type not in ('role', 'role_reminder') order by sent_at`, [g.gameId])).rows;
+     where game_id = $1 and info_type not in ('role', 'role_reminder', 'minion_info', 'demon_info') order by sent_at`, [g.gameId])).rows;
+const teamRows = async () =>
+  (await db.query<{ player_id: string; info_type: string; info_text: string; released_at: string | null }>(
+    `select player_id, info_type, info_text, released_at from info_given
+     where game_id = $1 and info_type in ('minion_info', 'demon_info') order by sent_at`, [g.gameId])).rows;
 
 beforeEach(async () => {
   db = await createTestDb();
@@ -73,18 +77,18 @@ describe('sendInfo', () => {
 });
 
 describe('sendTeamInfo', () => {
-  it('tells the Minions their Demon and the Demon its Minions and bluffs', async () => {
-    await sendTeamInfo(db, g.gameId, 'minion_info');
-    await sendTeamInfo(db, g.gameId, 'demon_info');
-    const all = await rows();
+  it('the Minions learn their Demon and the Demon its Minions and bluffs at Start, released with the role', async () => {
+    const all = await teamRows();
+    expect(all.every(r => r.released_at !== null)).toBe(true);
     const minion = all.filter(r => r.info_type === 'minion_info');
     expect(minion.map(r => r.player_id).sort()).toEqual([g.seatOf('poisoner').playerId, g.seatOf('scarletwoman').playerId].sort());
     expect(minion.find(r => r.player_id === g.seatOf('poisoner').playerId)?.info_text).toBe('Your Demon is P10. Your fellow Minions: P9.');
     const demon = all.filter(r => r.info_type === 'demon_info');
     expect(demon).toHaveLength(1);
     expect(demon[0].info_text).toMatch(/^Your Minions: P8, P9\. Three characters not in play: \w+/);
-    await sendTeamInfo(db, g.gameId, 'minion_info');
-    expect((await rows()).filter(r => r.info_type === 'minion_info')).toHaveLength(2);
+    // Already on their role cards: sending again is refused rather than doubled.
+    expect((await errOf(sendTeamInfo(db, g.gameId, 'minion_info')))?.code).toBe('INVALID_STATE');
+    expect((await teamRows()).filter(r => r.info_type === 'minion_info')).toHaveLength(2);
   });
 
   it('is only for the first night', async () => {
@@ -95,17 +99,16 @@ describe('sendTeamInfo', () => {
 });
 
 describe('one card per dawn', () => {
-  it('merges the Spy’s Minion info and grimoire into a single card', async () => {
-    const spyGame = await startedGame(db, ['monk', 'empath', 'chef', 'washerwoman', 'soldier', 'spy', 'imp']);
+  it('the Spy learns their Demon on the role card and the grimoire on the dawn card', async () => {
+    const spyGame = await startedGame(db, ['monk', 'empath', 'chef', 'washerwoman', 'soldier', 'spy', 'imp'], { revealRoles: false });
+    const role = await revealNext(db, spyGame.seatOf('spy'));
+    expect(role).toMatchObject({ kind: 'role', characterName: 'Spy', teamInfo: 'Your Demon is P7.' });
     await openNight(db, spyGame.gameId);
-    await sendTeamInfo(db, spyGame.gameId, 'minion_info');
     await sendInfo(db, spyGame.gameId, spyGame.seatOf('spy').id, { draft: { type: 'grimoire' } });
     await dawn(db, spyGame.gameId);
     const card = await revealNext(db, spyGame.seatOf('spy'));
     expect(card).toMatchObject({ kind: 'info' });
-    const text = (card as { text: string }).text;
-    expect(text).toMatch(/^Your Demon is P7\./);
-    expect(text).toContain('\n\n1. P1: Monk');
+    expect((card as { text: string }).text).toMatch(/^1\. P1: Monk/);
     expect(await revealNext(db, spyGame.seatOf('spy'))).toBeNull();
   });
 });

@@ -60,8 +60,14 @@ describe('startGame', () => {
     await startGame(db, gameId);
     const { rows } = await db.query<{ info_type: string; shown_character_id: string; info_is_true: string; phase: string; released_at: string | null }>(
       `select i.info_type, i.shown_character_id, i.info_is_true, i.phase, i.released_at
-       from info_given i join seats s on s.player_id = i.player_id and s.game_id = i.game_id order by s.seat_number`);
+       from info_given i join seats s on s.player_id = i.player_id and s.game_id = i.game_id
+       where i.info_type = 'role' order by s.seat_number`);
     expect(rows).toHaveLength(7);
+    // 7 players: the Minion's and the Demon's team info go out with their roles.
+    const { rows: team } = await db.query<{ info_type: string; released_at: string | null }>(
+      `select info_type, released_at from info_given where info_type in ('minion_info', 'demon_info') order by info_type`);
+    expect(team.map(t => t.info_type).sort()).toEqual(['demon_info', 'minion_info']);
+    expect(team.every(t => t.released_at !== null)).toBe(true);
     expect(rows.every(r => r.info_type === 'role' && r.phase === 'N1' && r.released_at !== null)).toBe(true);
     expect(rows[3]).toMatchObject({ shown_character_id: 'monk', info_is_true: 'false' });
     expect(rows[0]).toMatchObject({ shown_character_id: 'washerwoman', info_is_true: 'true' });

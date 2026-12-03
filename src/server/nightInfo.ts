@@ -157,6 +157,28 @@ export async function sendInfo(db: Db, gameId: string, seatId: string, input: Se
   });
 }
 
+/**
+ * Games of 7 or more, at Start: each Minion learns their Demon (and fellow Minions), the Demon its
+ * Minions and bluffs. Released with the role, so it shows on the role card itself.
+ */
+export async function writeTeamInfoAtStart(tx: Db, gameId: string): Promise<void> {
+  const { rows: seats } = await tx.query<{ id: string; player_id: string; current_character_id: string }>(
+    'select id, player_id, current_character_id from seats where game_id = $1', [gameId]);
+  if (seats.length < 7) return;
+  const contextFor = await loadInfoGrimoire(tx, gameId, 'N1');
+  const demon = seats.find(s => getCharacter(s.current_character_id).team === 'demon');
+  for (const s of seats) {
+    const team = getCharacter(s.current_character_id).team;
+    if (team !== 'minion' && team !== 'demon') continue;
+    const step = team === 'minion' ? 'minion_info' : 'demon_info';
+    await writeInfo(tx, {
+      gameId, phase: 'N1', playerId: s.player_id, infoType: step, text: renderInfo(step, { type: step }, contextFor(s.id)), truth: 'n_a',
+      note: null, shownPlayer1: step === 'minion_info' ? (demon?.player_id ?? null) : null, shownPlayer2: null, shownCharacter: null,
+      shownNumber: null, release: true,
+    });
+  }
+}
+
 /** Night 1 in games of 7 or more: Minions learn their Demon; the Demon learns its Minions and bluffs. */
 export async function sendTeamInfo(db: Db, gameId: string, step: 'minion_info' | 'demon_info'): Promise<Rings> {
   return db.transaction(async tx => {
@@ -164,6 +186,9 @@ export async function sendTeamInfo(db: Db, gameId: string, step: 'minion_info' |
     const phase = requireNight(game);
     const snapshot = await loadSnapshot(tx, gameId, phase);
     if (phase !== 'N1' || snapshot.length < 7) throw new AppError('INVALID_STATE', 'Minion and Demon info is only for the first night with 7 or more players');
+    const { rows: done } = await tx.query(
+      'select 1 from info_given where game_id = $1 and phase = $2 and info_type = $3 limit 1', [gameId, phase, step]);
+    if (done.length) throw new AppError('INVALID_STATE', 'Already shown on their role cards');
     const team = step === 'minion_info' ? 'minion' : 'demon';
     const receivers = snapshot.filter(s => s.aliveAtDusk && getCharacter(s.characterId).team === team);
     const demon = snapshot.find(s => getCharacter(s.characterId).team === 'demon');

@@ -3,7 +3,7 @@ import { dawn, openNight } from '@/server/night';
 import { openPrompt, submitPrompt } from '@/server/nightPhone';
 import { confirmKill, nightView, reopenPrompt, sendTrigger, setPoisonOverride, type NightRowCharacter } from '@/server/nightSt';
 import { phoneView, revealNext } from '@/server/phone';
-import { sendInfo, sendTeamInfo, setRavenPreset } from '@/server/nightInfo';
+import { sendInfo, setRavenPreset } from '@/server/nightInfo';
 import { stView } from '@/server/stView';
 import { startedGame, type StartedGame } from '@/server/nightTestKit';
 import type { Db } from '@/server/db';
@@ -236,8 +236,7 @@ describe('info in the night view', () => {
     expect((await rowFor('poisoner')).info).toBeNull();
 
     const special = async () => (await nightView(db, n1.gameId)).rows.find(r => r.kind === 'special' && r.step === 'minion_info');
-    expect(await special()).toEqual({ kind: 'special', step: 'minion_info', sent: false });
-    await sendTeamInfo(db, n1.gameId, 'minion_info');
+    // Shown on the role card at Start, so the step is already done.
     expect(await special()).toEqual({ kind: 'special', step: 'minion_info', sent: true });
   });
 

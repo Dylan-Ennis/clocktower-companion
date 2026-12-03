@@ -4,6 +4,7 @@ import { validateSetup, type SetupInput } from '@/lib/rules/validateSetup';
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
 import { listSeats } from '@/server/games';
+import { writeTeamInfoAtStart } from '@/server/nightInfo';
 import { isUuid } from '@/server/sql';
 
 interface GameState {
@@ -95,6 +96,7 @@ export async function startGame(db: Db, gameId: string): Promise<void> {
         [gameId, s.player_id, isDrunk ? s.drunk_shown_character_id : s.current_character_id, isDrunk ? 'false' : 'true'],
       );
     }
+    await writeTeamInfoAtStart(tx, gameId);
     await logEvent(tx, { gameId, phase: 'N1', actor: 'st', type: 'game_started' });
   });
 }

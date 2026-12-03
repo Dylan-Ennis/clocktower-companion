@@ -8,6 +8,8 @@ export interface RevealCard {
   characterName: string;
   team: 'townsfolk' | 'outsider' | 'minion' | 'demon';
   abilityText: string;
+  /** Games of 7 or more: who the rest of the evil team is (and the Demon's bluffs). */
+  teamInfo?: string;
 }
 
 export const CARD_SECONDS = 10;
@@ -30,9 +32,10 @@ export function useCardTimer(onDone: () => void, seconds: number = CARD_SECONDS)
   return left;
 }
 
-/** Shows a role once for 10 seconds (or until "Got it"), then calls onDone so the parent forgets it. */
+/** Shows a role once for 10 seconds (20 with team info), or until "Got it", then calls onDone so the parent forgets it. */
 export function RoleCard({ card, onDone }: { card: RevealCard; onDone: () => void }) {
-  const left = useCardTimer(onDone);
+  const seconds = card.teamInfo ? 2 * CARD_SECONDS : CARD_SECONDS;
+  const left = useCardTimer(onDone, seconds);
 
   const evil = card.team === 'minion' || card.team === 'demon';
   return (
@@ -46,10 +49,15 @@ export function RoleCard({ card, onDone }: { card: RevealCard; onDone: () => voi
         </div>
         <p className={`mt-4 font-display text-sm uppercase tracking-[0.25em] ${teamStyle[card.team]}`}>{teamLabel[card.team]}</p>
         <p className="mt-4 max-w-xs text-lg text-parchment/90">{card.abilityText}</p>
+        {card.teamInfo && (
+          <p className="mt-4 max-w-xs whitespace-pre-line rounded-lg border border-blood-bright/40 bg-blood/20 px-3 py-2 text-lg text-parchment">
+            {card.teamInfo}
+          </p>
+        )}
       </div>
       <div className="w-full">
         <div className="mb-3 h-1 w-full overflow-hidden rounded-full bg-dusk">
-          <div className="h-full bg-gold transition-[width] duration-300 ease-linear" style={{ width: `${(left / CARD_SECONDS) * 100}%` }} />
+          <div className="h-full bg-gold transition-[width] duration-300 ease-linear" style={{ width: `${(left / seconds) * 100}%` }} />
         </div>
         <Button variant="ghost" onClick={onDone} className="min-h-16 text-lg">
           Got it ({left})

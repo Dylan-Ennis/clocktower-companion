@@ -18,7 +18,11 @@ export type PhoneView =
   | { screen: 'ended'; displayName: string; winningTeam: 'good' | 'evil' };
 
 export type RevealCard =
-  | { kind: 'role' | 'role_reminder'; characterName: string; team: 'townsfolk' | 'outsider' | 'minion' | 'demon'; abilityText: string }
+  | {
+      kind: 'role' | 'role_reminder'; characterName: string; team: 'townsfolk' | 'outsider' | 'minion' | 'demon'; abilityText: string;
+      /** Games of 7 or more: who the rest of the evil team is (and the Demon's bluffs). */
+      teamInfo?: string;
+    }
   | { kind: 'info' | 'nothing'; text: string };
 
 export async function phoneView(db: Db, seat: SeatRow): Promise<PhoneView> {
@@ -80,9 +84,11 @@ export async function revealNext(db: Db, seat: SeatRow): Promise<RevealCard | nu
   const role = rows.find(r => (r.info_type === 'role' || r.info_type === 'role_reminder') && !r.info_text && r.shown_character_id);
   if (role) {
     const c = getCharacter(role.shown_character_id!);
+    const team = rows.filter(r => (r.info_type === 'minion_info' || r.info_type === 'demon_info') && r.info_text).map(r => r.info_text);
     return {
       kind: role.info_type as 'role' | 'role_reminder', characterName: c.name,
       team: c.team as 'townsfolk' | 'outsider' | 'minion' | 'demon', abilityText: c.abilityText,
+      ...(team.length ? { teamInfo: team.join('\n\n') } : {}),
     };
   }
   const said = rows.filter(r => r.info_type !== 'nothing' && r.info_text).sort((a, b) => a.sent_at.localeCompare(b.sent_at));

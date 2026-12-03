@@ -86,3 +86,36 @@ describe('revealNext', () => {
     expect(await revealNext(db, seats[5])).toBeNull();
   });
 });
+
+describe('evil team info on the role card (7+ players)', () => {
+  it('Minions learn their Demon and the Demon its Minions and bluffs, on the role card itself', async () => {
+    await setUp();
+    await startGame(db, gameId);
+    const baron = await revealNext(db, seats[5]);
+    expect(baron).toMatchObject({ kind: 'role', characterName: 'Baron', teamInfo: 'Your Demon is G.' });
+    const imp = await revealNext(db, seats[6]);
+    expect(imp).toMatchObject({ kind: 'role', characterName: 'Imp' });
+    expect(imp && 'teamInfo' in imp ? imp.teamInfo : '').toMatch(/^Your Minions: F\. Three characters not in play: Chef, Mayor, Soldier\.$/);
+    // One card each: nothing else waits behind it.
+    expect(await revealNext(db, seats[5])).toBeNull();
+    expect(await revealNext(db, seats[6])).toBeNull();
+  });
+  it('good players get no team info', async () => {
+    await setUp();
+    await startGame(db, gameId);
+    expect(await revealNext(db, seats[0])).not.toHaveProperty('teamInfo');
+  });
+  it('under 7 players there is none (official rule)', async () => {
+    const { groupId } = await createGroup(db, 'Small');
+    const g = await createGame(db, { groupId, scriptId: 'trouble-brewing', playerCount: 5, storyteller: { newName: 'ST' }, isPractice: true });
+    for (const n of ['A', 'B', 'C', 'D', 'E']) await joinGame(db, { roomCode: g.roomCode, player: { newName: n } });
+    const small = await listSeats(db, g.gameId);
+    await saveSetup(db, g.gameId, {
+      assignments: ['chef', 'empath', 'monk', 'poisoner', 'imp'].map((characterId, i) => ({ seatId: small[i].id, characterId })),
+      drunkShownCharacterId: null, bluffs: [], redHerringSeatId: null,
+    });
+    await startGame(db, g.gameId);
+    expect(await revealNext(db, small[3])).not.toHaveProperty('teamInfo');
+    expect(await revealNext(db, small[4])).not.toHaveProperty('teamInfo');
+  });
+});
