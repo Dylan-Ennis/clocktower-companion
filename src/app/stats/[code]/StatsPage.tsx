@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button, Card, ErrorText, Select, Sigil, teamStyle } from '@/components/ui';
+import { useConfirm } from '@/components/ui/Confirm';
 import { api, ApiError } from '@/lib/client/api';
 
 interface WinCount { games: number; goodWins: number; evilWins: number }
@@ -157,6 +158,7 @@ function Table({ title, head, rows }: { title: string; head: string[]; rows: Rea
 }
 
 function MergeCard({ stats, onMerged }: { stats: Stats; onMerged: () => void }) {
+  const confirm = useConfirm();
   const [from, setFrom] = useState('');
   const [keep, setKeep] = useState('');
   const [error, setError] = useState('');
@@ -166,7 +168,7 @@ function MergeCard({ stats, onMerged }: { stats: Stats; onMerged: () => void }) 
   async function merge() {
     const fromName = stats.players[from];
     const keepName = stats.players[keep];
-    if (!window.confirm(`Merge "${fromName}" into "${keepName}"? All of ${fromName}'s games move to ${keepName}, and "${fromName}" is removed. This can't be undone.`)) return;
+    if (!(await confirm(`Merge "${fromName}" into "${keepName}"? All of ${fromName}'s games move to ${keepName}, and "${fromName}" is removed. This can't be undone.`))) return;
     setBusy(true);
     setError('');
     try {

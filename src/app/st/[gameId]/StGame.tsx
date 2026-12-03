@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Button, Card, ErrorText, Select, Sigil, teamLabel, teamStyle } from '@/components/ui';
+import { useConfirm } from '@/components/ui/Confirm';
 import { api, ApiError, storage } from '@/lib/client/api';
 import { useDoorbell } from '@/lib/client/useDoorbell';
 import { DayPanel } from './DayPanel';
@@ -17,6 +18,7 @@ const noopSubscribe = () => () => {};
 const TEAMS = ['townsfolk', 'outsider', 'minion', 'demon'] as const;
 
 export function StGame() {
+  const confirm = useConfirm();
   const { gameId } = useParams<{ gameId: string }>();
   const [view, setView] = useState<StView | null>(null);
   const [forbidden, setForbidden] = useState(false);
@@ -111,14 +113,14 @@ export function StGame() {
                   setView(v => v && { ...v, seats: ids.map((id, i) => ({ ...v.seats.find(s => s.id === id)!, seatNumber: i + 1 })) });
                   act(() => api(`/api/games/${gameId}/st/seats`, { method: 'POST', body: { seatIds: ids } }));
                 }}
-                onRelease={seat => {
-                  if (window.confirm(`Release ${seat.displayName}'s seat? They can rejoin from any phone.`)) {
+                onRelease={async seat => {
+                  if (await confirm(`Release ${seat.displayName}'s seat? They can rejoin from any phone.`)) {
                     act(() => api(`/api/games/${gameId}/st/seats?seatId=${seat.id}`, { method: 'DELETE' }));
                   }
                 }}
-                onRemove={seat => {
-                  const setupNote = game.status === 'setup' ? ' The saved setup will need saving again.' : '';
-                  if (window.confirm(`Remove ${seat.displayName} from this game? Use this for a mistaken join.${setupNote}`)) {
+                onRemove={async seat => {
+                  const setupNote = game.status === 'setup' ? ' The setup will need adjusting before you start.' : '';
+                  if (await confirm(`Remove ${seat.displayName} from this game? Use this for a mistaken join.${setupNote}`)) {
                     act(() => api(`/api/games/${gameId}/st/seats?seatId=${seat.id}&remove=1`, { method: 'DELETE' }));
                   }
                 }}
@@ -202,6 +204,7 @@ function CharacterSelect({ value, onChange, characters, label, filter, allowEmpt
 }
 
 function SetupPanel({ view, act }: { view: StView; act: (fn: () => Promise<unknown>) => Promise<void> }) {
+  const confirm = useConfirm();
   const { game, seats, characters } = view;
   const byId = useMemo(() => new Map(characters.map(c => [c.id, c])), [characters]);
   const [assign, setAssign] = useState<Record<string, string>>(() =>
@@ -209,17 +212,17 @@ function SetupPanel({ view, act }: { view: StView; act: (fn: () => Promise<unkno
   const [drunkShown, setDrunkShown] = useState(view.setup?.drunkShownCharacterId ?? '');
   const [bluffs, setBluffs] = useState<string[]>(() => (view.setup?.bluffs ?? [null, null, null]).map(b => b ?? ''));
   const [redHerring, setRedHerring] = useState(view.setup?.redHerringSeatId ?? '');
-  const [saved, setSaved] = useState(game.status === 'setup');
-
   const inPlay = new Set(Object.values(assign).filter(Boolean));
-  const change = (fn: () => void) => { fn(); setSaved(false); };
+  const change = (fn: () => void) => fn();
 
   async function draw() {
     const r = await api<{ assignments: { seatId: string; characterId: string }[] }>(`/api/games/${game.id}/st/draw`, { method: 'POST' });
     change(() => setAssign(Object.fromEntries(r.assignments.map(a => [a.seatId, a.characterId]))));
   }
 
-  async function save() {
+  /** Saves the setup and starts. An invalid setup is refused with its reasons, and nothing starts. */
+  async function start() {
+    if (!(await confirm('Start the game? Every phone will show "Tap to reveal" for its role.', 'Start'))) return;
     await act(async () => {
       await api(`/api/games/${game.id}/st/setup`, {
         method: 'POST',
@@ -230,7 +233,7 @@ function SetupPanel({ view, act }: { view: StView; act: (fn: () => Promise<unkno
           redHerringSeatId: redHerring || null,
         },
       });
-      setSaved(true);
+      await api(`/api/games/${game.id}/st/start`, { method: 'POST' });
     });
   }
 
@@ -288,20 +291,13 @@ function SetupPanel({ view, act }: { view: StView; act: (fn: () => Promise<unkno
         )}
       </div>
 
-      <div className="mt-6 flex flex-col gap-3 sm:flex-row">
-        <Button variant="ghost" onClick={save}>Save setup</Button>
-        <Button disabled={!saved} onClick={() => {
-          if (window.confirm('Start the game? Every phone will show "Tap to reveal" for its role.')) {
-            act(() => api(`/api/games/${game.id}/st/start`, { method: 'POST' }));
-          }
-        }}>Start game</Button>
-      </div>
-      {!saved && <p className="mt-2 text-sm text-mist">Save the setup to start.</p>}
+      <Button className="mt-6" onClick={start}>Start the game</Button>
     </Card>
   );
 }
 
 function Grimoire({ view, act }: { view: StView; act: (fn: () => Promise<unknown>) => Promise<void> }) {
+  const confirm = useConfirm();
   const byId = new Map(view.characters.map(c => [c.id, c]));
   const revealed = view.seats.filter(s => s.revealedRole).length;
   return (
@@ -340,8 +336,8 @@ function Grimoire({ view, act }: { view: StView; act: (fn: () => Promise<unknown
                 </button>
                 {s.released ? <span className="self-center text-sm text-ember">seat released</span> : (
                   <button className="min-h-12 text-sm text-mist underline-offset-4 hover:text-parchment hover:underline"
-                    onClick={() => {
-                      if (window.confirm(`Release ${s.displayName}'s seat? They rejoin with the room code from any phone.`)) {
+                    onClick={async () => {
+                      if (await confirm(`Release ${s.displayName}'s seat? They rejoin with the room code from any phone.`)) {
                         act(() => api(`/api/games/${view.game.id}/st/seats?seatId=${s.id}`, { method: 'DELETE' }));
                       }
                     }}>

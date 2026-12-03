@@ -36,6 +36,19 @@ export function onTheBlock(noms: { id: string; voteCount: number; threshold: num
   return leaders.length === 1 ? leaders[0].id : null;
 }
 
+/**
+ * Who can take the Slayer shot today: the living Slayer (or the Drunk who thinks they're the
+ * Slayer) whose shot is unused. Null when there is none, so there is nothing to record.
+ */
+export function slayerShooter(
+  seats: { id: string; characterId: string | null; isAlive: boolean; drunkShownCharacterId: string | null }[],
+  usedSeatIds: string[],
+): string | null {
+  const s = seats.find(x => x.isAlive && !usedSeatIds.includes(x.id)
+    && (x.characterId === 'slayer' || (x.characterId === 'drunk' && x.drunkShownCharacterId === 'slayer')));
+  return s?.id ?? null;
+}
+
 /** A public Slayer shot: only a healthy, unused, real Slayer hits, and only the Demon. */
 export function slayerShot(shooter: DaySeat, target: DaySeat, slayerUsed: boolean): { hit: boolean; registrationPossible: boolean } {
   const works = shooter.characterId === 'slayer' && healthy(shooter) && !slayerUsed;

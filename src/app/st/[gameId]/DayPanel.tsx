@@ -2,7 +2,8 @@
 
 import { useState } from 'react';
 import { Button, Card, Select } from '@/components/ui';
-import { scarletWomanTakes, slayerShot, type DaySeat } from '@/lib/rules/day';
+import { useConfirm } from '@/components/ui/Confirm';
+import { scarletWomanTakes, slayerShooter, slayerShot, type DaySeat } from '@/lib/rules/day';
 import { api } from '@/lib/client/api';
 import type { DayView, NominationView, StView } from './types';
 
@@ -81,7 +82,7 @@ export function DayPanel({ view, act }: { view: StView; act: Act }) {
             <li key={s.abilityId} className="flex items-center justify-between gap-2">
               <span>{nameOf(s.shooterSeatId)} shot {nameOf(s.targetSeatId)} <span className="text-mist">{s.hit ? '(hit)' : '(miss)'}</span></span>
               <button className="min-h-12 px-2 text-sm text-mist underline-offset-4 hover:text-parchment hover:underline"
-                onClick={() => { if (window.confirm('Undo this shot?')) act(() => post('slayer-undo', { abilityId: s.abilityId })); }}>
+                onClick={() => act(() => post('slayer-undo', { abilityId: s.abilityId }))}>
                 Undo
               </button>
             </li>
@@ -97,7 +98,7 @@ export function DayPanel({ view, act }: { view: StView; act: Act }) {
               <li key={d.deathId} className="flex items-center justify-between gap-2">
                 <span>{nameOf(d.seatId)} <span className="text-mist">{CAUSE[d.cause] ?? d.cause}</span></span>
                 <button className="min-h-12 px-2 text-sm text-mist underline-offset-4 hover:text-parchment hover:underline"
-                  onClick={() => { if (window.confirm(`Undo ${nameOf(d.seatId)}'s death?`)) act(() => post('death-undo', { deathId: d.deathId })); }}>
+                  onClick={() => act(() => post('death-undo', { deathId: d.deathId }))}>
                   Undo
                 </button>
               </li>
@@ -147,14 +148,14 @@ function NominationRow({ n, view, day, nameOf, act, post }: {
             <>
               <span className="text-sm text-blood-bright">executed</span>
               <button className="min-h-12 px-2 text-sm text-mist underline-offset-4 hover:text-parchment hover:underline"
-                onClick={() => { if (window.confirm('Undo this execution?')) act(() => post('execution-undo', { nominationId: n.id })); }}>
+                onClick={() => act(() => post('execution-undo', { nominationId: n.id }))}>
                 Undo
               </button>
             </>
           )}
           {!n.executed && !n.virgin?.recorded && (
             <button className="min-h-12 px-2 text-sm text-mist underline-offset-4 hover:text-parchment hover:underline"
-              onClick={() => { if (window.confirm('Delete this nomination?')) act(() => post('nomination-delete', { nominationId: n.id })); }}>
+              onClick={() => act(() => post('nomination-delete', { nominationId: n.id }))}>
               Delete
             </button>
           )}
@@ -233,6 +234,7 @@ function NominationRow({ n, view, day, nameOf, act, post }: {
 function ExecuteBox({ n, nameOf, swSeatId, onExecute }: {
   n: NominationView; nameOf: (id: string) => string; swSeatId: string | null; onExecute: (sw: boolean) => void;
 }) {
+  const confirm = useConfirm();
   const [sw, setSw] = useState(swSeatId !== null);
   return (
     <div className="mt-4 rounded-lg border border-blood-bright/50 bg-blood/15 p-3">
@@ -243,7 +245,7 @@ function ExecuteBox({ n, nameOf, swSeatId, onExecute }: {
           The Scarlet Woman ({nameOf(swSeatId)}) becomes the Imp
         </label>
       )}
-      <Button className="mt-2" block={false} onClick={() => { if (window.confirm(`Execute ${nameOf(n.nomineeSeatId)}?`)) onExecute(swSeatId !== null && sw); }}>
+      <Button className="mt-2" block={false} onClick={async () => { if (await confirm(`Execute ${nameOf(n.nomineeSeatId)}?`)) onExecute(swSeatId !== null && sw); }}>
         Execute {nameOf(n.nomineeSeatId)}
       </Button>
     </div>
@@ -254,7 +256,11 @@ function SlayerBox({ view, day, daySeats, swFor, nameOf, onShoot }: {
   view: StView; day: DayView; daySeats: DaySeat[]; swFor: (seatId: string) => string | null; nameOf: (id: string) => string;
   onShoot: (body: { shooterSeatId: string; targetSeatId: string; hit: boolean; scarletWomanTakesOver: boolean }) => void;
 }) {
-  const [shooter, setShooter] = useState('');
+  // Only the real Slayer (or the Drunk who thinks they're the Slayer) can shoot; bluffed shots aren't logged.
+  const shooter = slayerShooter(
+    view.seats.map(x => ({ id: x.id, characterId: x.currentCharacterId, isAlive: x.isAlive, drunkShownCharacterId: x.drunkShownCharacterId })),
+    day.slayerUsedSeatIds,
+  ) ?? '';
   const [target, setTarget] = useState('');
   const [override, setOverride] = useState<boolean | null>(null);
   const [sw, setSw] = useState(true);
@@ -263,14 +269,12 @@ function SlayerBox({ view, day, daySeats, swFor, nameOf, onShoot }: {
   const preview = s && t ? slayerShot(s, t, day.slayerUsedSeatIds.includes(s.seatId)) : null;
   const hit = override ?? preview?.hit ?? false;
   const swSeatId = hit && target ? swFor(target) : null;
+  if (!shooter) return null;
   return (
     <div className="mt-4 border-t border-gold/15 pt-3">
       <p className="font-display text-xs uppercase tracking-[0.2em] text-gold">Slayer shot</p>
-      <div className="mt-2 grid gap-2 sm:grid-cols-2">
-        <Select aria-label="Shooter" value={shooter} onChange={e => { setShooter(e.target.value); setOverride(null); }}>
-          <option value="">Who shoots?</option>
-          {view.seats.filter(x => x.isAlive).map(x => <option key={x.id} value={x.id}>{x.displayName}</option>)}
-        </Select>
+      <div className="mt-2 grid items-center gap-2 sm:grid-cols-2">
+        <p>{nameOf(shooter)} shoots</p>
         <Select aria-label="Target" value={target} onChange={e => { setTarget(e.target.value); setOverride(null); }}>
           <option value="">At whom?</option>
           {view.seats.map(x => <option key={x.id} value={x.id}>{x.displayName}{x.isAlive ? '' : ' †'}</option>)}
@@ -294,7 +298,7 @@ function SlayerBox({ view, day, daySeats, swFor, nameOf, onShoot }: {
             <Button block={false} variant="ghost"
               onClick={() => {
                 onShoot({ shooterSeatId: shooter, targetSeatId: target, hit, scarletWomanTakesOver: swSeatId !== null && sw });
-                setShooter(''); setTarget(''); setOverride(null);
+                setTarget(''); setOverride(null);
               }}>
               Record shot
             </Button>

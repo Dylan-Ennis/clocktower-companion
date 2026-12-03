@@ -3,6 +3,7 @@
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { Button, Card, Input, Select } from '@/components/ui';
+import { useConfirm } from '@/components/ui/Confirm';
 import { WIN_REASONS, type WinReason } from '@/lib/rules/day';
 import { api } from '@/lib/client/api';
 import type { StView } from './types';
@@ -40,12 +41,13 @@ export function EndGamePanel({ view, act }: { view: StView; act: Act }) {
 }
 
 function EndForm({ view, act, notes, setNotes }: { view: StView; act: Act; notes: string; setNotes: (n: string) => void }) {
+  const confirm = useConfirm();
   const { suggestion, mayorHint } = view.end;
   const [open, setOpen] = useState(false);
   const [team, setTeam] = useState<'good' | 'evil'>(suggestion?.team ?? 'good');
   const [reason, setReason] = useState<WinReason>(suggestion?.reason ?? 'other');
-  const end = () => {
-    if (!window.confirm(`End the game: ${team === 'good' ? 'Good' : 'Evil'} wins?`)) return;
+  const end = async () => {
+    if (!(await confirm(`End the game: ${team === 'good' ? 'Good' : 'Evil'} wins?`))) return;
     act(() => api(`/api/games/${view.game.id}/st/end`, { method: 'POST', body: { winningTeam: team, winReason: reason, notes: notes.trim() || null } }));
   };
   return (

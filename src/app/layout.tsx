@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import { Cinzel, EB_Garamond } from 'next/font/google';
+import { ConfirmProvider } from '@/components/ui/Confirm';
 import './globals.css';
 
 const cinzel = Cinzel({ variable: '--font-cinzel', subsets: ['latin'], weight: ['500', '700'] });
@@ -20,7 +21,7 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: LayoutProps<'/'>) {
   return (
     <html lang="en" className={`${cinzel.variable} ${garamond.variable} h-full antialiased`}>
-      <body className="min-h-dvh">{children}</body>
+      <body className="min-h-dvh"><ConfirmProvider>{children}</ConfirmProvider></body>
     </html>
   );
 }

@@ -1,4 +1,4 @@
-import { onTheBlock, scarletWomanTakes, slayerShot, suggestWin, virginTrigger, voteThreshold, type DaySeat } from '@/lib/rules/day';
+import { onTheBlock, scarletWomanTakes, slayerShooter, slayerShot, suggestWin, virginTrigger, voteThreshold, type DaySeat } from '@/lib/rules/day';
 
 const seat = (characterId: string, n: number, opts: Partial<DaySeat> = {}): DaySeat => ({
   seatId: characterId, seatNumber: n, characterId, alive: true, poisoned: false, ...opts,
@@ -95,5 +95,21 @@ describe('suggestWin', () => {
     expect(suggestWin({ ...base, seats: three })).toEqual({ win: null, mayorHint: true });
     expect(suggestWin({ ...base, seats: three, executedToday: true }).mayorHint).toBe(false);
     expect(suggestWin({ ...base, seats: three, isDay: false }).mayorHint).toBe(false);
+  });
+});
+
+describe('slayerShooter', () => {
+  const seat = (id: string, characterId: string, isAlive = true, drunkShownCharacterId: string | null = null) =>
+    ({ id, characterId, isAlive, drunkShownCharacterId });
+  it('is the living Slayer whose shot is unused', () => {
+    expect(slayerShooter([seat('a', 'chef'), seat('b', 'slayer')], [])).toBe('b');
+  });
+  it('is the Drunk who thinks they are the Slayer', () => {
+    expect(slayerShooter([seat('a', 'chef'), seat('d', 'drunk', true, 'slayer')], [])).toBe('d');
+  });
+  it('is nobody without a Slayer, once the shot is used, or once the Slayer is dead', () => {
+    expect(slayerShooter([seat('a', 'chef'), seat('d', 'drunk', true, 'monk')], [])).toBeNull();
+    expect(slayerShooter([seat('b', 'slayer')], ['b'])).toBeNull();
+    expect(slayerShooter([seat('b', 'slayer', false)], [])).toBeNull();
   });
 });

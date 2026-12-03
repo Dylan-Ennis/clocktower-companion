@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { Button, Card, Select, teamStyle } from '@/components/ui';
+import { useConfirm } from '@/components/ui/Confirm';
 import { api } from '@/lib/client/api';
 import { InfoBox } from './InfoBox';
 import { RavenPreset } from './RavenPreset';
@@ -29,20 +30,21 @@ export const phaseName = (phase: string) => `${phase.startsWith('N') ? 'Night' :
 
 /** The live night: phase controls, who's still choosing, and the checklist in official order. */
 export function NightPanel({ view, act }: { view: StView; act: Act }) {
+  const confirm = useConfirm();
   const night = view.night as NightView;
   const gameId = view.game.id;
   const nameOf = (seatId: string | null) => view.seats.find(s => s.id === seatId)?.displayName ?? '—';
   const charName = (id: string) => view.characters.find(c => c.id === id)?.name ?? id;
   const post = (path: string, body?: unknown) => api(`/api/games/${gameId}/st/${path}`, { method: 'POST', body });
 
-  function dawn() {
+  async function dawn() {
     const imp = night.rows.find((r): r is NightRowCharacter => r.kind === 'character' && r.kill !== null);
     const worries = [
       night.progress.waitingOnSeatIds.length ? `${night.progress.waitingOnSeatIds.length} still choosing` : '',
       imp && !imp.kill?.confirmed ? 'the kill is not confirmed' : '',
     ].filter(Boolean);
     const msg = worries.length ? `Dawn now? (${worries.join(', ')}.) Open prompts will close.` : 'Dawn: end the night?';
-    if (window.confirm(msg)) act(() => post('dawn'));
+    if (await confirm(msg)) act(() => post('dawn'));
   }
 
   return (
@@ -63,8 +65,8 @@ export function NightPanel({ view, act }: { view: StView; act: Act }) {
         </div>
         <div className="flex gap-2">
           {night.canDusk && (
-            <Button block={false} onClick={() => {
-              if (window.confirm('Dusk: send every phone its night prompt?')) act(() => post('dusk'));
+            <Button block={false} onClick={async () => {
+              if (await confirm('Dusk: send every phone its night prompt?')) act(() => post('dusk'));
             }}>Dusk: send prompts</Button>
           )}
           {night.canDawn && <Button block={false} variant="ghost" onClick={dawn}>Dawn</Button>}
@@ -101,6 +103,7 @@ function CharacterRow({ row, nameOf, charName, teamOf, post, act, view }: {
   act: Act;
   view: StView;
 }) {
+  const confirm = useConfirm();
   const shown = row.actingAs !== row.characterId ? row.actingAs : null;
   return (
     <li className={`rounded-xl border bg-dusk/50 p-3 ${row.poisonedBy ? 'border-ember/60' : 'border-gold/20'}`}>
@@ -127,9 +130,9 @@ function CharacterRow({ row, nameOf, charName, teamOf, post, act, view }: {
             <span>Chose <span className="font-display text-gold">{row.submission.targetSeatIds.map(nameOf).join(' & ')}</span></span>
             {!row.kill?.locked && (
               <button className="min-h-12 text-sm text-mist underline-offset-4 hover:text-parchment hover:underline"
-                onClick={() => {
+                onClick={async () => {
                   const undo = row.kill?.confirmed ? ' This also undoes the confirmed kill.' : '';
-                  if (window.confirm(`Let ${nameOf(row.seatId)} choose again?${undo}`)) act(() => post('reopen', { seatId: row.seatId, kind: 'dusk' }));
+                  if (await confirm(`Let ${nameOf(row.seatId)} choose again?${undo}`)) act(() => post('reopen', { seatId: row.seatId, kind: 'dusk' }));
                 }}>
                 Reopen
               </button>
@@ -265,6 +268,7 @@ function KillForm({ suggestion, confirmed, impSeatId, target, nameOf, view, onCo
 function TriggerBox({ row, nameOf, act, post }: {
   row: NightRowCharacter; nameOf: (id: string | null) => string; act: Act; post: (path: string, body?: unknown) => Promise<unknown>;
 }) {
+  const confirm = useConfirm();
   const t = row.trigger!;
   return (
     <div className="mt-2">
@@ -279,7 +283,7 @@ function TriggerBox({ row, nameOf, act, post }: {
         <p className="flex flex-wrap items-center gap-x-4">
           <span>Chose <span className="font-display text-gold">{t.submission.targetSeatIds.map(nameOf).join(' & ')}</span></span>
           <button className="min-h-12 text-sm text-mist underline-offset-4 hover:text-parchment hover:underline"
-            onClick={() => { if (window.confirm(`Let ${nameOf(row.seatId)} choose again?`)) act(() => post('reopen', { seatId: row.seatId, kind: 'triggered' })); }}>
+            onClick={async () => { if (await confirm(`Let ${nameOf(row.seatId)} choose again?`)) act(() => post('reopen', { seatId: row.seatId, kind: 'triggered' })); }}>
             Reopen
           </button>
         </p>
