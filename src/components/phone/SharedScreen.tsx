@@ -17,7 +17,7 @@ export function SharedScreen({ name, onReveal, busy, life, phase }: {
   life?: { dead: boolean; ghostVoteUsed: boolean } | null;
 }) {
   return (
-    <div className="flex flex-1 flex-col items-center justify-between text-center">
+    <div className="flex flex-1 flex-col items-center justify-between pb-[6dvh] text-center">
       <div>
         <p className="sky-ink min-h-6 font-display text-sm uppercase tracking-[0.3em] text-gold">{phaseLabel(phase)}</p>
         <p className="sky-ink font-display text-sm uppercase tracking-[0.25em] text-mist">{name}</p>
@@ -25,7 +25,7 @@ export function SharedScreen({ name, onReveal, busy, life, phase }: {
           {life?.dead ? `You are dead · ghost vote ${life.ghostVoteUsed ? 'used' : 'ready'}` : ''}
         </p>
       </div>
-      <div className="flex flex-col items-center">
+      <div className="mb-[5dvh] flex flex-col items-center">
         <Sigil size={150} />
         <p className="mt-8 min-h-8 text-xl text-parchment">
           {onReveal ? 'Something waits for you.' : 'Waiting for the Storyteller…'}

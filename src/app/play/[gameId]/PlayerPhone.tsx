@@ -165,9 +165,9 @@ export function PlayerPhone() {
 
     if (view.screen === 'lobby') {
       return (
-        <div className="rise flex flex-1 flex-col items-center justify-between text-center">
+        <div className="rise flex flex-1 flex-col items-center justify-between pb-[6dvh] text-center">
           <p className="font-display text-sm uppercase tracking-[0.25em] text-mist">{view.displayName}</p>
-          <div className="flex flex-col items-center">
+          <div className="mb-[5dvh] flex flex-col items-center">
             <Sigil size={130} />
             <h1 className="mt-6 text-2xl">You&apos;re in the circle</h1>
             <p className="mt-2 text-mist">Seat {view.seatNumber} · waiting for the Storyteller to begin.</p>
@@ -183,9 +183,9 @@ export function PlayerPhone() {
     if (view.screen === 'ended') {
       const good = view.winningTeam === 'good';
       return (
-        <div className="rise flex flex-1 flex-col items-center justify-between text-center">
+        <div className="rise flex flex-1 flex-col items-center justify-between pb-[6dvh] text-center">
           <p className="font-display text-sm uppercase tracking-[0.25em] text-mist">{view.displayName}</p>
-          <div className="flex flex-col items-center">
+          <div className="mb-[5dvh] flex flex-col items-center">
             <Sigil size={130} />
             <h1 className="mt-6 text-2xl">Game over</h1>
             <p className={`mt-3 font-display text-3xl tracking-wider ${good ? 'text-azure' : 'text-blood-bright'}`}>

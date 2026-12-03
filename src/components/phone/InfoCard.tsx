@@ -23,9 +23,9 @@ export function InfoCard({ card, onDone }: { card: InfoCardData; onDone: () => v
   const left = useCardTimer(onDone, seconds);
   const long = card.text.split('\n').filter(Boolean).length > 3;
   return (
-    <div className="rise flex flex-1 flex-col items-center justify-between text-center">
+    <div className="rise flex flex-1 flex-col items-center justify-between pb-[6dvh] text-center">
       <p className="sky-ink font-display text-sm uppercase tracking-[0.25em] text-mist">At dawn</p>
-      <div className={`w-full rounded-2xl border border-gold/50 bg-gradient-to-b from-parchment/95 to-parchment/85 shadow-[0_0_50px_-12px_rgb(201_162_39/0.7)] ${long ? 'px-4 py-4' : 'px-6 py-10'}`}>
+      <div className={`mb-[5dvh] w-full rounded-2xl border border-gold/50 bg-gradient-to-b from-parchment/95 to-parchment/85 shadow-[0_0_50px_-12px_rgb(201_162_39/0.7)] ${long ? 'px-4 py-4' : 'px-6 py-10'}`}>
         <p className={`whitespace-pre-line font-body text-ink ${long ? 'text-left text-base leading-relaxed' : 'text-2xl leading-snug'}`}>{card.text}</p>
       </div>
       <div className="w-full">

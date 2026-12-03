@@ -46,40 +46,50 @@ body {
 /*
  * The sky behind the player pages (components/sky/Sky.tsx): a moonlit night with a faint red haze
  * low down, and a golden-haze day that darkens toward the bottom where text and buttons sit.
- * A change of phase slides the old sky up and out while the new one rises in: always upward.
+ * On a change of phase the new sky's colours fade in over the old ones (nothing hard-edged moves),
+ * while the things in the sky drift: the old stars and moon (or sun and clouds) rise up and out and
+ * the new ones rise in from below. Always upward.
  */
-.sky-layer { position: absolute; inset: 0; will-change: transform, opacity; }
+.sky-layer { position: absolute; inset: 0; will-change: opacity; }
+.sky-things { position: absolute; inset: 0; will-change: transform, opacity; }
 .sky-night {
   background-color: #070b18;
   background-image:
-    radial-gradient(circle 110px at 82% 9%, rgb(220 228 255 / 0.16), transparent 70%),
     radial-gradient(ellipse 90% 55% at 50% -10%, rgb(40 60 130 / 0.45), transparent 70%),
     radial-gradient(ellipse 120% 22% at 50% 78%, rgb(139 26 26 / 0.2), transparent 70%);
 }
 .sky-day {
   background-image:
-    radial-gradient(circle 130px at 50% 7%, rgb(255 248 220 / 0.9), rgb(255 236 180 / 0.35) 40%, transparent 72%),
     linear-gradient(180deg, #f4dfae 0%, #e2b26a 20%, #a8642c 38%, #5a3016 58%, #2a160b 82%, #1c0f08 100%);
 }
 .sky-moon {
   position: absolute; left: 80%; top: 6%; width: 22px; height: 22px; border-radius: 50%;
-  box-shadow: inset -6px 3px 0 0 rgb(239 230 210 / 0.8); transform: rotate(-20deg);
+  box-shadow: inset -6px 3px 0 0 rgb(239 230 210 / 0.8), 0 0 70px 34px rgb(220 228 255 / 0.07);
+  transform: rotate(-20deg);
+}
+.sky-sun {
+  position: absolute; left: 50%; top: 7%; width: 260px; height: 260px; transform: translate(-50%, -50%);
+  background: radial-gradient(circle closest-side, rgb(255 248 220 / 0.9), rgb(255 236 180 / 0.35) 40%, transparent 72%);
 }
 .sky-star { position: absolute; border-radius: 50%; background: #efe6d2; animation: twinkle 5s ease-in-out infinite; }
 .sky-cloud { position: absolute; height: 7px; border-radius: 50%; background: rgb(255 250 235 / 0.4); filter: blur(3px); }
 
 @keyframes twinkle { 50% { opacity: 0.2; } }
-@keyframes sky-in { from { transform: translateY(40%); opacity: 0; } to { transform: none; opacity: 1; } }
-@keyframes sky-out { from { transform: none; opacity: 1; } to { transform: translateY(-40%); opacity: 0; } }
-@keyframes sky-fade-in { from { opacity: 0; } to { opacity: 1; } }
-@keyframes sky-fade-out { from { opacity: 1; } to { opacity: 0; } }
+/* The colours: the new sky fades in on top; the old one stays put underneath until it is covered. */
+@keyframes sky-wash-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes sky-wash-out { 0%, 99% { opacity: 1; } 100% { opacity: 0; } }
+/* The things in the sky: the old ones rise and fade out, the new ones rise in from below. */
+@keyframes sky-rise-in { from { transform: translateY(40%); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes sky-rise-out { from { transform: none; opacity: 1; } to { transform: translateY(-40%); opacity: 0; } }
 .sky-on { opacity: 1; }
 .sky-off { opacity: 0; }
-.sky-in { animation: sky-in 4s cubic-bezier(0.45, 0, 0.25, 1) both; }
-.sky-out { animation: sky-out 4s cubic-bezier(0.45, 0, 0.25, 1) both; }
+.sky-in { z-index: 1; animation: sky-wash-in 4s ease-in-out both; }
+.sky-out { animation: sky-wash-out 4s linear both; }
+.sky-in > .sky-things { animation: sky-rise-in 4s cubic-bezier(0.45, 0, 0.25, 1) both; }
+.sky-out > .sky-things { animation: sky-rise-out 4s cubic-bezier(0.45, 0, 0.25, 1) both; }
 
-/* Where the day sky is bright (the top of the screen), labels turn to dark ink. */
-.sky-ink { transition: color 2s ease-in-out; }
+/* Where the day sky is bright (the top of the screen), labels turn to dark ink, in step with the colours. */
+.sky-ink { transition: color 4s ease-in-out; }
 body[data-phase="day"] .sky-ink { color: #5a2e0c; }
 /* Coloured words lower down (a team name) get a dark backing by day, so the amber sky can't swallow them. */
 body[data-phase="day"] .sky-pill { background: rgb(13 10 11 / 0.85); border-radius: 9999px; padding: 0.15rem 0.85rem; }
@@ -114,6 +124,8 @@ h1, h2, h3 {
 
 @media (prefers-reduced-motion: reduce) {
   .flicker, .rise, .sky-star { animation: none; }
-  .sky-in { animation: sky-fade-in 1.5s ease-in-out both; }
-  .sky-out { animation: sky-fade-out 1.5s ease-in-out both; }
+  .sky-in { animation-duration: 1.5s; }
+  .sky-out { animation-duration: 1.5s; }
+  .sky-in > .sky-things, .sky-out > .sky-things { animation: none; }
+  .sky-ink { transition-duration: 1.5s; }
 }
