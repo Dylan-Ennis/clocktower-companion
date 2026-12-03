@@ -77,13 +77,8 @@ export function NightPanel({ view, act }: { view: StView; act: Act }) {
             row.kind === 'special' ? (
               <li key={`s${i}`} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-gold/10 px-3 py-2 font-display text-sm tracking-wider text-mist">
                 <span>{STEP_LABEL[row.step] ?? row.step}</span>
-                {(row.step === 'minion_info' || row.step === 'demon_info') && (
-                  <span className="flex items-center gap-3 font-body text-base tracking-normal">
-                    {row.sent && <span>Sent · reaches them at dawn</span>}
-                    <Button block={false} variant={row.sent ? 'ghost' : 'primary'} onClick={() => act(() => post('team-info', { step: row.step }))}>
-                      {row.sent ? 'Send again' : 'Send'}
-                    </Button>
-                  </span>
+                {(row.step === 'minion_info' || row.step === 'demon_info') && row.sent && (
+                  <span className="font-body text-base tracking-normal">Shown on their role cards</span>
                 )}
               </li>
             ) : (

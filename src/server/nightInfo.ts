@@ -1,7 +1,7 @@
 import type { Db } from '@/server/db';
 import { getCharacter } from '@/lib/characters';
 import {
-  checkInfo, infoKindFor, renderInfo, resolveRaven, validDraft,
+  checkInfo, infoKindFor, renderInfo, resolveRaven, suggestInfo, validDraft,
   type InfoContext, type InfoDraft, type InfoKind, type RavenPreset,
 } from '@/lib/rules/info';
 import { AppError } from '@/server/errors';
@@ -17,6 +17,8 @@ export interface SentInfo {
   truth: 'true' | 'false' | 'n_a';
   released: boolean;
   draft: InfoDraft;
+  /** The ST counted it as true for a Spy or Recluse registration. */
+  counted: boolean;
 }
 
 export type SendInput = { draft: InfoDraft; countsAsTrue?: boolean };
@@ -116,7 +118,73 @@ export async function writeInfo(
       row.shownNumber, row.text, row.truth, row.note, row.release]);
 }
 
-/** The ST sends a player their info for tonight. It reaches the phone at dawn. */
+/**
+ * Saves one player's answer for tonight (held until dawn), replacing any earlier one. Returns
+ * whether it was counted as true for a Spy or Recluse registration.
+ */
+async function writeAnswer(
+  tx: Db,
+  a: { gameId: string; phase: string; snapshot: SnapshotSeat[]; seat: SnapshotSeat; kind: InfoKind; draft: InfoDraft; countsAsTrue: boolean; ctx: InfoContext },
+): Promise<boolean> {
+  const { gameId, phase, snapshot, seat, kind, draft, ctx } = a;
+  const check = checkInfo(kind, draft, ctx);
+  const counted = a.countsAsTrue && check.involvesRegistration;
+  const playerOf = (id: string | undefined) => (id ? (snapshot.find(s => s.seatId === id)?.playerId ?? null) : null);
+  // One answer per player: a Librarian switched from "no Outsiders" to a pair keeps only the pair.
+  // (Minion and Demon info are separate messages and stay.)
+  await tx.query(
+    `delete from info_given where game_id = $1 and phase = $2 and player_id = $3 and released_at is null
+       and info_type in ('two_players_one_character', 'number', 'character', 'grimoire')`,
+    [gameId, phase, seat.playerId]);
+  await writeInfo(tx, {
+    gameId, phase, playerId: seat.playerId, infoType: draft.type,
+    text: renderInfo(kind, draft, ctx),
+    truth: counted ? 'true' : check.truth,
+    note: counted ? REGISTRATION_NOTE : null,
+    shownPlayer1: draft.type === 'two_players_one_character' ? playerOf(draft.playerSeatIds[0]) : draft.type === 'character' ? playerOf(draft.playerSeatId) : null,
+    shownPlayer2: draft.type === 'two_players_one_character' ? playerOf(draft.playerSeatIds[1]) : null,
+    shownCharacter: draft.type === 'two_players_one_character' || draft.type === 'character' ? draft.characterId : null,
+    shownNumber: draft.type === 'number' ? draft.number : null,
+    release: false,
+  });
+  return counted;
+}
+
+/**
+ * At dawn, before the recheck and release: every info row the ST didn't answer gets the app's
+ * suggestion (the true answer, or the Spy's grimoire). A Fortune Teller who never chose has none,
+ * so gets "Nothing new".
+ */
+export async function autoSendInfoAtDawn(tx: Db, gameId: string, phase: string, snapshot: SnapshotSeat[]): Promise<void> {
+  const night = nightNumber(phase);
+  const { rows: [game] } = await tx.query<{ script_id: string }>('select script_id from games where id = $1', [gameId]);
+  const checklist = buildNightChecklist({
+    scriptId: game.script_id, night, playerCount: snapshot.length,
+    seats: snapshot.map(s => ({ seatId: s.seatId, characterId: s.characterId, drunkShownCharacterId: s.drunkShownCharacterId, aliveAtDusk: s.aliveAtDusk })),
+    executedToday: await executedToday(tx, gameId, night),
+    becameDemonTodaySeatId: await becameDemonToday(tx, gameId, night),
+  });
+  const { rows: answered } = await tx.query<{ player_id: string }>(
+    `select distinct player_id from info_given where game_id = $1 and phase = $2
+       and info_type in ('two_players_one_character', 'number', 'character', 'grimoire')`,
+    [gameId, phase]);
+  const done = new Set(answered.map(r => r.player_id));
+  const contextFor = await loadInfoGrimoire(tx, gameId, phase);
+  for (const step of checklist) {
+    if (step.kind !== 'character') continue;
+    const kind = infoKindFor(step.actingAs);
+    const seat = snapshot.find(s => s.seatId === step.seatId);
+    if (!kind || kind === 'ravenkeeper' || !seat || done.has(seat.playerId)) continue;
+    const ctx = contextFor(seat.seatId);
+    const draft = suggestInfo(kind, ctx);
+    if (!draft) continue;
+    await writeAnswer(tx, { gameId, phase, snapshot, seat, kind, draft, countsAsTrue: false, ctx });
+    done.add(seat.playerId);
+    await logEvent(tx, { gameId, phase, actor: 'system', type: 'info_sent', payload: { seatId: seat.seatId, draft, auto: true } });
+  }
+}
+
+/** The ST saves a player's answer for tonight. It reaches the phone at dawn. */
 export async function sendInfo(db: Db, gameId: string, seatId: string, input: SendInput): Promise<Rings> {
   return db.transaction(async tx => {
     const game = await lockNightGame(tx, gameId);
@@ -131,27 +199,7 @@ export async function sendInfo(db: Db, gameId: string, seatId: string, input: Se
     const ctx = await loadInfoContext(tx, gameId, phase, seatId);
     const draft = input.draft;
     if (!draft || typeof draft !== 'object' || !validDraft(kind, draft, ctx)) throw new AppError('BAD_REQUEST', 'That info does not fit this character');
-    const check = checkInfo(kind, draft, ctx);
-    const counted = !!input.countsAsTrue && check.involvesRegistration;
-    const playerOf = (id: string | undefined) => (id ? (snapshot.find(s => s.seatId === id)?.playerId ?? null) : null);
-
-    // One answer per player: a Librarian switched from "no Outsiders" to a pair keeps only the pair.
-    // (Minion and Demon info are separate messages and stay.)
-    await tx.query(
-      `delete from info_given where game_id = $1 and phase = $2 and player_id = $3 and released_at is null
-         and info_type in ('two_players_one_character', 'number', 'character', 'grimoire')`,
-      [gameId, phase, seat.playerId]);
-    await writeInfo(tx, {
-      gameId, phase, playerId: seat.playerId, infoType: draft.type,
-      text: renderInfo(kind, draft, ctx),
-      truth: counted ? 'true' : check.truth,
-      note: counted ? REGISTRATION_NOTE : null,
-      shownPlayer1: draft.type === 'two_players_one_character' ? playerOf(draft.playerSeatIds[0]) : draft.type === 'character' ? playerOf(draft.playerSeatId) : null,
-      shownPlayer2: draft.type === 'two_players_one_character' ? playerOf(draft.playerSeatIds[1]) : null,
-      shownCharacter: draft.type === 'two_players_one_character' || draft.type === 'character' ? draft.characterId : null,
-      shownNumber: draft.type === 'number' ? draft.number : null,
-      release: false,
-    });
+    const counted = await writeAnswer(tx, { gameId, phase, snapshot, seat, kind, draft, countsAsTrue: !!input.countsAsTrue, ctx });
     await logEvent(tx, { gameId, phase, actor: 'st', type: 'info_sent', payload: { seatId, draft, countsAsTrue: counted } });
     return { ring: [game.st_channel_key] };
   });
@@ -261,11 +309,11 @@ const HIDDEN_TYPES = `('role', 'role_reminder', 'nothing')`;
 /** Info sent this phase, by seat id (for the Storyteller's checklist). */
 export async function sentInfoFor(db: Db, gameId: string, phase: string): Promise<Map<string, SentInfo[]>> {
   const { rows } = await db.query<{
-    seat_id: string; info_type: string; info_text: string; info_is_true: 'true' | 'false' | 'n_a'; released: boolean;
+    seat_id: string; info_type: string; info_text: string; info_is_true: 'true' | 'false' | 'n_a'; released: boolean; counted: boolean;
     p1: string | null; p2: string | null; shown_character_id: string | null; shown_number: number | null;
   }>(
     `select s.id as seat_id, i.info_type, i.info_text, i.info_is_true, i.released_at is not null as released,
-            s1.id as p1, s2.id as p2, i.shown_character_id, i.shown_number
+            i.registered_as_note is not null as counted, s1.id as p1, s2.id as p2, i.shown_character_id, i.shown_number
      from info_given i
      join seats s on s.game_id = i.game_id and s.player_id = i.player_id
      left join seats s1 on s1.game_id = i.game_id and s1.player_id = i.shown_player_1_id
@@ -282,7 +330,7 @@ export async function sentInfoFor(db: Db, gameId: string, phase: string): Promis
     else if (r.info_type === 'character') draft = { type: 'character', characterId: r.shown_character_id ?? '', ...(r.p1 ? { playerSeatId: r.p1 } : {}) };
     else draft = { type: r.info_type as 'minion_info' | 'demon_info' | 'grimoire' };
     const list = out.get(r.seat_id) ?? [];
-    list.push({ infoType: r.info_type, text: r.info_text, truth: r.info_is_true, released: r.released, draft });
+    list.push({ infoType: r.info_type, text: r.info_text, truth: r.info_is_true, released: r.released, draft, counted: r.counted });
     out.set(r.seat_id, list);
   }
   return out;
@@ -322,7 +370,7 @@ export async function setRavenPreset(db: Db, gameId: string, seatId: string, pre
   });
 }
 
-/** Called inside the Ravenkeeper's submission: their answer, released at once. */
+/** Called inside the Ravenkeeper's submission: their answer, shown on their dawn card. */
 export async function answerRavenkeeper(tx: Db, gameId: string, phase: string, seatId: string, playerId: string, pickSeatId: string): Promise<void> {
   const { rows: [dusk] } = await tx.query<{ preset: RavenPreset | null }>(
     `select preset from night_prompts where game_id = $1 and phase = $2 and seat_id = $3 and kind = 'dusk'`, [gameId, phase, seatId]);
@@ -336,6 +384,6 @@ export async function answerRavenkeeper(tx: Db, gameId: string, phase: string, s
   await writeInfo(tx, {
     gameId, phase, playerId, infoType: 'character', text: renderInfo('ravenkeeper', draft, ctx), truth: check.truth,
     note: registered ? REGISTRATION_NOTE : null, shownPlayer1: p?.player_id ?? null, shownPlayer2: null,
-    shownCharacter: shown, shownNumber: null, release: true,
+    shownCharacter: shown, shownNumber: null, release: false,
   });
 }

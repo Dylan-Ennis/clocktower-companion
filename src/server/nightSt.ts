@@ -257,6 +257,10 @@ export async function reopenPrompt(db: Db, gameId: string, seatId: string, kind:
         `select 1 from info_given where game_id = $1 and phase = $2 and player_id = $3 and info_type = 'character' and released_at is not null`,
         [gameId, phase, seat.playerId]);
       if (shown.length) throw new AppError('INVALID_STATE', 'Their answer has already been shown');
+      // Their answer waits for dawn; a new choice gets a new answer.
+      await tx.query(
+        `delete from info_given where game_id = $1 and phase = $2 and player_id = $3 and info_type = 'character' and released_at is null`,
+        [gameId, phase, seat.playerId]);
     }
     if (p.record_as === 'night_action') {
       const { rows: [a] } = await tx.query<{ outcome: string | null }>(

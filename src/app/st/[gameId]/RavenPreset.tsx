@@ -9,7 +9,7 @@ type Act = (fn: () => Promise<unknown>) => Promise<void>;
 type Post = (path: string, body?: unknown) => Promise<unknown>;
 
 /**
- * The Ravenkeeper's answer, set before they pick (design §9), so it shows the moment they do.
+ * The Ravenkeeper's answer, set before they pick (design §9), so it's ready for their dawn card.
  * Precedence: the Spy row, then the Recluse row, then the backup fake, then the main setting.
  */
 export function RavenPreset({ row, view, act, post }: { row: NightRowCharacter; view: StView; act: Act; post: Post }) {
@@ -22,7 +22,7 @@ export function RavenPreset({ row, view, act, post }: { row: NightRowCharacter; 
     return (
       <p className="mt-2 text-parchment">
         Chose <span className="font-display text-gold">{nameOf(a.pickSeatId)}</span> → shown {charName(a.shownCharacterId)}
-        <span className="text-mist"> ({a.truth})</span>
+        <span className="text-mist"> ({a.truth}) · on their dawn card</span>
       </p>
     );
   }

@@ -88,7 +88,7 @@ describe('on the server', () => {
     await openNight(db, g.gameId);
     await sendInfo(db, g.gameId, g.seatOf('empath').id, { draft: { type: 'number', number: 0 } });
     const truth = async () => (await db.query<{ t: string }>(
-      `select info_is_true as t from info_given where game_id = $1 and player_id = $2 and info_type = 'number'`,
+      `select info_is_true as t from info_given where game_id = $1 and player_id = $2 and info_type = 'number' and phase = 'N2'`,
       [g.gameId, g.seatOf('empath').playerId])).rows[0].t;
     expect(await truth()).toBe('true');
     const imp = g.seatOf('imp');

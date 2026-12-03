@@ -123,13 +123,17 @@ describe('dawn', () => {
 describe('the dawn release (Review Focus 1)', () => {
   const screens = async (g: { seats: SeatRow[] }) => Promise.all(g.seats.map(async s => (await phoneView(db, s)).screen));
 
-  it('gives every seat "Nothing new" when nothing was sent', async () => {
+  it('with nothing sent, gives info rows their suggestion and every other seat "Nothing new"', async () => {
     const g = await startedGame(db, EIGHT);
     await openNight(db, g.gameId);
     await dawn(db, g.gameId);
     expect(new Set(await screens(g))).toEqual(new Set(['reveal_ready']));
-    for (const s of g.seats) {
-      expect(await revealNext(db, s)).toEqual({ kind: 'nothing', text: 'Nothing new for you tonight.' });
+    // The Fortune Teller never chose, so has no answer; the Drunk thinks they're the Monk (asleep on night 1).
+    const informed = new Set(['empath', 'washerwoman', 'chef']);
+    for (const [i, s] of g.seats.entries()) {
+      const card = await revealNext(db, s);
+      if (informed.has(EIGHT[i])) expect(card).toMatchObject({ kind: 'info' });
+      else expect(card).toEqual({ kind: 'nothing', text: 'Nothing new for you tonight.' });
       expect(await revealNext(db, s)).toBeNull();
     }
   });
@@ -143,7 +147,7 @@ describe('the dawn release (Review Focus 1)', () => {
     await dawn(db, g.gameId);
     expect(await revealNext(db, ww)).toEqual({ kind: 'info', text: 'One of P1 or P4 is the Empath.' });
     expect(await revealNext(db, ww)).toBeNull();
-    expect(await revealNext(db, g.seatOf('chef'))).toMatchObject({ kind: 'nothing' });
+    expect(await revealNext(db, g.seatOf('soldier'))).toMatchObject({ kind: 'nothing' });
   });
 
   it('tells a Minion who became the Imp, instead of "Nothing new"', async () => {

@@ -71,7 +71,7 @@ describe('sendInfo', () => {
     await sendInfo(db, g.gameId, g.seatOf('chef').id, { draft: { type: 'number', number: 0 } });
     const sent = await sentInfoFor(db, g.gameId, 'N1');
     expect(sent.get(g.seatOf('chef').id)).toEqual([
-      { infoType: 'number', text: 'There are 0 pairs of evil players sitting next to each other.', truth: 'false', released: false, draft: { type: 'number', number: 0 } },
+      { infoType: 'number', text: 'There are 0 pairs of evil players sitting next to each other.', truth: 'false', released: false, draft: { type: 'number', number: 0 }, counted: false },
     ]);
   });
 });
@@ -153,10 +153,10 @@ describe('the Ravenkeeper preset and instant answer (Review Focus 2)', () => {
   };
   const preset = (seat: (c: string) => string): RavenPreset => ({ default: 'imp', bySeat: { [seat('spy')]: 'spy', [seat('recluse')]: 'imp', [seat('imp')]: 'monk' } });
 
-  it('with no preset, shows the truth at once', async () => {
+  it('with no preset, answers with the truth, held for their dawn card', async () => {
     const { row, screen } = await answerFor('imp', null);
-    expect(row).toMatchObject({ shown_character_id: 'imp', info_is_true: 'true', released: true, info_text: 'P11 is the Imp.' });
-    expect(screen).toBe('reveal_ready');
+    expect(row).toMatchObject({ shown_character_id: 'imp', info_is_true: 'true', released: false, info_text: 'P11 is the Imp.' });
+    expect(screen).toBe('waiting');
   });
   it('picking the Spy uses the Spy entry', async () => {
     expect((await answerFor('spy', preset)).row).toMatchObject({ shown_character_id: 'spy', info_is_true: 'true' });
@@ -170,15 +170,16 @@ describe('the Ravenkeeper preset and instant answer (Review Focus 2)', () => {
   it('a Recluse shown as evil is recorded as a registration call', async () => {
     expect((await answerFor('recluse', preset)).row).toMatchObject({ shown_character_id: 'imp', info_is_true: 'false', registered_as_note: 'Spy/Recluse registration' });
   });
-  it('is not released twice, and the Ravenkeeper still gets a dawn card like everyone else', async () => {
+  it('their answer is their dawn card, with no "Nothing new" after it', async () => {
     const { r } = await answerFor('empath', null);
     const rk = r.seatOf('ravenkeeper');
-    expect(await revealNext(db, rk)).toMatchObject({ kind: 'info', text: 'P5 is the Empath.' });
+    expect(await revealNext(db, rk)).toBeNull();
     await dawn(db, r.gameId);
+    expect(await revealNext(db, rk)).toEqual({ kind: 'info', text: 'P5 is the Empath.' });
+    expect(await revealNext(db, rk)).toBeNull();
     const { rows } = await db.query<{ info_type: string }>(
       `select info_type from info_given where game_id = $1 and phase = 'N2' and player_id = $2 order by sent_at`, [r.gameId, rk.playerId]);
-    expect(rows.map(x => x.info_type)).toEqual(['character', 'nothing']);
-    expect((await phoneView(db, rk)).screen).toBe('reveal_ready');
+    expect(rows.map(x => x.info_type)).toEqual(['character']);
   });
 
   it('a Librarian switched from "no Outsiders" to a pair is left with one answer (review: critical)', async () => {
@@ -192,9 +193,17 @@ describe('the Ravenkeeper preset and instant answer (Review Focus 2)', () => {
     expect(rows.map(x => x.info_type)).toEqual(['two_players_one_character']);
   });
 
-  it('cannot be reopened once the answer has been shown', async () => {
+  it('can choose again before dawn, and the held answer goes with the old choice', async () => {
     const { r, id } = await answerFor('empath', null);
-    expect((await errOf(reopenPrompt(db, r.gameId, id('ravenkeeper'), 'triggered')))?.code).toBe('INVALID_STATE');
+    await reopenPrompt(db, r.gameId, id('ravenkeeper'), 'triggered');
+    const { rows } = await db.query(
+      `select 1 from info_given where game_id = $1 and phase = 'N2' and info_type = 'character'`, [r.gameId]);
+    expect(rows).toHaveLength(0);
+    const rk = r.seatOf('ravenkeeper');
+    const p = (await openPrompt(db, rk))!;
+    await submitPrompt(db, rk, { promptId: p.promptId, targetSeatIds: [id('monk')] });
+    await dawn(db, r.gameId);
+    expect(await revealNext(db, rk)).toEqual({ kind: 'info', text: 'P1 is the Monk.' });
   });
 
   it('the preset is refused once they have chosen, or when it names an unknown character', async () => {
@@ -206,5 +215,40 @@ describe('the Ravenkeeper preset and instant answer (Review Focus 2)', () => {
     expect((await errOf(setRavenPreset(db, fresh.gameId, rk, { default: 'nobody', bySeat: {} })))?.code).toBe('BAD_REQUEST');
     expect((await errOf(setRavenPreset(db, fresh.gameId, rk, { default: 'correct', bySeat: { nope: 'imp' } })))?.code).toBe('BAD_REQUEST');
     expect((await errOf(setRavenPreset(db, fresh.gameId, fresh.seatOf('monk').id, { default: 'correct', bySeat: {} })))?.code).toBe('INVALID_STATE');
+  });
+});
+
+describe('Dawn sends the info nobody sent', () => {
+  it('each info row goes out as suggested, marked true', async () => {
+    const ww = g.seatOf('washerwoman');
+    const suggestion = suggestInfo('washerwoman', await loadInfoContext(db, g.gameId, 'N1', ww.id))!;
+    await dawn(db, g.gameId);
+    const card = await revealNext(db, ww);
+    expect(card).toMatchObject({ kind: 'info' });
+    expect(suggestion.type).toBe('two_players_one_character');
+    const sent = (await rows()).filter(r => r.player_id === ww.playerId);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ info_type: 'two_players_one_character', info_is_true: 'true' });
+    for (const c of ['chef', 'empath']) expect(await revealNext(db, g.seatOf(c))).toMatchObject({ kind: 'info' });
+    expect(await revealNext(db, g.seatOf('monk'))).toMatchObject({ kind: 'nothing' });
+  });
+  it('an answer the ST saved is kept, not replaced', async () => {
+    const chef = g.seatOf('chef');
+    await sendInfo(db, g.gameId, chef.id, { draft: { type: 'number', number: 3 } });
+    await dawn(db, g.gameId);
+    expect(await revealNext(db, chef)).toEqual({ kind: 'info', text: 'There are 3 pairs of evil players sitting next to each other.' });
+  });
+  it('the Spy gets the grimoire', async () => {
+    const spyGame = await startedGame(db, ['monk', 'empath', 'chef', 'washerwoman', 'soldier', 'spy', 'imp']);
+    await openNight(db, spyGame.gameId);
+    await dawn(db, spyGame.gameId);
+    const card = await revealNext(db, spyGame.seatOf('spy'));
+    expect((card as { text: string }).text).toMatch(/^1\. P1: Monk/);
+  });
+  it('a Fortune Teller who never chose gets "Nothing new"', async () => {
+    const ft = await startedGame(db, ['fortuneteller', 'empath', 'chef', 'washerwoman', 'soldier', 'poisoner', 'imp']);
+    await openNight(db, ft.gameId);
+    await dawn(db, ft.gameId);
+    expect(await revealNext(db, ft.seatOf('fortuneteller'))).toMatchObject({ kind: 'nothing' });
   });
 });

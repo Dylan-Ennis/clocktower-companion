@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Button, Select } from '@/components/ui';
 import { checkInfo, renderInfo, type InfoContext, type InfoDraft } from '@/lib/rules/info';
 import type { NightRowCharacter, StView } from './types';
@@ -24,7 +24,7 @@ export function previewContext(view: StView, receiverSeatId: string, picks: stri
 
 const TRUTH: Record<string, string> = { true: 'true', false: 'false', n_a: '' };
 
-/** The info row: the true answer is filled in; the ST adjusts with a few taps and sends. */
+/** The info row: the true answer is filled in and goes out at dawn; the ST's changes save themselves. */
 export function InfoBox({ row, view, act, post }: { row: NightRowCharacter; view: StView; act: Act; post: Post }) {
   const info = row.info!;
   const start = info.sent?.draft ?? info.suggestion;
@@ -44,7 +44,8 @@ function InfoForm({ row, start, view, act, post }: { row: NightRowCharacter; sta
   const [edited, setDraft] = useState<InfoDraft | null>(null);
   const draft = edited ?? start;
   // Ticked for one exact answer: editing the answer clears it.
-  const [countedFor, setCountedFor] = useState<string | null>(null);
+  const initialCounted = info.sent?.counted ? JSON.stringify(info.sent.draft) : null;
+  const [countedFor, setCountedFor] = useState<string | null>(initialCounted);
   const kind = info.kind;
   const notMe = view.seats.filter(s => s.id !== row.seatId);
   const others: [string, string] = [notMe[0]?.id ?? '', notMe[1]?.id ?? ''];
@@ -53,7 +54,16 @@ function InfoForm({ row, start, view, act, post }: { row: NightRowCharacter; sta
   // The Undertaker's executed player isn't in this view, so the server's flag covers them.
   const registrationPossible = checkInfo(kind, draft, ctx).involvesRegistration || (kind === 'undertaker' && info.registrationPossible);
   const countsAsTrue = registrationPossible && countedFor === JSON.stringify(draft);
-  const send = () => act(() => post('info', { seatId: row.seatId, draft, countsAsTrue }));
+  // Nothing to press: a change saves itself after a moment. Untouched, the suggestion goes out at dawn.
+  const wanted = JSON.stringify({ draft, countsAsTrue });
+  const saved = info.sent ? JSON.stringify({ draft: info.sent.draft, countsAsTrue: info.sent.counted }) : null;
+  const touched = edited !== null || countedFor !== initialCounted;
+  const saving = touched && wanted !== saved;
+  useEffect(() => {
+    if (!saving) return;
+    const t = window.setTimeout(() => { void act(() => post('info', { seatId: row.seatId, ...JSON.parse(wanted) })); }, 500);
+    return () => window.clearTimeout(t);
+  }, [saving, wanted, act, post, row.seatId]);
   const seatOptions = view.seats.map(s => <option key={s.id} value={s.id}>{s.seatNumber}. {s.displayName}</option>);
 
   return (
@@ -116,7 +126,9 @@ function InfoForm({ row, start, view, act, post }: { row: NightRowCharacter; sta
         </div>
       )}
 
-      {draft.type !== 'grimoire' && <p className="mt-2 italic text-parchment">&ldquo;{preview}&rdquo;</p>}
+      {draft.type === 'grimoire'
+        ? <p className="mt-2 text-parchment">The whole grimoire, as it stands at dawn.</p>
+        : <p className="mt-2 italic text-parchment">&ldquo;{preview}&rdquo;</p>}
 
       {registrationPossible && (
         <label className="mt-2 flex min-h-12 items-center gap-2 text-sm text-mist">
@@ -126,16 +138,12 @@ function InfoForm({ row, start, view, act, post }: { row: NightRowCharacter; sta
         </label>
       )}
 
-      <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1">
-        <Button block={false} onClick={send}>
-          {draft.type === 'grimoire' ? (info.sent ? 'Send the grimoire again' : 'Send the grimoire') : info.sent ? 'Send again' : 'Send'}
-        </Button>
-        {info.sent && (
-          <span className="text-sm text-mist">
-            Sent{TRUTH[info.sent.truth] ? ` · ${TRUTH[info.sent.truth]}` : ''}{info.sent.released ? '' : ' · reaches them at dawn'}
-          </span>
-        )}
-      </div>
+      <p className="mt-2 text-sm text-mist">
+        {saving ? 'Saving…'
+          : info.sent?.released ? `Shown to them${TRUTH[info.sent.truth] ? ` · ${TRUTH[info.sent.truth]}` : ''}`
+            : info.sent ? `Saved · goes to them at dawn${TRUTH[info.sent.truth] ? ` · ${TRUTH[info.sent.truth]}` : ''}`
+              : 'Goes to them at dawn as shown'}
+      </p>
     </div>
   );
 }

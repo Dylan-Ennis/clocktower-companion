@@ -5,7 +5,6 @@ import { endGame } from '@/server/endGame';
 import { createGroup } from '@/server/groups';
 import { mergePlayers, PLAYER_REFERENCES } from '@/server/merge';
 import { dawn, openNight } from '@/server/night';
-import { sendTeamInfo } from '@/server/nightInfo';
 import { openPrompt, submitPrompt } from '@/server/nightPhone';
 import { startedGame, type StartedGame } from '@/server/nightTestKit';
 import { revealNext } from '@/server/phone';
@@ -29,7 +28,7 @@ describe('mergePlayers', () => {
     await openNight(db, g.gameId);
     await choose(g, 'poisoner', 'chef');         // X's night action
     await choose(g, 'chef', 'poisoner');         // X is suspected
-    await sendTeamInfo(db, g.gameId, 'minion_info'); // X gets info
+    // X's Minion info was written at Start, on their role card.
     await dawn(db, g.gameId);
     for (const s of g.seats) await revealNext(db, s);
     await setLoggingLevel(db, g.gameId, 'full');
