@@ -1,9 +1,11 @@
 import Link from 'next/link';
+import { Sky } from '@/components/sky/Sky';
 import { Screen, Sigil } from '@/components/ui';
 
 export default function Home() {
   return (
     <Screen>
+      <Sky kind="night" />
       <div className="flex flex-1 flex-col items-center justify-center text-center">
         <Sigil size={132} />
         <h1 className="mt-6 text-3xl font-bold leading-tight text-parchment">

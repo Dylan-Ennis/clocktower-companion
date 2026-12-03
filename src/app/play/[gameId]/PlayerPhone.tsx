@@ -8,6 +8,7 @@ import { InfoCard, type InfoCardData } from '@/components/phone/InfoCard';
 import { RoleCard, type RevealCard } from '@/components/phone/RoleCard';
 import { SharedScreen } from '@/components/phone/SharedScreen';
 import { phaseKind } from '@/components/phone/phase';
+import { Sky } from '@/components/sky/Sky';
 import { Card, ErrorText, Sigil } from '@/components/ui';
 import { api, ApiError } from '@/lib/client/api';
 import { useDoorbell } from '@/lib/client/useDoorbell';
@@ -34,7 +35,9 @@ export function PlayerPhone() {
   const [busy, setBusy] = useState(false);
 
   // Night or day behind every screen (cards and prompts too); public, so the same on every phone.
+  // Before the game (lobby) and after it, night. Not known until the first answer arrives.
   const phase = view && 'phase' in view ? view.phase : null;
+  const sky = <Sky kind={view ? (phaseKind(phase) ?? 'night') : null} />;
   useEffect(() => {
     const kind = phaseKind(phase);
     if (kind) document.body.dataset.phase = kind;
@@ -135,83 +138,87 @@ export function PlayerPhone() {
     refresh();
   }, [refresh]);
 
-  if (notSeated) {
-    return (
-      <div className="flex flex-1 flex-col items-center justify-center text-center">
-        <Sigil size={90} />
-        <Card className="mt-6 w-full">
-          <p className="text-lg">This phone isn&apos;t seated in that game.</p>
-          <Link href="/join" className="mt-4 inline-block font-display text-gold underline-offset-4 hover:underline">Join a game</Link>
-        </Card>
-      </div>
-    );
-  }
+  // Each screen below sits on the same sky.
+  const screen = (() => {
+    if (notSeated) {
+      return (
+        <div className="flex flex-1 flex-col items-center justify-center text-center">
+          <Sigil size={90} />
+          <Card className="mt-6 w-full">
+            <p className="text-lg">This phone isn&apos;t seated in that game.</p>
+            <Link href="/join" className="mt-4 inline-block font-display text-gold underline-offset-4 hover:underline">Join a game</Link>
+          </Card>
+        </div>
+      );
+    }
 
-  if (card) return isInfoCard(card) ? <InfoCard card={card} onDone={done} /> : <RoleCard card={card} onDone={done} />;
-  if (prompt) {
+    if (card) return isInfoCard(card) ? <InfoCard card={card} onDone={done} /> : <RoleCard card={card} onDone={done} />;
+    if (prompt) {
+      return (
+        <>
+          <PromptPicker key={prompt.promptId} prompt={prompt} onSubmit={submit} busy={busy} />
+          <div className="fixed inset-x-4 bottom-28 mx-auto max-w-md"><ErrorText>{error}</ErrorText></div>
+        </>
+      );
+    }
+    if (!view) return <div className="flex flex-1 items-center justify-center"><Sigil size={110} /></div>;
+
+    if (view.screen === 'lobby') {
+      return (
+        <div className="rise flex flex-1 flex-col items-center justify-between text-center">
+          <p className="font-display text-sm uppercase tracking-[0.25em] text-mist">{view.displayName}</p>
+          <div className="flex flex-col items-center">
+            <Sigil size={130} />
+            <h1 className="mt-6 text-2xl">You&apos;re in the circle</h1>
+            <p className="mt-2 text-mist">Seat {view.seatNumber} · waiting for the Storyteller to begin.</p>
+          </div>
+          <div className="w-full">
+            <ErrorText>{error}</ErrorText>
+            <p className="text-sm text-mist">Keep this page open. Your role appears here when the game starts.</p>
+          </div>
+        </div>
+      );
+    }
+
+    if (view.screen === 'ended') {
+      const good = view.winningTeam === 'good';
+      return (
+        <div className="rise flex flex-1 flex-col items-center justify-between text-center">
+          <p className="font-display text-sm uppercase tracking-[0.25em] text-mist">{view.displayName}</p>
+          <div className="flex flex-col items-center">
+            <Sigil size={130} />
+            <h1 className="mt-6 text-2xl">Game over</h1>
+            <p className={`mt-3 font-display text-3xl tracking-wider ${good ? 'text-azure' : 'text-blood-bright'}`}>
+              {good ? 'Good wins' : 'Evil wins'}
+            </p>
+          </div>
+          <div className="flex w-full flex-col items-center gap-2">
+            {view.nextRoomCode ? (
+              <Link href={`/join?code=${view.nextRoomCode}`}
+                className="inline-flex min-h-16 w-full items-center justify-center rounded-xl border border-gold/60 bg-gradient-to-b from-blood-bright to-blood font-display text-lg tracking-wider text-parchment">
+                Join the next game
+              </Link>
+            ) : (
+              <p className="text-sm text-mist">If the Storyteller starts another game, you can join it from here.</p>
+            )}
+            <Link href="/" className="inline-flex min-h-12 items-center px-3 text-mist underline-offset-4 hover:underline">Home</Link>
+          </div>
+        </div>
+      );
+    }
+
     return (
       <>
-        <PromptPicker key={prompt.promptId} prompt={prompt} onSubmit={submit} busy={busy} />
-        <div className="fixed inset-x-4 bottom-28 mx-auto max-w-md"><ErrorText>{error}</ErrorText></div>
+        <SharedScreen
+          phase={view.phase}
+          life={view.life}
+          name={view.displayName}
+          onReveal={view.screen === 'reveal_ready' ? reveal : view.screen === 'prompt_ready' ? showPrompt : undefined}
+          busy={busy}
+        />
+        <ErrorText>{error}</ErrorText>
       </>
     );
-  }
-  if (!view) return <div className="flex flex-1 items-center justify-center"><Sigil size={110} /></div>;
-
-  if (view.screen === 'lobby') {
-    return (
-      <div className="rise flex flex-1 flex-col items-center justify-between text-center">
-        <p className="font-display text-sm uppercase tracking-[0.25em] text-mist">{view.displayName}</p>
-        <div className="flex flex-col items-center">
-          <Sigil size={130} />
-          <h1 className="mt-6 text-2xl">You&apos;re in the circle</h1>
-          <p className="mt-2 text-mist">Seat {view.seatNumber} · waiting for the Storyteller to begin.</p>
-        </div>
-        <div className="w-full">
-          <ErrorText>{error}</ErrorText>
-          <p className="text-sm text-mist">Keep this page open. Your role appears here when the game starts.</p>
-        </div>
-      </div>
-    );
-  }
-
-  if (view.screen === 'ended') {
-    const good = view.winningTeam === 'good';
-    return (
-      <div className="rise flex flex-1 flex-col items-center justify-between text-center">
-        <p className="font-display text-sm uppercase tracking-[0.25em] text-mist">{view.displayName}</p>
-        <div className="flex flex-col items-center">
-          <Sigil size={130} />
-          <h1 className="mt-6 text-2xl">Game over</h1>
-          <p className={`mt-3 font-display text-3xl tracking-wider ${good ? 'text-azure' : 'text-blood-bright'}`}>
-            {good ? 'Good wins' : 'Evil wins'}
-          </p>
-        </div>
-        <div className="flex w-full flex-col items-center gap-2">
-          {view.nextRoomCode ? (
-            <Link href={`/join?code=${view.nextRoomCode}`}
-              className="inline-flex min-h-16 w-full items-center justify-center rounded-xl border border-gold/60 bg-gradient-to-b from-blood-bright to-blood font-display text-lg tracking-wider text-parchment">
-              Join the next game
-            </Link>
-          ) : (
-            <p className="text-sm text-mist">If the Storyteller starts another game, you can join it from here.</p>
-          )}
-          <Link href="/" className="inline-flex min-h-12 items-center px-3 text-mist underline-offset-4 hover:underline">Home</Link>
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <>
-      <SharedScreen
-        phase={view.phase}
-        life={view.life}
-        name={view.displayName}
-        onReveal={view.screen === 'reveal_ready' ? reveal : view.screen === 'prompt_ready' ? showPrompt : undefined}
-        busy={busy}
-      />
-      <ErrorText>{error}</ErrorText>
-    </>
-  );
+  })();
+  return <>{sky}{screen}</>;
 }

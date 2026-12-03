@@ -1,6 +1,6 @@
 @import "tailwindcss";
 
-/* Clocktower Companion: a candle-lit night palette. Original styling, no official game art. */
+/* Clocktower Companion: a candle-lit night palette with a moving night and day sky. Original styling, no official game art. */
 @theme {
   --color-ink: #0d0a0b;
   --color-night: #17121a;
@@ -14,8 +14,8 @@
   --color-mist: #a89f91;
   --color-azure: #4a7fb5;
 
-  --font-display: var(--font-cinzel), "Times New Roman", serif;
-  --font-body: var(--font-garamond), Georgia, serif;
+  --font-display: var(--font-display-face), "Times New Roman", serif;
+  --font-body: var(--font-body-face), Georgia, serif;
 }
 
 html {
@@ -36,30 +36,53 @@ body {
   background-attachment: fixed;
   color: var(--color-parchment);
   font-family: var(--font-body);
-  font-size: 1.125rem;
-  line-height: 1.55;
+  font-size: 1.25rem;
+  font-weight: 500;
+  line-height: 1.5;
+  /* Upright numbers, so a "1" never reads as an "I". */
+  font-variant-numeric: lining-nums;
 }
 
-/* Phones show the phase: a moonlit night, a warm day. Public, so the same on every phone. */
-body[data-phase="night"] {
+/*
+ * The sky behind the player pages (components/sky/Sky.tsx): a moonlit night with a faint red haze
+ * low down, and a golden-haze day that darkens toward the bottom where text and buttons sit.
+ * A change of phase slides the old sky up and out while the new one rises in: always upward.
+ */
+.sky-layer { position: absolute; inset: 0; will-change: transform, opacity; }
+.sky-night {
   background-color: #070b18;
   background-image:
-    radial-gradient(circle 120px at 82% 8%, rgb(220 228 255 / 0.18), transparent 70%),
-    radial-gradient(ellipse 90% 60% at 50% -10%, rgb(40 60 130 / 0.45), transparent 70%),
-    radial-gradient(1px 1px at 12% 18%, rgb(239 230 210 / 0.7), transparent),
-    radial-gradient(1px 1px at 78% 22%, rgb(239 230 210 / 0.6), transparent),
-    radial-gradient(1px 1px at 63% 31%, rgb(239 230 210 / 0.5), transparent),
-    radial-gradient(1px 1px at 28% 44%, rgb(239 230 210 / 0.45), transparent),
-    radial-gradient(1px 1px at 91% 52%, rgb(239 230 210 / 0.5), transparent),
-    radial-gradient(1px 1px at 40% 12%, rgb(239 230 210 / 0.55), transparent);
+    radial-gradient(circle 110px at 82% 9%, rgb(220 228 255 / 0.16), transparent 70%),
+    radial-gradient(ellipse 90% 55% at 50% -10%, rgb(40 60 130 / 0.45), transparent 70%),
+    radial-gradient(ellipse 120% 22% at 50% 78%, rgb(139 26 26 / 0.2), transparent 70%);
 }
-body[data-phase="day"] {
-  background-color: #2a1c10;
+.sky-day {
   background-image:
-    radial-gradient(circle 160px at 50% -4%, rgb(255 205 110 / 0.55), transparent 75%),
-    radial-gradient(ellipse 110% 70% at 50% -10%, rgb(214 140 50 / 0.45), transparent 75%),
-    radial-gradient(ellipse 90% 50% at 50% 110%, rgb(201 162 39 / 0.12), transparent 70%);
+    radial-gradient(circle 130px at 50% 7%, rgb(255 248 220 / 0.9), rgb(255 236 180 / 0.35) 40%, transparent 72%),
+    linear-gradient(180deg, #f4dfae 0%, #e2b26a 20%, #a8642c 38%, #5a3016 58%, #2a160b 82%, #1c0f08 100%);
 }
+.sky-moon {
+  position: absolute; left: 80%; top: 6%; width: 22px; height: 22px; border-radius: 50%;
+  box-shadow: inset -6px 3px 0 0 rgb(239 230 210 / 0.8); transform: rotate(-20deg);
+}
+.sky-star { position: absolute; border-radius: 50%; background: #efe6d2; animation: twinkle 5s ease-in-out infinite; }
+.sky-cloud { position: absolute; height: 7px; border-radius: 50%; background: rgb(255 250 235 / 0.4); filter: blur(3px); }
+
+@keyframes twinkle { 50% { opacity: 0.2; } }
+@keyframes sky-in { from { transform: translateY(40%); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes sky-out { from { transform: none; opacity: 1; } to { transform: translateY(-40%); opacity: 0; } }
+@keyframes sky-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes sky-fade-out { from { opacity: 1; } to { opacity: 0; } }
+.sky-on { opacity: 1; }
+.sky-off { opacity: 0; }
+.sky-in { animation: sky-in 4s cubic-bezier(0.45, 0, 0.25, 1) both; }
+.sky-out { animation: sky-out 4s cubic-bezier(0.45, 0, 0.25, 1) both; }
+
+/* Where the day sky is bright (the top of the screen), labels turn to dark ink. */
+.sky-ink { transition: color 2s ease-in-out; }
+body[data-phase="day"] .sky-ink { color: #5a2e0c; }
+/* Coloured words lower down (a team name) get a dark backing by day, so the amber sky can't swallow them. */
+body[data-phase="day"] .sky-pill { background: rgb(13 10 11 / 0.85); border-radius: 9999px; padding: 0.15rem 0.85rem; }
 
 h1, h2, h3 {
   font-family: var(--font-display);
@@ -90,5 +113,7 @@ h1, h2, h3 {
 .rise { animation: rise 320ms ease-out both; }
 
 @media (prefers-reduced-motion: reduce) {
-  .flicker, .rise { animation: none; }
+  .flicker, .rise, .sky-star { animation: none; }
+  .sky-in { animation: sky-fade-in 1.5s ease-in-out both; }
+  .sky-out { animation: sky-fade-out 1.5s ease-in-out both; }
 }

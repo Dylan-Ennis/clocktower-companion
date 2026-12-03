@@ -1,10 +1,10 @@
 import type { Metadata, Viewport } from 'next';
-import { Cinzel, EB_Garamond } from 'next/font/google';
+import { Cinzel_Decorative, Cormorant_Garamond } from 'next/font/google';
 import { ConfirmProvider } from '@/components/ui/Confirm';
 import './globals.css';
 
-const cinzel = Cinzel({ variable: '--font-cinzel', subsets: ['latin'], weight: ['500', '700'] });
-const garamond = EB_Garamond({ variable: '--font-garamond', subsets: ['latin'] });
+const display = Cinzel_Decorative({ variable: '--font-display-face', subsets: ['latin'], weight: ['400', '700'] });
+const body = Cormorant_Garamond({ variable: '--font-body-face', subsets: ['latin'], weight: ['500', '600', '700'] });
 
 export const metadata: Metadata = {
   title: 'Clocktower Companion',
@@ -20,7 +20,7 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: LayoutProps<'/'>) {
   return (
-    <html lang="en" className={`${cinzel.variable} ${garamond.variable} h-full antialiased`}>
+    <html lang="en" className={`${display.variable} ${body.variable} h-full antialiased`}>
       <body className="min-h-dvh"><ConfirmProvider>{children}</ConfirmProvider></body>
     </html>
   );

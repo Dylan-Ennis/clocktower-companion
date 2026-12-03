@@ -79,33 +79,24 @@ export function Title({ children, sub }: { children: ReactNode; sub?: ReactNode 
   );
 }
 
-/** An original emblem: a clock face under a crescent moon. */
+/** The app's mark: a clock tower under a crescent moon, gold and parchment, with a gentle candle flicker. */
 export function Sigil({ size = 96, className }: { size?: number; className?: string }) {
   return (
     <svg width={size} height={size} viewBox="0 0 100 100" aria-hidden className={cx('flicker', className)}>
       <defs>
-        <radialGradient id="sigil-glow" cx="50%" cy="45%" r="55%">
-          <stop offset="0%" stopColor="#c9a227" stopOpacity="0.25" />
+        <radialGradient id="sigil-glow" cx="50%" cy="55%" r="55%">
+          <stop offset="0%" stopColor="#c9a227" stopOpacity="0.22" />
           <stop offset="100%" stopColor="#c9a227" stopOpacity="0" />
         </radialGradient>
       </defs>
-      <circle cx="50" cy="52" r="46" fill="url(#sigil-glow)" />
-      <circle cx="50" cy="56" r="30" fill="none" stroke="#c9a227" strokeWidth="2" />
-      <circle cx="50" cy="56" r="25" fill="none" stroke="#c9a227" strokeOpacity="0.4" strokeWidth="1" />
-      {Array.from({ length: 12 }, (_, i) => {
-        const a = (i * Math.PI) / 6;
-        const r1 = i % 3 === 0 ? 19 : 22;
-        // Rounded so server and browser render identical numbers (avoids a hydration mismatch).
-        const p = (n: number) => Math.round(n * 100) / 100;
-        return (
-          <line key={i} x1={p(50 + Math.sin(a) * r1)} y1={p(56 - Math.cos(a) * r1)} x2={p(50 + Math.sin(a) * 25)} y2={p(56 - Math.cos(a) * 25)}
-            stroke="#c9a227" strokeWidth={i % 3 === 0 ? 2 : 1} strokeLinecap="round" />
-        );
-      })}
-      <line x1="50" y1="56" x2="50" y2="40" stroke="#efe6d2" strokeWidth="2.5" strokeLinecap="round" />
-      <line x1="50" y1="56" x2="61" y2="62" stroke="#efe6d2" strokeWidth="2" strokeLinecap="round" />
-      <circle cx="50" cy="56" r="2.5" fill="#b3261e" />
-      <path d="M56 8 a12 12 0 1 0 12 16 a9 9 0 1 1 -12 -16z" fill="#efe6d2" fillOpacity="0.9" />
+      <circle cx="50" cy="56" r="44" fill="url(#sigil-glow)" />
+      <path d="M60 10 a13 13 0 1 0 13 17 a10 10 0 1 1 -13 -17z" fill="#efe6d2" fillOpacity="0.92" />
+      <path d="M38 92 V44 L50 26 L62 44 V92 Z" fill="none" stroke="#c9a227" strokeWidth="2.5" strokeLinejoin="round" />
+      <circle cx="50" cy="56" r="8" fill="none" stroke="#c9a227" strokeWidth="2" />
+      <path d="M50 56 V51 M50 56 L54 58" stroke="#efe6d2" strokeWidth="1.6" strokeLinecap="round" />
+      <circle cx="50" cy="56" r="1.3" fill="#b3261e" />
+      <path d="M45 92 V80 a5 5 0 0 1 10 0 V92" fill="none" stroke="#c9a227" strokeWidth="2" />
+      <path d="M30 92 H70" stroke="#c9a227" strokeWidth="2.5" strokeLinecap="round" />
     </svg>
   );
 }
