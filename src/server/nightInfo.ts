@@ -25,6 +25,14 @@ const REGISTRATION_NOTE = 'Spy/Recluse registration';
 
 /** Everything the info rules need for one receiver tonight, built from the live grimoire. */
 export async function loadInfoContext(tx: Db, gameId: string, phase: string, receiverSeatId: string): Promise<InfoContext> {
+  return (await loadInfoGrimoire(tx, gameId, phase))(receiverSeatId);
+}
+
+/**
+ * The grimoire every receiver's info is checked against tonight, read once. Returns the context for
+ * one receiver; nothing is read again, so use it only while the grimoire can't change (one request).
+ */
+export async function loadInfoGrimoire(tx: Db, gameId: string, phase: string): Promise<(receiverSeatId: string) => InfoContext> {
   const { rows: seatRows } = await tx.query<{
     id: string; seat_number: number; display_name: string; current_character_id: string; is_alive: boolean;
     drunk_shown_character_id: string | null; player_id: string; current_alignment: 'good' | 'evil' | null;
@@ -35,22 +43,25 @@ export async function loadInfoContext(tx: Db, gameId: string, phase: string, rec
     [gameId],
   );
   const seatOfPlayer = new Map(seatRows.map(s => [s.player_id, s.id]));
-  const receiver = seatRows.find(s => s.id === receiverSeatId);
 
   const { rows: [setup] } = await tx.query<{
     red_herring_player_id: string | null; demon_bluff_1: string | null; demon_bluff_2: string | null; demon_bluff_3: string | null;
   }>('select red_herring_player_id, demon_bluff_1, demon_bluff_2, demon_bluff_3 from game_setup where game_id = $1', [gameId]);
 
-  // The receiver's own choice tonight, under the character they act as.
-  const { rows: [dusk] } = await tx.query<{ acting_character_id: string }>(
-    `select acting_character_id from night_prompts where game_id = $1 and phase = $2 and seat_id = $3 and kind = 'dusk'`,
-    [gameId, phase, receiverSeatId]);
-  let picks: string[] = [];
-  if (receiver && dusk) {
-    const { rows: [a] } = await tx.query<{ target_1_id: string | null; target_2_id: string | null }>(
-      `select target_1_id, target_2_id from night_actions where game_id = $1 and phase = $2 and player_id = $3 and character_id_used = $4`,
-      [gameId, phase, receiver.player_id, dusk.acting_character_id]);
-    picks = a ? [a.target_1_id, a.target_2_id].filter((t): t is string => !!t).map(t => seatOfPlayer.get(t) ?? t) : [];
+  // Each seat's own choice tonight, under the character they act as.
+  const { rows: choices } = await tx.query<{ seat_id: string; target_1_id: string | null; target_2_id: string | null }>(
+    `select np.seat_id, a.target_1_id, a.target_2_id
+     from night_prompts np
+     join seats s on s.id = np.seat_id
+     join night_actions a on a.game_id = np.game_id and a.phase = np.phase and a.player_id = s.player_id
+                         and a.character_id_used = np.acting_character_id
+     where np.game_id = $1 and np.phase = $2 and np.kind = 'dusk'
+     order by a.submitted_at`,
+    [gameId, phase]);
+  const picksOf = new Map<string, string[]>();
+  for (const c of choices) {
+    if (picksOf.has(c.seat_id)) continue;
+    picksOf.set(c.seat_id, [c.target_1_id, c.target_2_id].filter((t): t is string => !!t).map(t => seatOfPlayer.get(t) ?? t));
   }
 
   const night = nightNumber(phase);
@@ -66,20 +77,24 @@ export async function loadInfoContext(tx: Db, gameId: string, phase: string, rec
   const snapshot = await loadSnapshot(tx, gameId, phase);
   const facts = snapshot.length ? (await loadFacts(tx, gameId, phase, snapshot)).facts : null;
 
-  return {
-    seats: seatRows.map(s => ({
-      seatId: s.id, seatNumber: s.seat_number, name: s.display_name, characterId: s.current_character_id,
-      aliveNow: s.is_alive, drunkShownCharacterId: s.drunk_shown_character_id, alignment: s.current_alignment ?? undefined,
-    })),
-    receiverSeatId,
+  const seats = seatRows.map(s => ({
+    seatId: s.id, seatNumber: s.seat_number, name: s.display_name, characterId: s.current_character_id,
+    aliveNow: s.is_alive, drunkShownCharacterId: s.drunk_shown_character_id, alignment: s.current_alignment ?? undefined,
+  }));
+  const shared = {
+    seats,
     redHerringSeatId: setup?.red_herring_player_id ? (seatOfPlayer.get(setup.red_herring_player_id) ?? null) : null,
-    picks,
     executedSeatId: executed ? (seatOfPlayer.get(executed.player_id) ?? null) : null,
     poisonedSeatIds: facts ? Object.keys(facts.poisonedBy) : [],
     protectedSeatId: facts?.protectedSeatId ?? null,
     masterSeatId: facts?.masterSeatId ?? null,
     bluffs: setup ? [setup.demon_bluff_1, setup.demon_bluff_2, setup.demon_bluff_3].filter((b): b is string => !!b) : [],
   };
+  return receiverSeatId => ({
+    ...shared,
+    receiverSeatId,
+    picks: seats.some(s => s.seatId === receiverSeatId) ? (picksOf.get(receiverSeatId) ?? []) : [],
+  });
 }
 
 /** Writes one info row for a player tonight, replacing their unreleased row of the same type. */
@@ -152,8 +167,9 @@ export async function sendTeamInfo(db: Db, gameId: string, step: 'minion_info' |
     const team = step === 'minion_info' ? 'minion' : 'demon';
     const receivers = snapshot.filter(s => s.aliveAtDusk && getCharacter(s.characterId).team === team);
     const demon = snapshot.find(s => getCharacter(s.characterId).team === 'demon');
+    const contextFor = await loadInfoGrimoire(tx, gameId, phase);
     for (const r of receivers) {
-      const ctx = await loadInfoContext(tx, gameId, phase, r.seatId);
+      const ctx = contextFor(r.seatId);
       await writeInfo(tx, {
         gameId, phase, playerId: r.playerId, infoType: step, text: renderInfo(step, { type: step }, ctx), truth: 'n_a', note: null,
         shownPlayer1: step === 'minion_info' ? (demon?.playerId ?? null) : null, shownPlayer2: null, shownCharacter: null, shownNumber: null,
@@ -198,6 +214,7 @@ export async function recheckInfoAtDawn(tx: Db, gameId: string, phase: string): 
      where i.game_id = $1 and i.phase = $2 and i.released_at is null and i.registered_as_note is null
        and i.info_type in ('two_players_one_character', 'number', 'character')`,
     [gameId, phase]);
+  const contextFor = rows.length ? await loadInfoGrimoire(tx, gameId, phase) : null;
   for (const r of rows) {
     const kind = r.acting ? infoKindFor(r.acting) : null;
     if (!kind) continue;
@@ -206,8 +223,7 @@ export async function recheckInfoAtDawn(tx: Db, gameId: string, phase: string): 
       : r.info_type === 'number'
         ? { type: 'number', number: r.shown_number ?? 0 }
         : { type: 'character', characterId: r.shown_character_id ?? '', ...(r.p1 ? { playerSeatId: r.p1 } : {}) };
-    const ctx = await loadInfoContext(tx, gameId, phase, r.seat_id);
-    const check = checkInfo(kind, draft, ctx);
+    const check = checkInfo(kind, draft, contextFor!(r.seat_id));
     // A Spy or Recluse in the answer is the ST's call ("counts as true"); don't overrule it here.
     if (check.involvesRegistration || check.truth === r.truth) continue;
     await tx.query('update info_given set info_is_true = $2 where id = $1', [r.id, check.truth]);

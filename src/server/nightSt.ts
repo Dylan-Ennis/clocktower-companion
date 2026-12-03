@@ -10,7 +10,7 @@ import {
   becameDemonToday, executedToday, loadFacts, loadSnapshot, lockNightGame, nightNumber, requireNight,
   type LoadedAction, type Rings, type SnapshotSeat,
 } from '@/server/night';
-import { loadInfoContext, sentInfoFor, type SentInfo } from '@/server/nightInfo';
+import { loadInfoGrimoire, sentInfoFor, type SentInfo } from '@/server/nightInfo';
 import { isUuid } from '@/server/sql';
 
 export type TriggerState = 'not_triggered' | 'ready' | 'sent' | 'submitted';
@@ -133,8 +133,9 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
   const allSent = [...sentInfo.values()].flat();
   const realSeat = (characterId: string) => snapshot.find(s => s.characterId === characterId)?.seatId ?? null;
 
-  const infoPanel = async (seatId: string, kind: InfoKind): Promise<InfoPanel> => {
-    const ctx = await loadInfoContext(db, gameId, phase, seatId);
+  const contextFor = await loadInfoGrimoire(db, gameId, phase);
+  const infoPanel = (seatId: string, kind: InfoKind): InfoPanel => {
+    const ctx = contextFor(seatId);
     const suggestion = suggestInfo(kind, ctx);
     const mine = (sentInfo.get(seatId) ?? []).filter(i => (kind === 'spy' ? i.infoType === 'grimoire' : !['minion_info', 'demon_info'].includes(i.infoType)));
     return {
@@ -184,7 +185,7 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
           }
         : null,
       trigger,
-      info: infoKind && infoKind !== 'ravenkeeper' ? await infoPanel(step.seatId, infoKind) : null,
+      info: infoKind && infoKind !== 'ravenkeeper' ? infoPanel(step.seatId, infoKind) : null,
       raven: infoKind === 'ravenkeeper'
         ? (() => {
             const answer = (sentInfo.get(step.seatId) ?? []).find(i => i.infoType === 'character');
