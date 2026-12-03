@@ -141,7 +141,13 @@ async function main() {
     assert((await p.call('GET', `/api/games/${gameId}/me`)).data.screen === 'reveal_ready', `${p.name}'s phone lights up at dawn`);
     const card = (await p.call('POST', `/api/games/${gameId}/reveal`)).data.card;
     const isChef = seatOfPhone.get(p) === chefRow.seatId;
-    assert(isChef ? card.kind === 'info' && /pairs? of evil players/.test(card.text) : card.kind === 'nothing', `${p.name} gets ${isChef ? 'their info' : '"Nothing new"'} at dawn`);
+    // The Empath's info wasn't sent by hand: Dawn sends its pre-filled answer.
+    const isEmpath = seatOfPhone.get(p) === n1.data.night.rows.find((r: { actingAs?: string }) => r.actingAs === 'empath').seatId;
+    const expected = isChef ? 'their info' : isEmpath ? 'their pre-filled info' : '"Nothing new"';
+    assert(
+      isChef ? card.kind === 'info' && /pairs? of evil players/.test(card.text)
+        : isEmpath ? card.kind === 'info' && /of your living neighbours/.test(card.text) : card.kind === 'nothing',
+      `${p.name} gets ${expected} at dawn`);
     assert((await p.call('POST', `/api/games/${gameId}/reveal`)).data.card === null, `${p.name}'s dawn card is gone after one look`);
   }
 

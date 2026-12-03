@@ -71,6 +71,9 @@ test('a whole game, start to finish', async ({ browser }) => {
     const card = await reveal(page);
     const own = data.characters.find(c => c.id === ROLES[i])!.name;
     expect(card).toContain(own);
+    // 7 players: the evil team learns each other on the role card itself.
+    if (ROLES[i] === 'poisoner') expect(card).toMatch(/Your Demon is Gus\./);
+    if (ROLES[i] === 'imp') expect(card).toMatch(/Your Minions: Flo\. Three characters not in play: Mayor, Saint, Investigator\./);
     await showsNoCharacter(page, NAMES[i]);
   }
 
@@ -87,12 +90,10 @@ test('a whole game, start to finish', async ({ browser }) => {
   }
   await expect(stPage.getByText('7 / 7 chosen')).toBeVisible();
 
-  // The Storyteller sends the Washerwoman her (pre-filled) info, and the team info.
+  // The Storyteller saves the Washerwoman's (pre-filled) info; Dawn sends the Chef's and Empath's as suggested.
   const night = (await (await st.get(`/api/games/${game.gameId}/st`)).json()).night;
   const ww = night.rows.find((r: { actingAs?: string }) => r.actingAs === 'washerwoman');
   expect((await st.post(`/api/games/${game.gameId}/st/info`, { data: { seatId: ww.seatId, draft: ww.info.suggestion } })).ok()).toBe(true);
-  expect((await st.post(`/api/games/${game.gameId}/st/team-info`, { data: { step: 'minion_info' } })).ok()).toBe(true);
-  expect((await st.post(`/api/games/${game.gameId}/st/team-info`, { data: { step: 'demon_info' } })).ok()).toBe(true);
   // Nothing shows on any phone before dawn.
   for (const [i, page] of phones.entries()) {
     await page.reload();
@@ -106,8 +107,8 @@ test('a whole game, start to finish', async ({ browser }) => {
     await expect(page.getByRole('button', { name: 'Tap to reveal' })).toBeVisible();
     const card = await reveal(page);
     if (NAMES[i] === 'Di') expect(card).toMatch(/One of .+ or .+ is the /);
-    else if (ROLES[i] === 'poisoner') expect(card).toMatch(/Your Demon is Gus\./);
-    else if (ROLES[i] === 'imp') expect(card).toMatch(/Your Minions: Flo\./);
+    else if (ROLES[i] === 'chef') expect(card).toMatch(/pairs? of evil players/);
+    else if (ROLES[i] === 'empath') expect(card).toMatch(/of your living neighbours/);
     else expect(card).toContain('Nothing new for you tonight.');
     await showsNoCharacter(page, NAMES[i]);
   }

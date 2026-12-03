@@ -62,7 +62,7 @@ export function StHome() {
       {newCodes && (
         <Card className="border-gold/60">
           <h2 className="text-lg text-gold">Write these down</h2>
-          <p className="mt-1 text-mist">The group code is for players and stats. The admin code lets you start games on another device. It won&apos;t be shown again.</p>
+          <p className="mt-1 text-mist">Only you need these, not the players. The group code opens the group&apos;s stats; the admin code lets you start games on another device and won&apos;t be shown again.</p>
           <dl className="mt-3 grid gap-2">
             <div><dt className="text-xs uppercase tracking-widest text-mist">Group code</dt><dd className="font-display text-2xl tracking-[0.3em]">{newCodes.groupCode}</dd></div>
             <div><dt className="text-xs uppercase tracking-widest text-mist">Admin code</dt><dd className="break-all font-mono text-sm text-parchment">{newCodes.adminCode}</dd></div>

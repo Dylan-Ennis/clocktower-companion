@@ -59,7 +59,7 @@ describe('endGame', () => {
     const { rows: seats } = await db.query<{ final_character_id: string; final_alignment: string; survived: boolean }>(
       'select final_character_id, final_alignment, survived from seats where id = $1', [id('imp')]);
     expect(seats[0]).toEqual({ final_character_id: 'imp', final_alignment: 'evil', survived: false });
-    for (const s of g.seats) expect(await phoneView(db, s)).toEqual({ screen: 'ended', displayName: s.displayName, winningTeam: 'good' });
+    for (const s of g.seats) expect(await phoneView(db, s)).toEqual({ screen: 'ended', displayName: s.displayName, winningTeam: 'good', nextRoomCode: null });
     expect((await stView(db, g.gameId)).end?.result).toEqual({ team: 'good', reason: 'demon_executed', notes: 'Close one' });
     expect((await errOf(endGame(db, g.gameId, { winningTeam: 'evil', winReason: 'other', notes: null })))?.code).toBe('INVALID_STATE');
   });

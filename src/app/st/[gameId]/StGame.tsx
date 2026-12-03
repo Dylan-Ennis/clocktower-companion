@@ -220,9 +220,11 @@ function SetupPanel({ view, act }: { view: StView; act: (fn: () => Promise<unkno
     change(() => setAssign(Object.fromEntries(r.assignments.map(a => [a.seatId, a.characterId]))));
   }
 
-  /** Saves the setup and starts. An invalid setup is refused with its reasons, and nothing starts. */
+  /**
+   * Saves the setup, asks, then starts. An invalid setup is refused with its reasons before
+   * anyone is asked, and nothing starts.
+   */
   async function start() {
-    if (!(await confirm('Start the game? Every phone will show "Tap to reveal" for its role.', 'Start'))) return;
     await act(async () => {
       await api(`/api/games/${game.id}/st/setup`, {
         method: 'POST',
@@ -233,6 +235,7 @@ function SetupPanel({ view, act }: { view: StView; act: (fn: () => Promise<unkno
           redHerringSeatId: redHerring || null,
         },
       });
+      if (!(await confirm('Start the game? Every phone will show "Tap to reveal" for its role.', 'Start'))) return;
       await api(`/api/games/${game.id}/st/start`, { method: 'POST' });
     });
   }
