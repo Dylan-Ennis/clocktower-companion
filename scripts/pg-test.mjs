@@ -48,7 +48,8 @@ if (command === 'test') {
   start();
   // Ctrl-C stops the server too.
   process.on('SIGINT', () => { stop(flag === '--remove'); process.exit(130); });
-  const r = spawnSync('npx', ['vitest', 'run', ...vitestArgs], { stdio: 'inherit', shell: true, env: { ...process.env, TEST_DATABASE_URL: url } });
+  // --configLoader runner: Vitest 4 can't load vitest.config.ts the default way on Node before 20.19.
+  const r = spawnSync('npx', ['vitest', 'run', '--configLoader', 'runner', ...vitestArgs], { stdio: 'inherit', shell: true, env: { ...process.env, TEST_DATABASE_URL: url } });
   stop(flag === '--remove');
   process.exit(r.status ?? 1);
 } else if (command === 'start') {

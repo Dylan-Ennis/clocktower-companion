@@ -7,10 +7,10 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "vitest run",
+    "test": "vitest run --configLoader runner",
     "test:pg": "node scripts/pg-test.mjs test",
     "e2e": "playwright test",
-    "test:watch": "vitest",
+    "test:watch": "vitest --configLoader runner",
     "seed:gen": "tsx scripts/generate-seed.ts"
   },
   "dependencies": {
@@ -39,6 +39,6 @@
     "tailwindcss": "4.3.3",
     "tsx": "^4.23.15",
     "typescript": "^5",
-    "vitest": "^3.2.7"
+    "vitest": "^4.1.12"
   }
 }
