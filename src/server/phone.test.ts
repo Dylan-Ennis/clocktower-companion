@@ -34,9 +34,9 @@ describe('phoneView', () => {
   it('reveal_ready after start, waiting after the reveal', async () => {
     await setUp();
     await startGame(db, gameId);
-    expect(await phoneView(db, seats[0])).toEqual({ screen: 'reveal_ready', displayName: 'A', life: { dead: false, ghostVoteUsed: false } });
+    expect(await phoneView(db, seats[0])).toEqual({ screen: 'reveal_ready', displayName: 'A', life: { dead: false, ghostVoteUsed: false }, phase: 'N1' });
     await revealNext(db, seats[0]);
-    expect(await phoneView(db, seats[0])).toEqual({ screen: 'waiting', displayName: 'A', life: { dead: false, ghostVoteUsed: false } });
+    expect(await phoneView(db, seats[0])).toEqual({ screen: 'waiting', displayName: 'A', life: { dead: false, ghostVoteUsed: false }, phase: 'N1' });
   });
   it('never contains any character id or name', async () => {
     await setUp();
@@ -130,5 +130,16 @@ describe('the finished game points to the next one', () => {
       'select group_id, room_code, storyteller_player_id as st from games where id = $1', [gameId]);
     await createGame(db, { groupId: g.group_id, scriptId: 'trouble-brewing', playerCount: 7, storyteller: { playerId: g.st }, isPractice: false, previousGameId: gameId });
     expect(await phoneView(db, seats[0])).toMatchObject({ screen: 'ended', nextRoomCode: g.room_code });
+  });
+});
+
+describe('the phase on every phone', () => {
+  it('is the same public phase on every phone: night 1, then day 1', async () => {
+    await setUp();
+    await startGame(db, gameId);
+    for (const s of seats) await revealNext(db, s);
+    expect(new Set(await Promise.all(seats.map(async s => (await phoneView(db, s) as { phase?: string }).phase)))).toEqual(new Set(['N1']));
+    await db.query(`update games set current_phase = 'D1' where id = $1`, [gameId]);
+    expect(await phoneView(db, seats[0])).toMatchObject({ screen: 'waiting', phase: 'D1' });
   });
 });

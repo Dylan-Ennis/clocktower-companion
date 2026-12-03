@@ -7,6 +7,7 @@ import { PromptPicker, type PromptView } from '@/components/phone/PromptPicker';
 import { InfoCard, type InfoCardData } from '@/components/phone/InfoCard';
 import { RoleCard, type RevealCard } from '@/components/phone/RoleCard';
 import { SharedScreen } from '@/components/phone/SharedScreen';
+import { phaseKind } from '@/components/phone/phase';
 import { Card, ErrorText, Sigil } from '@/components/ui';
 import { api, ApiError } from '@/lib/client/api';
 import { useDoorbell } from '@/lib/client/useDoorbell';
@@ -14,9 +15,9 @@ import { useDoorbell } from '@/lib/client/useDoorbell';
 type Life = { dead: boolean; ghostVoteUsed: boolean };
 type PhoneView = { channelKey: string } & (
   | { screen: 'lobby'; displayName: string; seatNumber: number }
-  | { screen: 'reveal_ready'; displayName: string; life: Life }
-  | { screen: 'prompt_ready'; displayName: string; life: Life }
-  | { screen: 'waiting'; displayName: string; life: Life }
+  | { screen: 'reveal_ready'; displayName: string; life: Life; phase: string | null }
+  | { screen: 'prompt_ready'; displayName: string; life: Life; phase: string | null }
+  | { screen: 'waiting'; displayName: string; life: Life; phase: string | null }
   | { screen: 'ended'; displayName: string; winningTeam: 'good' | 'evil'; nextRoomCode: string | null }
 );
 
@@ -31,6 +32,15 @@ export function PlayerPhone() {
   const [notSeated, setNotSeated] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+
+  // Night or day behind every screen (cards and prompts too); public, so the same on every phone.
+  const phase = view && 'phase' in view ? view.phase : null;
+  useEffect(() => {
+    const kind = phaseKind(phase);
+    if (kind) document.body.dataset.phase = kind;
+    else delete document.body.dataset.phase;
+    return () => { delete document.body.dataset.phase; };
+  }, [phase]);
 
   // Only the newest /me answer counts: an older poll landing late is dropped.
   const latest = useRef(0);
@@ -195,6 +205,7 @@ export function PlayerPhone() {
   return (
     <>
       <SharedScreen
+        phase={view.phase}
         life={view.life}
         name={view.displayName}
         onReveal={view.screen === 'reveal_ready' ? reveal : view.screen === 'prompt_ready' ? showPrompt : undefined}

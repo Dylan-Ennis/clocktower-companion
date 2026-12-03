@@ -27,7 +27,7 @@ describe('phoneView with night prompts', () => {
     expect((await phoneView(db, g.seatOf('empath'))).screen).toBe('waiting');
     expect(await openPrompt(db, g.seatOf('empath'))).toBeNull();
     await openNight(db, g.gameId);
-    expect(await phoneView(db, g.seatOf('empath'))).toEqual({ screen: 'prompt_ready', displayName: 'P1', life: { dead: false, ghostVoteUsed: false } });
+    expect(await phoneView(db, g.seatOf('empath'))).toEqual({ screen: 'prompt_ready', displayName: 'P1', life: { dead: false, ghostVoteUsed: false }, phase: 'N1' });
   });
 
   it('shows an unseen role card before the prompt', async () => {

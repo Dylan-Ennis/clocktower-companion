@@ -40,6 +40,27 @@ body {
   line-height: 1.55;
 }
 
+/* Phones show the phase: a moonlit night, a warm day. Public, so the same on every phone. */
+body[data-phase="night"] {
+  background-color: #070b18;
+  background-image:
+    radial-gradient(circle 120px at 82% 8%, rgb(220 228 255 / 0.18), transparent 70%),
+    radial-gradient(ellipse 90% 60% at 50% -10%, rgb(40 60 130 / 0.45), transparent 70%),
+    radial-gradient(1px 1px at 12% 18%, rgb(239 230 210 / 0.7), transparent),
+    radial-gradient(1px 1px at 78% 22%, rgb(239 230 210 / 0.6), transparent),
+    radial-gradient(1px 1px at 63% 31%, rgb(239 230 210 / 0.5), transparent),
+    radial-gradient(1px 1px at 28% 44%, rgb(239 230 210 / 0.45), transparent),
+    radial-gradient(1px 1px at 91% 52%, rgb(239 230 210 / 0.5), transparent),
+    radial-gradient(1px 1px at 40% 12%, rgb(239 230 210 / 0.55), transparent);
+}
+body[data-phase="day"] {
+  background-color: #2a1c10;
+  background-image:
+    radial-gradient(circle 160px at 50% -4%, rgb(255 205 110 / 0.55), transparent 75%),
+    radial-gradient(ellipse 110% 70% at 50% -10%, rgb(214 140 50 / 0.45), transparent 75%),
+    radial-gradient(ellipse 90% 50% at 50% 110%, rgb(201 162 39 / 0.12), transparent 70%);
+}
+
 h1, h2, h3 {
   font-family: var(--font-display);
   letter-spacing: 0.04em;

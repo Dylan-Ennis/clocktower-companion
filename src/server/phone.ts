@@ -12,9 +12,9 @@ export type Life = { dead: boolean; ghostVoteUsed: boolean };
 
 export type PhoneView =
   | { screen: 'lobby'; displayName: string; seatNumber: number }
-  | { screen: 'reveal_ready'; displayName: string; life: Life }
-  | { screen: 'prompt_ready'; displayName: string; life: Life }
-  | { screen: 'waiting'; displayName: string; life: Life }
+  | { screen: 'reveal_ready'; displayName: string; life: Life; phase: string | null }
+  | { screen: 'prompt_ready'; displayName: string; life: Life; phase: string | null }
+  | { screen: 'waiting'; displayName: string; life: Life; phase: string | null }
   | {
       screen: 'ended'; displayName: string; winningTeam: 'good' | 'evil';
       /** Set once the Storyteller has made the next game with the same code. */
@@ -42,15 +42,17 @@ export async function phoneView(db: Db, seat: SeatRow): Promise<PhoneView> {
     return { screen: 'ended', displayName: seat.displayName, winningTeam: game.winning_team ?? 'good', nextRoomCode: next?.room_code ?? null };
   }
   const life = await lifeOf(db, seat, game.current_phase);
+  // The phase is public (everyone at the table knows it), so every phone shows it the same way.
+  const phase = game.current_phase;
   const { rows } = await db.query(
     `select 1 from info_given
      where game_id = $1 and player_id = $2 and released_at is not null and viewed_at is null limit 1`,
     [seat.gameId, seat.playerId],
   );
-  if (rows.length) return { screen: 'reveal_ready', displayName: seat.displayName, life };
+  if (rows.length) return { screen: 'reveal_ready', displayName: seat.displayName, life, phase };
   // A prompt waits behind the same "Tap to reveal" card, so an unattended phone never shows it.
-  if (await hasOpenPrompt(db, seat)) return { screen: 'prompt_ready', displayName: seat.displayName, life };
-  return { screen: 'waiting', displayName: seat.displayName, life };
+  if (await hasOpenPrompt(db, seat)) return { screen: 'prompt_ready', displayName: seat.displayName, life, phase };
+  return { screen: 'waiting', displayName: seat.displayName, life, phase };
 }
 
 /**
