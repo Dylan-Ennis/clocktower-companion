@@ -9,6 +9,7 @@ import { api, ApiError, storage } from '@/lib/client/api';
 import { useDoorbell } from '@/lib/client/useDoorbell';
 import { DayPanel } from './DayPanel';
 import { EndGamePanel } from './EndGamePanel';
+import { showsWhoSawRole } from './grimoire';
 import { NightPanel } from './NightPanel';
 import { SeatOrder } from './SeatOrder';
 import type { StCharacter, StSeat, StView } from './types';
@@ -311,42 +312,54 @@ function Grimoire({ view, act }: { view: StView; act: (fn: () => Promise<unknown
   const confirm = useConfirm();
   const byId = new Map(view.characters.map(c => [c.id, c]));
   const revealed = view.seats.filter(s => s.revealedRole).length;
+  // Who has seen their role matters only while roles are handed out (night 1).
+  const showSeen = showsWhoSawRole(view.game.status, view.game.currentPhase);
+  const chip = 'min-h-11 rounded-full border border-gold/25 px-3 text-sm text-mist hover:border-gold/60 hover:text-parchment';
   return (
     <Card>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="text-lg">Grimoire</h2>
-        <p className="text-mist">{revealed} / {view.seats.length} have seen their role</p>
+        {showSeen && (
+          <p className={revealed === view.seats.length ? 'text-mist' : 'text-ember'}>{revealed} / {view.seats.length} have seen their role</p>
+        )}
       </div>
       <ul className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
         {view.seats.map((s: StSeat) => {
           const c = s.currentCharacterId ? byId.get(s.currentCharacterId) : undefined;
           const shown = s.drunkShownCharacterId ? byId.get(s.drunkShownCharacterId) : undefined;
           return (
-            <li key={s.id} className="rounded-xl border border-gold/20 bg-dusk/50 p-3">
-              <div className="flex items-baseline justify-between gap-2">
-                <span className="truncate text-lg">
-                  <span className="mr-2 font-display text-gold">{s.seatNumber}</span>
-                  <span className={s.isAlive ? '' : 'text-mist line-through decoration-blood-bright/70'}>{s.displayName}</span>
-                  {!s.isAlive && <span className="ml-2 text-sm text-blood-bright">† dead</span>}
+            <li key={s.id} className={`rounded-xl border p-3 ${s.isAlive ? 'border-gold/20 bg-dusk/50' : 'border-mist/15 bg-ink/40'}`}>
+              <div className="flex items-center justify-between gap-2">
+                <span className="flex min-w-0 items-baseline gap-2 text-lg">
+                  <span className="font-display text-gold">{s.seatNumber}</span>
+                  <span className={`truncate ${s.isAlive ? '' : 'text-mist line-through decoration-blood-bright/70'}`}>{s.displayName}</span>
                 </span>
-                <span className={`text-sm ${s.revealedRole ? 'text-mist' : 'text-ember'}`}>{s.revealedRole ? 'seen' : 'not seen'}</span>
+                {!s.isAlive ? (
+                  <span className="shrink-0 rounded-full bg-blood/30 px-2 text-sm text-blood-bright">† dead</span>
+                ) : showSeen && (
+                  <span className={`shrink-0 rounded-full px-2 text-sm ${s.revealedRole ? 'bg-dusk text-mist' : 'bg-ember/20 text-ember'}`}>
+                    {s.revealedRole ? '✓ seen' : 'not seen'}
+                  </span>
+                )}
               </div>
-              <p className={`font-display ${c ? teamStyle[c.team] : ''}`}>
-                {c?.name ?? '—'}{shown && <span className="text-sm text-mist"> (thinks {shown.name})</span>}
+              <p className="mt-1">
+                <span className={`font-display ${c ? teamStyle[c.team] : ''}`}>{c?.name ?? '—'}</span>
+                {c && <span className="ml-2 text-sm text-mist">{teamLabel[c.team]}</span>}
+                {shown && <span className="block text-sm text-mist">(thinks {shown.name})</span>}
               </p>
-              {view.game.status === 'in_progress' && <div className="mt-1 flex flex-wrap gap-x-4">
+              {view.game.status === 'in_progress' && <div className="mt-2 flex flex-wrap gap-2">
                 {!s.isAlive && (
-                  <button className="min-h-12 text-sm text-mist underline-offset-4 hover:text-parchment hover:underline"
+                  <button className={chip}
                     onClick={() => act(() => api(`/api/games/${view.game.id}/st/ghost-vote`, { method: 'POST', body: { seatId: s.id, used: !s.ghostVoteUsed } }))}>
                     Ghost vote: {s.ghostVoteUsed ? 'used' : 'ready'}
                   </button>
                 )}
-                <button className="min-h-12 text-sm text-mist underline-offset-4 hover:text-parchment hover:underline"
+                <button className={chip}
                   onClick={() => act(() => api(`/api/games/${view.game.id}/st/resend-role`, { method: 'POST', body: { seatId: s.id } }))}>
                   Re-send role
                 </button>
                 {s.released ? <span className="self-center text-sm text-ember">seat released</span> : (
-                  <button className="min-h-12 text-sm text-mist underline-offset-4 hover:text-parchment hover:underline"
+                  <button className={chip}
                     onClick={async () => {
                       if (await confirm(`Release ${s.displayName}'s seat? They rejoin with the room code from any phone.`)) {
                         act(() => api(`/api/games/${view.game.id}/st/seats?seatId=${s.id}`, { method: 'DELETE' }));

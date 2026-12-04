@@ -56,7 +56,7 @@ body {
   background-color: #070b18;
   background-image:
     radial-gradient(ellipse 90% 55% at 50% -10%, rgb(40 60 130 / 0.45), transparent 70%),
-    radial-gradient(ellipse 120% 22% at 50% 78%, rgb(139 26 26 / 0.2), transparent 70%);
+    radial-gradient(ellipse 130% 28% at 50% 104%, rgb(139 26 26 / 0.24), transparent 70%);
 }
 .sky-day {
   background-image:

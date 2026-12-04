@@ -171,11 +171,11 @@ export function PlayerPhone() {
             <Sigil size={130} />
             <h1 className="mt-6 text-2xl">You&apos;re in the circle</h1>
             <p className="mt-2 text-mist">Seat {view.seatNumber} · waiting for the Storyteller to begin.</p>
-          </div>
-          <div className="w-full">
+            <p className="mt-6 max-w-xs text-sm text-mist">Keep this page open. Your role appears here when the game starts.</p>
             <ErrorText>{error}</ErrorText>
-            <p className="text-sm text-mist">Keep this page open. Your role appears here when the game starts.</p>
           </div>
+          {/* Nothing at the bottom: an empty block of the same height keeps the logo where the other screens have it. */}
+          <div className="min-h-16" aria-hidden />
         </div>
       );
     }
