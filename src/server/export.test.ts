@@ -53,7 +53,7 @@ describe('exportGroup (Review Focus 1)', () => {
     expect(Object.keys(files).sort()).toEqual([
       'characters.csv', 'day_abilities.csv', 'deaths.csv', 'events.csv', 'game_setup.csv', 'games.csv', 'groups.csv', 'info_given.csv',
       'night_actions.csv', 'night_prompts.csv', 'nominations.csv', 'phases.csv', 'players.csv', 'role_changes.csv', 'script_characters.csv', 'scripts.csv',
-      'seats.csv', 'status_effects.csv', 'suspicion_picks.csv', 'votes.csv', 'README.txt',
+      'seats.csv', 'status_effects.csv', 'suspicion_picks.csv', 'votes.csv', 'README.txt', 'player_games.csv',
     ].sort());
     expect(files['README.txt']).toMatch(/finished games/);
     expect(files['README.txt']).toMatch(/apostrophe/);
@@ -75,6 +75,60 @@ describe('exportGroup (Review Focus 1)', () => {
   });
 });
 
+describe('player_games.csv (one row per player per game, for Tableau)', () => {
+  const COLUMNS = [
+    'game_number', 'game_id', 'ended_at', 'script', 'player_count', 'is_practice', 'winning_team', 'win_reason', 'final_day',
+    'player', 'player_alias', 'seat_number', 'starting_character', 'starting_team', 'starting_alignment',
+    'final_character', 'final_alignment', 'won', 'survived', 'died_in_phase', 'death_cause',
+  ];
+  /** The file as objects, one per row, keyed by column name. */
+  let db: Db;
+  beforeEach(async () => { db = await createTestDb(); });
+  const parse = (text: string) => {
+    const [header, ...rows] = text.trimEnd().split('\r\n').map(l => l.split(','));
+    return { header, rows: rows.map(r => Object.fromEntries(header.map((h, i) => [h, r[i]]))) };
+  };
+
+  it('has a row for each player in each finished game, numbered in the order the games ended', async () => {
+    const first = await startedGame(db, ['chef', 'empath', 'monk', 'poisoner', 'imp'], { isPractice: false });
+    await endGame(db, first.gameId, { winningTeam: 'good', winReason: 'demon_executed', notes: null });
+    const second = await startedGame(db, ['imp', 'chef', 'empath', 'monk', 'poisoner'], { groupId: first.groupId, isPractice: false });
+    await endGame(db, second.gameId, { winningTeam: 'evil', winReason: 'final_two', notes: null });
+    const running = await startedGame(db, ['washerwoman', 'librarian', 'soldier', 'spy', 'imp'], { groupId: first.groupId, names: ['Q', 'R', 'S', 'T', 'U'] });
+
+    const { header, rows } = parse((await exportGroup(db, first.groupId))['player_games.csv']);
+    expect(header).toEqual(COLUMNS);
+    expect(rows).toHaveLength(10);
+    expect(rows.some(r => r.game_id === running.gameId)).toBe(false);
+
+    const p1 = rows.filter(r => r.player === 'P1');
+    expect(p1.map(r => [r.game_number, r.starting_character, r.starting_team, r.winning_team, r.won])).toEqual([
+      ['1', 'Chef', 'townsfolk', 'good', 'true'],
+      ['2', 'Imp', 'demon', 'evil', 'true'],
+    ]);
+    const p5 = rows.filter(r => r.player === 'P5');
+    expect(p5.map(r => [r.game_number, r.starting_character, r.final_alignment, r.won])).toEqual([
+      ['1', 'Imp', 'evil', 'false'],
+      ['2', 'Poisoner', 'evil', 'true'],
+    ]);
+    expect(p1[0]).toMatchObject({ script: 'Trouble Brewing', player_count: '5', is_practice: 'false', win_reason: 'demon_executed', seat_number: '1', survived: 'true' });
+  });
+
+  it('gives each player the same "Player N" alias in every game, so it can be shared without names', async () => {
+    const first = await startedGame(db, ['chef', 'empath', 'monk', 'poisoner', 'imp']);
+    await endGame(db, first.gameId, { winningTeam: 'good', winReason: 'other', notes: null });
+    const second = await startedGame(db, ['imp', 'chef', 'empath', 'monk', 'poisoner'], { groupId: first.groupId });
+    await endGame(db, second.gameId, { winningTeam: 'evil', winReason: 'other', notes: null });
+
+    const { rows } = parse((await exportGroup(db, first.groupId))['player_games.csv']);
+    const aliases = new Map<string, Set<string>>();
+    for (const r of rows) aliases.set(r.player, (aliases.get(r.player) ?? new Set()).add(r.player_alias));
+    for (const [, set] of aliases) expect(set.size).toBe(1);
+    // Numbered in the order people first played (seat 1 of the first game is Player 1); the Storyteller, who never sits, gets none.
+    expect(rows.filter(r => r.game_number === '1').map(r => r.player_alias)).toEqual(['Player 1', 'Player 2', 'Player 3', 'Player 4', 'Player 5']);
+  });
+});
+
 describe('export coverage (review)', () => {
   it('has a file for every table in the database', async () => {
     const db = await createTestDb();
@@ -82,7 +136,8 @@ describe('export coverage (review)', () => {
     const files = await exportGroup(db, groupId);
     const { rows } = await db.query<{ table_name: string }>(
       `select table_name from information_schema.tables where table_schema = 'public' and table_type = 'BASE TABLE'`);
-    expect(Object.keys(files).filter(f => f.endsWith('.csv')).sort()).toEqual(rows.map(r => `${r.table_name}.csv`).sort());
+    // player_games.csv is made from several tables (for Tableau), not a table of its own.
+    expect(Object.keys(files).filter(f => f.endsWith('.csv') && f !== 'player_games.csv').sort()).toEqual(rows.map(r => `${r.table_name}.csv`).sort());
   });
 
   it('never exports a column that looks secret', async () => {

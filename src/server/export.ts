@@ -69,8 +69,51 @@ export async function exportGroup(db: Db, groupId: string): Promise<Record<strin
     const { rows } = await db.query<Record<string, unknown>>(sql, params);
     files[`${table}.csv`] = toCsv(columns, rows);
   }
+  files['player_games.csv'] = await playerGamesCsv(db, groupId);
   files['README.txt'] = EXPORT_README;
   return files;
+}
+
+const PLAYER_GAMES_COLUMNS = [
+  'game_number', 'game_id', 'ended_at', 'script', 'player_count', 'is_practice', 'winning_team', 'win_reason', 'final_day',
+  'player', 'player_alias', 'seat_number', 'starting_character', 'starting_team', 'starting_alignment',
+  'final_character', 'final_alignment', 'won', 'survived', 'died_in_phase', 'death_cause',
+];
+
+/**
+ * One row per player per finished game, already joined, for tools like Tableau that work best
+ * with a single flat table. Games are numbered in the order they ended. Each player also gets a
+ * stable alias ("Player 3"), the same in every game, for sharing results without real names.
+ */
+async function playerGamesCsv(db: Db, groupId: string): Promise<string> {
+  const { rows } = await db.query<Record<string, unknown>>(
+    `with ended as (
+       select g.*, (row_number() over (order by g.ended_at, g.created_at, g.id))::int as game_number
+       from games g where g.group_id = $1 and g.status = 'ended'
+     ), first_seat as (
+       -- Each player's first seat in a finished game: aliases count up in the order people first played.
+       select distinct on (s.player_id) s.player_id, e.game_number, s.seat_number
+       from seats s join ended e on e.id = s.game_id
+       order by s.player_id, e.game_number, s.seat_number
+     ), aliases as (
+       select player_id as id, 'Player ' || row_number() over (order by game_number, seat_number) as alias from first_seat
+     )
+     select e.game_number, e.id as game_id, e.ended_at, sc.name as script, e.player_count, e.is_practice,
+            e.winning_team, e.win_reason, e.final_day,
+            p.display_name as player, a.alias as player_alias, s.seat_number,
+            c0.name as starting_character, c0.team as starting_team, s.starting_alignment,
+            cf.name as final_character, s.final_alignment,
+            (s.final_alignment::text = e.winning_team::text) as won, s.survived, s.died_in_phase, s.death_cause
+     from seats s
+     join ended e on e.id = s.game_id
+     join players p on p.id = s.player_id
+     join aliases a on a.id = p.id
+     join scripts sc on sc.id = e.script_id
+     left join characters c0 on c0.id = s.starting_character_id
+     left join characters cf on cf.id = s.final_character_id
+     order by e.game_number, s.seat_number`,
+    [groupId]);
+  return toCsv(PLAYER_GAMES_COLUMNS, rows);
 }
 
 const EXPORT_README = [
@@ -79,6 +122,12 @@ const EXPORT_README = [
   'One CSV file per database table, for this group only, and only for finished games',
   '(a game still being played is never included). Practice games are included, marked in',
   'games.csv by the is_practice column.',
+  '',
+  'player_games.csv is the easy one to start with (for Tableau, Excel or Python): one row per player',
+  'per finished game, already joined: the game (numbered in the order games ended), the player, their',
+  'starting and final character, team and alignment, and whether they won and survived.',
+  'player_alias ("Player 3") is the same person in every game: use it instead of player to share',
+  'results without real names.',
   '',
   'Format: comma-separated, a header row first, quotes around any cell with a comma, quote',
   'or line break (quotes inside are doubled), empty cells for missing values, times in ISO 8601.',
