@@ -27,7 +27,7 @@ describe('phoneView with night prompts', () => {
     expect((await phoneView(db, g.seatOf('empath'))).screen).toBe('waiting');
     expect(await openPrompt(db, g.seatOf('empath'))).toBeNull();
     await openNight(db, g.gameId);
-    expect(await phoneView(db, g.seatOf('empath'))).toEqual({ screen: 'prompt_ready', displayName: 'P1', life: { dead: false, ghostVoteUsed: false }, phase: 'N1' });
+    expect(await phoneView(db, g.seatOf('empath'))).toMatchObject({ screen: 'prompt_ready', displayName: 'P1', life: { dead: false, ghostVoteUsed: false }, phase: 'N1' });
   });
 
   it('shows an unseen role card before the prompt', async () => {
@@ -169,6 +169,8 @@ describe('a kill confirmed mid-night stays hidden until dawn (Review Focus 1)', 
     expect(rows[0].is_alive).toBe(false);
     const p = await promptOf('empath');
     expect(p.players.find(x => x.seatId === victim.id)?.alive).toBe(true);
-    expect(await phoneView(db, victim)).toEqual(before);
+    // Everything the victim's phone is sent is unchanged, the table included (bar the clock).
+    const still = (v: unknown) => JSON.parse(JSON.stringify(v, (key, value) => (key === 'now' ? undefined : value)));
+    expect(still(await phoneView(db, victim))).toEqual(still(before));
   });
 });

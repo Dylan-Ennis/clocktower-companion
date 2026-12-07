@@ -6,19 +6,23 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { PromptPicker, type PromptView } from '@/components/phone/PromptPicker';
 import { InfoCard, type InfoCardData } from '@/components/phone/InfoCard';
 import { RoleCard, type RevealCard } from '@/components/phone/RoleCard';
+import { NotesSheet } from '@/components/phone/NotesSheet';
 import { SharedScreen } from '@/components/phone/SharedScreen';
+import { TableSheet } from '@/components/phone/TableSheet';
 import { phaseKind } from '@/components/phone/phase';
 import { Sky } from '@/components/sky/Sky';
+import { useCountdown } from '@/components/table/useCountdown';
 import { Card, ErrorText, Sigil } from '@/components/ui';
 import { api, ApiError } from '@/lib/client/api';
+import { clockOffset } from '@/lib/client/countdown';
 import { useDoorbell } from '@/lib/client/useDoorbell';
+import type { TableView } from '@/server/table';
 
 type Life = { dead: boolean; ghostVoteUsed: boolean };
 type PhoneView = { channelKey: string } & (
   | { screen: 'lobby'; displayName: string; seatNumber: number }
-  | { screen: 'reveal_ready'; displayName: string; life: Life; phase: string | null }
-  | { screen: 'prompt_ready'; displayName: string; life: Life; phase: string | null }
-  | { screen: 'waiting'; displayName: string; life: Life; phase: string | null }
+  // `table` is the public table (the one a TV shows); `seatNumber` is this phone's own seat.
+  | { screen: 'reveal_ready' | 'prompt_ready' | 'waiting'; displayName: string; life: Life; phase: string | null; table: TableView; seatNumber: number }
   | { screen: 'ended'; displayName: string; winningTeam: 'good' | 'evil'; nextRoomCode: string | null }
 );
 
@@ -33,6 +37,10 @@ export function PlayerPhone() {
   const [notSeated, setNotSeated] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  // The table or the notes, opened from the waiting screen. Anything private arriving closes it.
+  const [sheet, setSheet] = useState<'table' | 'notes' | null>(null);
+  // The gap to the server's clock, measured as each answer arrives (for the day timer).
+  const [offsetMs, setOffsetMs] = useState(0);
 
   // Night or day behind every screen (cards and prompts too); public, so the same on every phone.
   // Before the game (lobby) and after it, night. Not known until the first answer arrives.
@@ -53,6 +61,8 @@ export function PlayerPhone() {
       const v = await api<PhoneView>(`/api/games/${gameId}/me`);
       if (mine !== latest.current) return;
       setView(v);
+      if ('table' in v) setOffsetMs(clockOffset(v.table.now, Date.now()));
+      if (v.screen !== 'waiting') setSheet(null);
       // Dawn (or the ST) closed the prompt while it was open: put it away.
       // An open prompt stays open while a card arrives; it's put away only when the night closed it.
       if (v.screen === 'waiting' || v.screen === 'ended' || v.screen === 'lobby') setPrompt(null);
@@ -84,6 +94,9 @@ export function PlayerPhone() {
   }, [refresh]);
 
   useDoorbell(view?.channelKey, refresh);
+
+  const table = view && 'table' in view ? view.table : null;
+  const timer = useCountdown(table?.timer?.endsAt, offsetMs);
 
   async function reveal() {
     setBusy(true);
@@ -207,13 +220,21 @@ export function PlayerPhone() {
       );
     }
 
+    const waiting = view.screen === 'waiting';
+    if (waiting && sheet === 'table') return <TableSheet table={view.table} timer={timer} onBack={() => setSheet(null)} />;
+    if (waiting && sheet === 'notes') {
+      return <NotesSheet gameId={gameId} table={view.table} mySeatNumber={view.seatNumber} onBack={() => setSheet(null)} />;
+    }
     return (
       <>
         <SharedScreen
           phase={view.phase}
           life={view.life}
           name={view.displayName}
+          timer={timer}
           onReveal={view.screen === 'reveal_ready' ? reveal : view.screen === 'prompt_ready' ? showPrompt : undefined}
+          onTable={waiting ? () => setSheet('table') : undefined}
+          onNotes={waiting ? () => setSheet('notes') : undefined}
           busy={busy}
         />
         <ErrorText>{error}</ErrorText>

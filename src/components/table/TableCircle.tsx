@@ -91,6 +91,9 @@ export function TableCircle({ seats, shape, pill, centre, className }: {
           const name = shortName(s.name, maxChars);
           const textWidth = [...name].length * fs * 0.5 + (ghost === 'ready' ? fs * 0.9 : 0);
           const nameY = y + r + fs + 3;
+          // A long name beside the edge slides inwards rather than being cut off.
+          const half = textWidth / 2 + 8;
+          const nx = Math.min(f.w - half - 2, Math.max(half + 2, x));
           const hw = r * 0.85;
           return (
             <g key={s.seatNumber} data-seat={s.seatNumber} data-dead={s.dead ? 'true' : 'false'} data-ghost={ghost}>
@@ -110,13 +113,13 @@ export function TableCircle({ seats, shape, pill, centre, className }: {
                   </text>
                 </>
               )}
-              {pill && <rect x={x - textWidth / 2 - 8} y={nameY - fs + 1} width={textWidth + 16} height={fs + 5} rx={(fs + 5) / 2} fill={BACKING} />}
-              <text x={x - (ghost === 'ready' ? fs * 0.45 : 0)} y={nameY} textAnchor="middle" fill={s.dead ? DEAD_RED : PARCHMENT}
+              {pill && <rect x={nx - half} y={nameY - fs + 1} width={textWidth + 16} height={fs + 5} rx={(fs + 5) / 2} fill={BACKING} />}
+              <text x={nx - (ghost === 'ready' ? fs * 0.45 : 0)} y={nameY} textAnchor="middle" fill={s.dead ? DEAD_RED : PARCHMENT}
                 style={{ fontFamily: 'var(--font-body)', fontWeight: 700, fontSize: fs }}>
                 {name}
               </text>
               {ghost === 'ready' && (
-                <g transform={`translate(${x + textWidth / 2 - fs * 0.35},${nameY - fs * 0.32}) scale(${fs / 16})`}>
+                <g transform={`translate(${nx + textWidth / 2 - fs * 0.35},${nameY - fs * 0.32}) scale(${fs / 16})`}>
                   <path d="M-6,7 V-1 A6,6 0 0 1 6,-1 V7 L3,5 L0,7 L-3,5 Z" fill={PARCHMENT} />
                   <circle cx={-2.2} cy={-1} r={1.1} fill="#0d0a0b" />
                   <circle cx={2.2} cy={-1} r={1.1} fill="#0d0a0b" />

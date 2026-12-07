@@ -3,6 +3,8 @@ import { createGroup } from '@/server/groups';
 import { createGame, joinGame, listSeats, type SeatRow } from '@/server/games';
 import { saveSetup, startGame, resendRole } from '@/server/setup';
 import { phoneView, revealNext } from '@/server/phone';
+import { openNight } from '@/server/night';
+import { tableView } from '@/server/table';
 import { charactersForScript } from '@/lib/characters';
 import type { Db } from '@/server/db';
 
@@ -34,9 +36,9 @@ describe('phoneView', () => {
   it('reveal_ready after start, waiting after the reveal', async () => {
     await setUp();
     await startGame(db, gameId);
-    expect(await phoneView(db, seats[0])).toEqual({ screen: 'reveal_ready', displayName: 'A', life: { dead: false, ghostVoteUsed: false }, phase: 'N1' });
+    expect(await phoneView(db, seats[0])).toMatchObject({ screen: 'reveal_ready', displayName: 'A', life: { dead: false, ghostVoteUsed: false }, phase: 'N1' });
     await revealNext(db, seats[0]);
-    expect(await phoneView(db, seats[0])).toEqual({ screen: 'waiting', displayName: 'A', life: { dead: false, ghostVoteUsed: false }, phase: 'N1' });
+    expect(await phoneView(db, seats[0])).toMatchObject({ screen: 'waiting', displayName: 'A', life: { dead: false, ghostVoteUsed: false }, phase: 'N1' });
   });
   it('never contains any character id or name', async () => {
     await setUp();
@@ -161,5 +163,45 @@ describe('the phase on every phone', () => {
     expect(new Set(await Promise.all(seats.map(async s => (await phoneView(db, s) as { phase?: string }).phase)))).toEqual(new Set(['N1']));
     await db.query(`update games set current_phase = 'D1' where id = $1`, [gameId]);
     expect(await phoneView(db, seats[0])).toMatchObject({ screen: 'waiting', phase: 'D1' });
+  });
+});
+
+describe('the table on every phone (Plan 10)', () => {
+  const sameTable = async (seat: SeatRow, screen: string) => {
+    const v = await phoneView(db, seat);
+    expect(v.screen).toBe(screen);
+    // The same as the public table, apart from the clock reading taken when each was built.
+    const mine = { ...(v as { table: Awaited<ReturnType<typeof tableView>> }).table, now: '' };
+    expect(mine).toEqual({ ...(await tableView(db, gameId)), now: '' });
+    expect(v).toMatchObject({ seatNumber: seat.seatNumber });
+    return mine;
+  };
+
+  it('is the public table, the same on every phone, on all three in-game screens', async () => {
+    await setUp();
+    await startGame(db, gameId);
+    // Before the tap, after it, and with a night prompt waiting.
+    await sameTable(seats[0], 'reveal_ready');
+    for (const s of seats) await revealNext(db, s);
+    const a = await sameTable(seats[0], 'waiting');
+    const b = await sameTable(seats[4], 'waiting');
+    expect(a.seats).toEqual(b.seats);
+    expect(a.seats).toHaveLength(7);
+    await openNight(db, gameId);
+    await sameTable(seats[2], 'prompt_ready');
+  });
+
+  it("says which seat is this phone's own", async () => {
+    await setUp();
+    await startGame(db, gameId);
+    expect(await phoneView(db, seats[5])).toMatchObject({ seatNumber: 6 });
+  });
+
+  it('is not sent in the lobby or once the game has ended', async () => {
+    expect(await phoneView(db, seats[0])).not.toHaveProperty('table');
+    await setUp();
+    await startGame(db, gameId);
+    await db.query(`update games set status = 'ended', ended_at = now(), winning_team = 'good' where id = $1`, [gameId]);
+    expect(await phoneView(db, seats[0])).not.toHaveProperty('table');
   });
 });

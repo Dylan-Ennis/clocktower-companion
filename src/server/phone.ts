@@ -2,7 +2,7 @@ import type { Db } from '@/server/db';
 import { getCharacter } from '@/lib/characters';
 import type { SeatRow } from '@/server/games';
 import { hasOpenPrompt } from '@/server/nightPhone';
-import { publiclyAlive } from '@/server/table';
+import { publiclyAlive, tableView, type TableView } from '@/server/table';
 
 /**
  * Everything a player's phone may know, right now. It never carries role or info content:
@@ -11,11 +11,15 @@ import { publiclyAlive } from '@/server/table';
 /** Whether this player is dead, as far as the table knows right now. */
 export type Life = { dead: boolean; ghostVoteUsed: boolean };
 
+/**
+ * What every in-game screen carries. `table` is the public table, the same on every phone (the
+ * one a TV shows); `seatNumber` is this phone's own seat, so its notes can skip it.
+ */
+type InGame = { displayName: string; life: Life; phase: string | null; table: TableView; seatNumber: number };
+
 export type PhoneView =
   | { screen: 'lobby'; displayName: string; seatNumber: number }
-  | { screen: 'reveal_ready'; displayName: string; life: Life; phase: string | null }
-  | { screen: 'prompt_ready'; displayName: string; life: Life; phase: string | null }
-  | { screen: 'waiting'; displayName: string; life: Life; phase: string | null }
+  | ({ screen: 'reveal_ready' | 'prompt_ready' | 'waiting' } & InGame)
   | {
       screen: 'ended'; displayName: string; winningTeam: 'good' | 'evil';
       /** Set once the Storyteller has made the next game with the same code. */
@@ -50,10 +54,11 @@ export async function phoneView(db: Db, seat: SeatRow): Promise<PhoneView> {
      where game_id = $1 and player_id = $2 and released_at is not null and viewed_at is null limit 1`,
     [seat.gameId, seat.playerId],
   );
-  if (rows.length) return { screen: 'reveal_ready', displayName: seat.displayName, life, phase };
+  const inGame: InGame = { displayName: seat.displayName, life, phase, table: await tableView(db, seat.gameId), seatNumber: seat.seatNumber };
+  if (rows.length) return { screen: 'reveal_ready', ...inGame };
   // A prompt waits behind the same "Tap to reveal" card, so an unattended phone never shows it.
-  if (await hasOpenPrompt(db, seat)) return { screen: 'prompt_ready', displayName: seat.displayName, life, phase };
-  return { screen: 'waiting', displayName: seat.displayName, life, phase };
+  if (await hasOpenPrompt(db, seat)) return { screen: 'prompt_ready', ...inGame };
+  return { screen: 'waiting', ...inGame };
 }
 
 /**

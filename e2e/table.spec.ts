@@ -70,6 +70,7 @@ test('the table, the timer and notes', async ({ browser }) => {
 
   // ---------------------------------------------------------------- five phones join
   const phones: Page[] = [];
+  const sent: string[] = [];
   for (const name of NAMES) {
     const page = await (await open()).newPage();
     await page.goto(`/join?code=${game.roomCode}`);
@@ -77,6 +78,8 @@ test('the table, the timer and notes', async ({ browser }) => {
     await page.getByPlaceholder('Type your name').fill(name);
     await page.getByRole('button', { name: /Join as new player/ }).click();
     await expect(page.getByText("You're in the circle")).toBeVisible();
+    // Everything this phone sends, to show later that notes never leave it.
+    page.on('request', r => sent.push(`${r.method()} ${r.url()} ${r.postData() ?? ''}`));
     phones.push(page);
   }
   await expect(tablePage.locator('[data-seat]')).toHaveCount(5);
@@ -135,6 +138,67 @@ test('the table, the timer and notes', async ({ browser }) => {
   expect((await stApi('ghost-vote', { seatId: seatOf('Ann'), used: false })).ok()).toBe(true);
   await expect(seat(1)).toHaveAttribute('data-ghost', 'ready');
   await showsNoCharacter(tablePage, 'the table');
+
+  // ---------------------------------------------------------------- the day timer, on every screen
+  const everyScreen = [...phones, tablePage];
+  expect((await stApi('timer', { action: 'start', minutes: 5 })).ok()).toBe(true);
+  await Promise.all(everyScreen.map(page => expect(page.getByText(/^(5:00|4:5\d)$/)).toBeVisible()));
+  expect((await stApi('timer', { action: 'end' })).ok()).toBe(true);
+  await Promise.all(everyScreen.map(page => expect(page.getByText("Time's up")).toBeVisible()));
+  expect((await stApi('timer', { action: 'clear' })).ok()).toBe(true);
+  await Promise.all(everyScreen.map(page => expect(page.getByText("Time's up")).toHaveCount(0)));
+
+  // ---------------------------------------------------------------- the table on a phone
+  const cy = phones[2];
+  const chip = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
+  await chip(cy, 'Table').click();
+  await expect(cy.locator('[data-seat]')).toHaveCount(5);
+  await expect(cy.locator('[data-seat="1"]')).toHaveAttribute('data-dead', 'true');
+  await expect(cy.locator('[data-seat][data-dead="false"]')).toHaveCount(4);
+  await showsNoCharacter(cy, "a phone's table");
+  await chip(cy, 'Back').click();
+  await expect(cy.getByText('Waiting for the Storyteller…')).toBeVisible();
+
+  // ---------------------------------------------------------------- private notes
+  const NOTE = 'quiet all day zq1x';
+  const FREE = 'ask about the vote zq2x';
+  const LATE = 'changed their story zq3x';
+  await chip(cy, 'Notes').click();
+  await expect(cy.getByText('Only on this phone. Nobody else sees it.')).toBeVisible();
+  // Their own seat has no note.
+  await expect(cy.getByText('(you)')).toBeVisible();
+  await expect(cy.getByLabel('Note on Cy')).toHaveCount(0);
+  await cy.getByLabel('Note on Bo').fill(NOTE);
+  await cy.getByLabel('Other notes').fill(FREE);
+  // Saved as they type: a reload (or a closed tab) loses nothing.
+  await cy.reload();
+  await chip(cy, 'Notes').click();
+  await expect(cy.getByLabel('Note on Bo')).toHaveValue(NOTE);
+  await expect(cy.getByLabel('Other notes')).toHaveValue(FREE);
+  // Nobody else's phone has them.
+  const di = phones[3];
+  await chip(di, 'Notes').click();
+  await expect(di.getByLabel('Note on Bo')).toHaveValue('');
+  await expect(di.getByLabel('Other notes')).toHaveValue('');
+  await chip(di, 'Back').click();
+
+  // Dusk arrives while Notes is open (Review Focus 5): the phone goes straight to the shared card,
+  // and the line just typed is still there afterwards.
+  await cy.getByLabel('Note on Di').fill(LATE);
+  expect((await stApi('dusk')).ok()).toBe(true);
+  await expect(cy.getByRole('button', { name: 'Tap to reveal' })).toBeVisible();
+  await expect(chip(cy, 'Notes')).toHaveCount(0);
+  await expect(chip(cy, 'Table')).toHaveCount(0);
+  await answer(cy, ['Bo']);
+  await chip(cy, 'Notes').click();
+  await expect(cy.getByLabel('Note on Di')).toHaveValue(LATE);
+  await expect(cy.getByLabel('Note on Bo')).toHaveValue(NOTE);
+
+  // Notes never leave the phone: nothing any phone sent carries them.
+  expect(sent.length).toBeGreaterThan(20);
+  for (const marker of ['zq1x', 'zq2x', 'zq3x']) {
+    expect(sent.filter(line => line.includes(marker)), `a phone sent a note (${marker})`).toEqual([]);
+  }
 
   for (const c of contexts) await c.close();
 });
