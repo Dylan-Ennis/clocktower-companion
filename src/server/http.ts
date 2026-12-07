@@ -1,5 +1,6 @@
 import { AppError, httpStatus } from '@/server/errors';
 import type { InfoDraft, RavenPreset } from '@/lib/rules/info';
+import type { TimerAction } from '@/server/timer';
 
 const THIRTY_DAYS = 60 * 60 * 24 * 30;
 
@@ -152,6 +153,18 @@ export function votesInput(v: unknown): { count: number } | { delta: number } | 
     return { delta: d };
   }
   return given[0] === 'count' ? { count: int(o, 'count') } : { yesSeatIds: strArray(o, 'yesSeatIds', 20) };
+}
+/** A change to the day timer (the service checks the numbers' range). */
+export function timerAction(v: unknown): TimerAction {
+  const o = obj(v);
+  const action = oneOf(o, 'action', ['start', 'add', 'end', 'clear'] as const);
+  if (action === 'start') return { action, minutes: int(o, 'minutes') };
+  if (action === 'add') {
+    const seconds = int(o, 'seconds');
+    if (seconds !== 60 && seconds !== -60) throw new AppError('BAD_REQUEST', 'The timer changes by one minute');
+    return { action, seconds };
+  }
+  return { action };
 }
 /** `{ playerId }` or `{ newName }`. */
 export function playerChoice(v: unknown): { playerId: string } | { newName: string } {

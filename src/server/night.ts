@@ -176,6 +176,8 @@ export async function openNight(db: Db, gameId: string): Promise<Rings> {
     } else if (game.current_phase.startsWith('D')) {
       phase = `N${nightNumber(game.current_phase) + 1}`;
       await startPhase(tx, gameId, game.current_phase, phase);
+      // The day is over, and so is its timer.
+      await tx.query('update games set day_timer_ends_at = null where id = $1', [gameId]);
     } else {
       throw new AppError('INVALID_STATE', 'The night has already begun');
     }

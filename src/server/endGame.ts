@@ -53,7 +53,7 @@ export async function endGame(
       'select count(*)::int as alive from seats where game_id = $1 and is_alive', [gameId]);
     await tx.query(
       `update games set status = 'ended', ended_at = now(), winning_team = $2, win_reason = $3, notes = $4,
-                        final_day = $5, final_alive_count = $6
+                        final_day = $5, final_alive_count = $6, day_timer_ends_at = null
        where id = $1`,
       [gameId, input.winningTeam, input.winReason, input.notes, final_day, alive]);
     await tx.query(
