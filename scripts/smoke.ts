@@ -43,6 +43,11 @@ async function main() {
   const game = await st.call('POST', '/api/games', { groupCode: group.data.groupCode, playerCount: 5, storyteller: { newName: 'Storyteller' }, isPractice: true });
   assert(game.status === 201, 'game created');
   const { gameId, roomCode } = game.data;
+  // A game for 3 is allowed (as practice); 2 is not. This lobby is left behind, unused.
+  const small = await st.call('POST', '/api/games', { groupCode: group.data.groupCode, playerCount: 3, storyteller: { newName: 'Small Game Storyteller' }, isPractice: false });
+  assert(small.status === 201, 'a 3-player game can be made');
+  const tooSmall = await st.call('POST', '/api/games', { groupCode: group.data.groupCode, playerCount: 2, storyteller: { newName: 'Nobody' }, isPractice: true });
+  assert(tooSmall.status === 400, 'a 2-player game is refused');
 
   const outsider = new Phone('stranger');
   assert((await outsider.call('GET', `/api/games/${gameId}/st`)).status === 403, 'a stranger cannot open the grimoire');
@@ -78,6 +83,14 @@ async function main() {
   const assignments = seatIds.map((seatId: string, i: number) => ({ seatId, characterId: ['chef', 'empath', 'monk', 'poisoner', 'imp'][i] }));
   assert((await st.call('POST', `/api/games/${gameId}/st/setup`, { assignments, bluffs: [], drunkShownCharacterId: null, redHerringSeatId: null })).status === 200, 'setup saved');
   assert((await st.call('POST', `/api/games/${gameId}/st/start`)).status === 200, 'game started');
+
+  // The table screen is public: anyone with the room code, no cookie, and never a character.
+  const tv = new Phone('TV');
+  const table = await tv.call('GET', `/api/rooms/${roomCode}/table`);
+  assert(table.status === 200 && table.data.seats.length === 5, 'the table screen shows the 5 seats');
+  const drawn = ['chef', 'empath', 'monk', 'poisoner', 'imp'];
+  assert(!drawn.some(id => JSON.stringify(table.data).toLowerCase().includes(id)) && !leaksCharacter(table.data), 'the table screen carries no character');
+  assert((await st.call('POST', `/api/games/${gameId}/st/timer`, { action: 'start', minutes: 1 })).status === 409, 'the day timer cannot start at night');
 
   for (const p of phones) {
     const me = await p.call('GET', `/api/games/${gameId}/me`);
@@ -137,6 +150,11 @@ async function main() {
     assert((await p.call('GET', `/api/games/${gameId}/me`)).data.screen === 'waiting', `${p.name}'s phone shows nothing before dawn`);
   }
   assert((await st.call('POST', `/api/games/${gameId}/st/dawn`)).status === 200, 'Dawn ends night 1');
+  assert((await st.call('POST', `/api/games/${gameId}/st/timer`, { action: 'start', minutes: 1 })).status === 200, 'the Storyteller starts the day timer');
+  const timed = await tv.call('GET', `/api/rooms/${roomCode}/table`);
+  assert(typeof timed.data.timer?.endsAt === 'string' && Date.parse(timed.data.timer.endsAt) > Date.parse(timed.data.now), 'the table screen shows when the timer ends');
+  assert((await st.call('POST', `/api/games/${gameId}/st/timer`, { action: 'clear' })).status === 200, 'the Storyteller hides the timer');
+  assert((await tv.call('GET', `/api/rooms/${roomCode}/table`)).data.timer === null, 'the timer is gone from the table screen');
   for (const p of phones) {
     assert((await p.call('GET', `/api/games/${gameId}/me`)).data.screen === 'reveal_ready', `${p.name}'s phone lights up at dawn`);
     const card = (await p.call('POST', `/api/games/${gameId}/reveal`)).data.card;

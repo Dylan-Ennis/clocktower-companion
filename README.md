@@ -9,7 +9,7 @@ The Storyteller always makes the calls. The app carries information privately an
 ## What works today
 
 - **Groups:** a Storyteller creates a group (a friend circle) once. Names, games and stats belong to the group.
-- **Games:** create a Trouble Brewing game for 5 to 15 players and get a four-letter room code. Players only ever need the room code; the group code and admin code are for the Storyteller and stay tucked under "Group details".
+- **Games:** create a Trouble Brewing game for 3 to 15 players and get a four-letter room code. The official game starts at 5; a game for 3 or 4 is always saved as a practice game (left out of the stats), the draw deals Townsfolk and the Demon, and the only team rule is exactly one Demon. Players only ever need the room code; the group code and admin code are for the Storyteller and stay tucked under "Group details".
 - **Joining:** players open `/join`, enter the code, and pick their name from the group's list or add a new one. Names are unique within a group, ignoring case and extra spaces. A phone remembers who it belongs to, and nothing else.
 - **Seating:** the Storyteller drags players into clockwise order. A seat can be released if a phone dies, and the player rejoins from any device.
 - **Setup:** "Draw from the bag" suggests a legal set of characters, including the Baron's extra Outsiders. The Storyteller can override anything: the Drunk's fake Townsfolk, the three Demon bluffs and the Fortune Teller's red herring. One "Start the game" button saves the setup and starts; an invalid setup is refused first, with plain-English reasons.
@@ -23,7 +23,10 @@ The Storyteller always makes the calls. The app carries information privately an
 - **Dawn release:** at Dawn every phone shows the same "Tap to reveal" card at the same moment: the player's info, "Nothing new for you tonight", or (after the Imp passes the Demon on) their new role. Each card shows once.
 - **The Ravenkeeper:** the Storyteller sets the answer in advance: correct info, or a fake, with separate answers for the Spy, the Recluse and the real holder of the fake. A killed Ravenkeeper picks during the night and sees the answer on their Dawn card.
 
-- **The day log:** the Storyteller logs nominations and the vote count (or every vote, with ghost votes), and the app works out the votes needed and who is on the block. Executions, Slayer shots and the Virgin are a tap each, with the result pre-filled (including the Scarlet Woman taking over), and any death can be undone the same day. The Slayer box only appears while a living Slayer (or a Drunk who thinks they are one) still has their shot; a bluffed shot does nothing, so there's nothing to log.
+- **The day log:** the Storyteller logs nominations and the vote count (or every vote, with ghost votes), and the app works out the votes needed and who is on the block. Executions, Slayer shots and the Virgin are a tap each, with the result pre-filled (including the Scarlet Woman taking over), and any death can be undone the same day. On the grimoire, **Mark dead** on a living player covers anything else, including a Demon kill the Storyteller forgot to confirm last night (it's recorded as the Demon's kill, under the current day), and **Undo death** takes it back. The Slayer box only appears while a living Slayer (or a Drunk who thinks they are one) still has their shot; a bluffed shot does nothing, so there's nothing to log.
+- **The table screen:** `/table/<room code>` is a page for a TV or shared screen (the link is on the Storyteller's screen). It shows the seats around the table, a headstone and a red name for each dead player, a small ghost while their ghost vote is still ready, and the day timer. It never shows a character, needs no sign-in, and by night it keeps showing the table as it stood at dusk, so a kill appears at Dawn and not before.
+- **The day timer:** by day the Storyteller picks the minutes and starts a timer, then adds or cuts a minute, ends it early or hides it. Every phone and the table screen count down to the same moment. The server holds the end time, so it keeps running if the Storyteller's device sleeps. It never makes a sound.
+- **Notes and the table on the phone:** while waiting, a phone has two small buttons. **Table** shows the same picture as the TV. **Notes** is the player's own: a line for each other player and a box for anything else, kept only on that phone and never sent anywhere. Dusk or Dawn closes either one, and the notes are still there afterwards.
 - **The end of the game:** the app suggests when a team has won (the Demon executed or shot, the Saint executed, the final two, with a hint for the Mayor) and the Storyteller confirms. Every phone then shows who won. Dead players' phones show that they're dead and whether their ghost vote is used. **New game** takes the Storyteller back to the create screen with the same group and room code (the player count can change), and the finished phones show "Join the next game".
 - **Confirmations:** hard-to-undo steps (start, dusk, dawn, executions, ending the game, merging players) ask in an in-page box; easy undos don't ask at all.
 
@@ -36,7 +39,7 @@ The Storyteller always makes the calls. The app carries information privately an
 - **Merging players:** a Storyteller with the admin code can merge two names for the same person; their games move to the name kept.
 - **CSV export:** "Download all data (CSV)" gives every table for the group's finished games as CSV files in a zip, for Excel or Python. It also has `player_games.csv`, one row per player per game already joined (game, player, character, team, won, survived), which is the easiest file for Tableau; its `player_alias` column ("Player 3") lets you share results without real names. Secret columns (seat tokens, codes, channel names) are left out. Text that starts with `=`, `+`, `-`, `@`, a tab or a carriage return gets a leading `'` so spreadsheets don't treat it as a formula; strip it in Python if you need the raw text. The files are UTF-8: in Excel, use Data → From Text/CSV (not double-click) so accented names show correctly.
 
-A full Trouble Brewing game for 5 to 15 players runs start to finish with phones only. Next: deploying it (below) and playing a real game. See [the design](docs/superpowers/specs/2026-12-01-clocktower-companion-design.md) and [plans](docs/superpowers/plans).
+A full Trouble Brewing game for 3 to 15 players (3 and 4 as practice sizes) runs start to finish with phones only. Next: deploying it (below) and playing a real game. See [the design](docs/superpowers/specs/2026-12-01-clocktower-companion-design.md) and [plans](docs/superpowers/plans).
 
 ## How privacy is enforced
 
@@ -56,7 +59,7 @@ Next.js 16 (App Router) · TypeScript · Tailwind CSS 4 · Postgres (Supabase) v
 src/lib/        pure game rules (night order, prompts, setup, draw) and character data
 src/server/     server-only services: db, games, setup, phone view, auth, http helpers
 src/app/api/    thin route handlers
-src/app/        pages (player: /join, /play/[id]; Storyteller: /st, /st/[id])
+src/app/        pages (player: /join, /play/[id]; Storyteller: /st, /st/[id]; shared screen: /table, /table/[room code])
 supabase/       SQL migrations (schema + generated Trouble Brewing seed)
 ```
 
@@ -112,9 +115,9 @@ On Vercel each copy of the app keeps at most 3 database connections; Supabase's 
 
 | Command | What it checks |
 |---|---|
-| `npm test` | The whole suite (377 tests) on an in-memory Postgres (PGlite). |
+| `npm test` | The whole suite (471 tests) on an in-memory Postgres (PGlite). |
 | `npm run test:pg` | The same suite on a real PostgreSQL server, so the "two phones at once" tests really run at once. Uses a throwaway local server on port 55432, made from the PostgreSQL binaries already installed (set `PG_BIN` if they're not in the default place). Add `-- --remove` to delete its folder afterwards. |
-| `npm run e2e` | One full game in real browsers (Playwright): a Storyteller and seven phones, checking no phone ever shows a character outside its own reveal. Needs `npx playwright install chromium` once. |
+| `npm run e2e` | Real browsers (Playwright). One full game with a Storyteller and seven phones, checking no phone ever shows a character outside its own reveal; and a second game with five phones and a TV, checking the table screen, the day timer and notes. Needs `npx playwright install chromium` once. |
 | `npx tsx scripts/smoke.ts [url]` | A full game over HTTP against a running server (defaults to `http://localhost:3000`). |
 
 ## Scripts
