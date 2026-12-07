@@ -9,11 +9,11 @@ export async function POST(req: Request, ctx: { params: Promise<{ gameId: string
     const { gameId } = await ctx.params;
     const db = await getDb();
     await requireStoryteller(db, req, gameId);
-    const { seatId, scarletWomanTakesOver } = await readJson(req, v => {
+    const { seatId, scarletWomanTakesOver, demonKill } = await readJson(req, v => {
       const o = obj(v);
-      return { seatId: str(o, 'seatId', 64), scarletWomanTakesOver: bool(o, 'scarletWomanTakesOver') };
+      return { seatId: str(o, 'seatId', 64), scarletWomanTakesOver: bool(o, 'scarletWomanTakesOver'), demonKill: bool(o, 'demonKill') };
     });
-    const r = await markDeath(db, gameId, seatId, { scarletWomanTakesOver });
+    const r = await markDeath(db, gameId, seatId, { scarletWomanTakesOver, demonKill });
     await ring(r.ring);
     return json({ ok: true });
   });

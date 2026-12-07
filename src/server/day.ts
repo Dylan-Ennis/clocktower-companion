@@ -418,7 +418,20 @@ export async function undoSlayerShot(db: Db, gameId: string, abilityId: string):
 }
 
 /** Any other death (the ST's call), in any phase. By day, the Scarlet Woman can take over from the Demon. */
-export async function markDeath(db: Db, gameId: string, seatId: string, opts: { scarletWomanTakesOver?: boolean } = {}): Promise<Rings> {
+/**
+ * Which deaths undoDeath takes back, as SQL over a `deaths` row `d` in the current phase. A Demon
+ * kill counts only when it was saved by day (marked late by the Storyteller): a kill made during
+ * the night is undone in the kill box.
+ */
+export const UNDOABLE_DEATH_SQL = `(d.cause in ('execution', 'slayer_shot', 'virgin_trigger', 'other') or (d.cause = 'demon_kill' and d.phase like 'D%'))`;
+
+/**
+ * The Storyteller marks a player dead. `demonKill` is for a kill the Storyteller forgot to confirm
+ * last night: it is saved under today, as a Demon kill.
+ */
+export async function markDeath(
+  db: Db, gameId: string, seatId: string, opts: { scarletWomanTakesOver?: boolean; demonKill?: boolean } = {},
+): Promise<Rings> {
   return db.transaction(async tx => {
     const game = await lockNightGame(tx, gameId);
     if (game.status !== 'in_progress' || !game.current_phase) throw new AppError('INVALID_STATE', 'The game is not running');
@@ -428,10 +441,16 @@ export async function markDeath(db: Db, gameId: string, seatId: string, opts: { 
     if (opts.scarletWomanTakesOver && !game.current_phase.startsWith('D')) {
       throw new AppError('BAD_REQUEST', 'At night, a Demon death is handled in the kill box');
     }
+    if (opts.demonKill && !game.current_phase.startsWith('D')) {
+      throw new AppError('BAD_REQUEST', 'At night, a Demon kill goes through the kill box');
+    }
     const aliveBefore = seats.filter(s => s.alive).length;
-    await killSeat(tx, gameId, game.current_phase, seat, 'other', null);
+    // Credited to the Demon only when it is clear who that is: exactly one other living Demon.
+    const demons = seats.filter(s => s.alive && s.seatId !== seat.seatId && getCharacter(s.characterId).team === 'demon');
+    const killer = opts.demonKill && demons.length === 1 ? demons[0].playerId : null;
+    await killSeat(tx, gameId, game.current_phase, seat, opts.demonKill ? 'demon_kill' : 'other', killer);
     if (opts.scarletWomanTakesOver) await scarletWomanTakeover(tx, gameId, game.current_phase, seats, seat, aliveBefore);
-    await logEvent(tx, { gameId, phase: game.current_phase, actor: 'st', type: 'death', payload: { seatId } });
+    await logEvent(tx, { gameId, phase: game.current_phase, actor: 'st', type: 'death', payload: { seatId, ...(opts.demonKill ? { demonKill: true } : {}) } });
     return { ring: everyone(game, seats) };
   });
 }
@@ -469,8 +488,8 @@ export async function undoDeath(db: Db, gameId: string, deathId: string): Promis
     const phase = game.current_phase;
     const found: DeathRow[] = isUuid(deathId)
       ? (await tx.query<DeathRow>(
-          `select id, player_id, cause::text as cause from deaths
-           where id = $1 and game_id = $2 and phase = $3 and cause in ('execution', 'slayer_shot', 'virgin_trigger', 'other')`,
+          `select d.id, d.player_id, d.cause::text as cause from deaths d
+           where d.id = $1 and d.game_id = $2 and d.phase = $3 and ${UNDOABLE_DEATH_SQL}`,
           [deathId, gameId, phase])).rows
       : [];
     const d = found[0];

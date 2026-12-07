@@ -3,6 +3,7 @@ import { addNomination, dayView, deleteNomination, execute, markDeath, recordSla
 import { executedToday, openNight } from '@/server/night';
 import { toDay1, toDay2 } from '@/server/dayTestKit';
 import type { StartedGame } from '@/server/nightTestKit';
+import { stView } from '@/server/stView';
 import type { Db } from '@/server/db';
 
 let db: Db;
@@ -173,6 +174,58 @@ describe('executions (Review Focus 2)', () => {
   });
 });
 
+describe('a Demon kill marked late (Plan 10)', () => {
+  const seatState = async (c: string) =>
+    (await db.query<{ is_alive: boolean; death_cause: string | null; died_in_phase: string | null }>(
+      'select is_alive, death_cause::text as death_cause, died_in_phase from seats where id = $1', [id(c)])).rows[0];
+  const death = async (c: string) =>
+    (await db.query<{ id: string; phase: string; cause: string; caused_by_player_id: string | null }>(
+      'select id, phase, cause::text as cause, caused_by_player_id from deaths where game_id = $1 and player_id = $2', [g.gameId, g.seatOf(c).playerId])).rows[0];
+
+  it('saves the death under today as a Demon kill, credited to the living Demon, and can be undone', async () => {
+    await markDeath(db, g.gameId, id('soldier'), { demonKill: true });
+    const d = await death('soldier');
+    expect(d).toMatchObject({ phase: 'D1', cause: 'demon_kill', caused_by_player_id: g.seatOf('imp').playerId });
+    expect(await seatState('soldier')).toMatchObject({ is_alive: false, death_cause: 'demon_kill', died_in_phase: 'D1' });
+    expect((await view()).deathsToday).toEqual([{ deathId: d.id, seatId: id('soldier'), cause: 'demon_kill' }]);
+
+    await undoDeath(db, g.gameId, d.id);
+    expect(await seatState('soldier')).toMatchObject({ is_alive: true, death_cause: null, died_in_phase: null });
+    expect(await death('soldier')).toBeUndefined();
+  });
+
+  it('is credited to nobody when no Demon is alive (Review Focus 4)', async () => {
+    await markDeath(db, g.gameId, id('imp'));
+    await markDeath(db, g.gameId, id('chef'), { demonKill: true });
+    expect(await death('chef')).toMatchObject({ phase: 'D1', cause: 'demon_kill', caused_by_player_id: null });
+  });
+
+  it('is refused at night: a Demon kill at night goes through the kill box', async () => {
+    await openNight(db, g.gameId);
+    expect(await errOf(markDeath(db, g.gameId, id('soldier'), { demonKill: true }))).toMatchObject({ code: 'BAD_REQUEST' });
+    expect(await seatState('soldier')).toMatchObject({ is_alive: true });
+  });
+
+  it("still can't undo a real night kill from the day", async () => {
+    await toDay2(db, g, 'chef');
+    const d = await death('chef');
+    expect(d).toMatchObject({ phase: 'N2', cause: 'demon_kill' });
+    expect(await errOf(undoDeath(db, g.gameId, d.id))).toMatchObject({ code: 'INVALID_STATE' });
+    expect(await seatState('chef')).toMatchObject({ is_alive: false });
+  });
+
+  it('tells the Storyteller which deaths can be undone right now', async () => {
+    await markDeath(db, g.gameId, id('soldier'), { demonKill: true });
+    await markDeath(db, g.gameId, id('mayor'));
+    const undoable = async (c: string) => (await stView(db, g.gameId)).seats.find(s => s.id === id(c))!.undoableDeathId;
+    expect(await undoable('soldier')).toBe((await death('soldier')).id);
+    expect(await undoable('mayor')).toBe((await death('mayor')).id);
+    expect(await undoable('chef')).toBeNull();
+    await openNight(db, g.gameId);
+    expect(await undoable('soldier')).toBeNull();
+    expect(await undoable('mayor')).toBeNull();
+  });
+});
 
 describe('review fixes', () => {
   it('counts every tap when votes are added one at a time, even all at once (review 1)', async () => {

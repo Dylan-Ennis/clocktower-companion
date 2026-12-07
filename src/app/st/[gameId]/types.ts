@@ -18,6 +18,8 @@ export interface StSeat {
   isAlive: boolean;
   ghostVoteUsed: boolean;
   revealedRole: boolean;
+  /** This seat's death, if it happened in the current phase and the Storyteller can still undo it. */
+  undoableDeathId: string | null;
 }
 
 export interface StCharacter {
