@@ -23,6 +23,14 @@ describe('drawBag', () => {
     expect(withBaron.length).toBeGreaterThan(0);
     withBaron.forEach(b => expect(teamCounts(b).outsider).toBe(2));
   });
+  it.each([3, 4])('%s players: Townsfolk and exactly one Demon, no Minion', n => {
+    for (let seed = 1; seed <= 50; seed++) {
+      const bag = drawBag('trouble-brewing', n, seededRng(seed * 104729 + n));
+      expect(bag).toHaveLength(n);
+      expect(new Set(bag).size).toBe(n);
+      expect(teamCounts(bag)).toEqual({ townsfolk: n - 1, outsider: 0, minion: 0, demon: 1 });
+    }
+  });
   it('is deterministic for a seed', () => {
     expect(drawBag('trouble-brewing', 9, seededRng(42))).toEqual(drawBag('trouble-brewing', 9, seededRng(42)));
   });

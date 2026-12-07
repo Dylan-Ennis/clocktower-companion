@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Button, Card, ErrorText, Input, Label, Select, Sigil, Title } from '@/components/ui';
 import { api, ApiError, storage } from '@/lib/client/api';
+import { MAX_PLAYERS, MIN_PLAYERS, OFFICIAL_MIN_PLAYERS } from '@/lib/rules/setup';
 
 interface SavedGroup { groupCode: string; name: string }
 interface RecentGame { gameId: string; roomCode: string; createdAt: number; stCode?: string }
@@ -207,7 +208,10 @@ function NewGame({ group, after, onCreated }: {
   const [count, setCount] = useState(after?.players ?? 7);
   const [stName, setStName] = useState(() => storage.get<string>(ST_NAME_KEY) ?? '');
   const [players, setPlayers] = useState<PlayerSummary[]>([]);
-  const [practice, setPractice] = useState(false);
+  const [wantsPractice, setPractice] = useState(false);
+  // Under 5 players isn't an official game size: the server saves it as practice whatever is sent.
+  const small = count < OFFICIAL_MIN_PLAYERS;
+  const practice = wantsPractice || small;
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -252,9 +256,9 @@ function NewGame({ group, after, onCreated }: {
         <div>
           <Label>Players</Label>
           <div className="flex items-center gap-3">
-            <Button type="button" variant="ghost" block={false} className="w-14 font-body text-2xl" onClick={() => setCount(c => Math.max(5, c - 1))} aria-label="Fewer players">−</Button>
+            <Button type="button" variant="ghost" block={false} className="w-14 font-body text-2xl" disabled={count <= MIN_PLAYERS} onClick={() => setCount(c => Math.max(MIN_PLAYERS, c - 1))} aria-label="Fewer players">−</Button>
             <span className="flex-1 text-center font-display text-3xl">{count}</span>
-            <Button type="button" variant="ghost" block={false} className="w-14 font-body text-2xl" onClick={() => setCount(c => Math.min(15, c + 1))} aria-label="More players">+</Button>
+            <Button type="button" variant="ghost" block={false} className="w-14 font-body text-2xl" disabled={count >= MAX_PLAYERS} onClick={() => setCount(c => Math.min(MAX_PLAYERS, c + 1))} aria-label="More players">+</Button>
           </div>
         </div>
         <div>
@@ -264,9 +268,10 @@ function NewGame({ group, after, onCreated }: {
           {stName.trim() && <p className="mt-1 text-sm text-mist">{existing ? `Using ${existing.displayName} from this group.` : 'A new name will be added to the group.'}</p>}
         </div>
         <label className="flex min-h-12 items-center gap-3 text-lg">
-          <input type="checkbox" checked={practice} onChange={e => setPractice(e.target.checked)} className="h-5 w-5 accent-blood-bright" />
+          <input type="checkbox" checked={practice} disabled={small} onChange={e => setPractice(e.target.checked)} className="h-5 w-5 accent-blood-bright" />
           Practice game (left out of stats)
         </label>
+        {small && <p className="-mt-3 text-sm text-mist">Under 5 players isn&apos;t an official game size, so it&apos;s saved as practice.</p>}
         <ErrorText>{error}</ErrorText>
         <Button type="submit" disabled={!stName.trim() || busy}>Create game</Button>
       </form>

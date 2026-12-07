@@ -1,5 +1,6 @@
 import type { Db } from '@/server/db';
 import { getScript } from '@/lib/characters';
+import { MAX_PLAYERS, MIN_PLAYERS, OFFICIAL_MIN_PLAYERS } from '@/lib/rules/setup';
 import { hashSecret, newChannelKey, newRoomCode, newSecret, normalizeCode } from '@/server/codes';
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
@@ -74,9 +75,11 @@ export async function createGame(
   },
 ): Promise<{ gameId: string; roomCode: string; stCode: string }> {
   getScript(input.scriptId); // throws for unknown scripts
-  if (!Number.isInteger(input.playerCount) || input.playerCount < 5 || input.playerCount > 15) {
-    throw new AppError('BAD_REQUEST', 'Player count must be 5 to 15');
+  if (!Number.isInteger(input.playerCount) || input.playerCount < MIN_PLAYERS || input.playerCount > MAX_PLAYERS) {
+    throw new AppError('BAD_REQUEST', `Player count must be ${MIN_PLAYERS} to ${MAX_PLAYERS}`);
   }
+  // Under 5 players isn't an official game size, so it never counts towards the group's stats.
+  const isPractice = input.isPractice || input.playerCount < OFFICIAL_MIN_PLAYERS;
   let reuse: string | null = null;
   if (input.previousGameId !== undefined) {
     const { rows: [prev] } = isUuid(input.previousGameId)
@@ -97,12 +100,12 @@ export async function createGame(
         const { rows: [game] } = await tx.query<{ id: string }>(
           `insert into games (group_id, room_code, st_code_hash, script_id, storyteller_player_id, player_count, is_practice)
            values ($1, $2, $3, $4, $5, $6, $7) returning id`,
-          [input.groupId, roomCode, hashSecret(stCode), input.scriptId, storyteller.id, input.playerCount, input.isPractice],
+          [input.groupId, roomCode, hashSecret(stCode), input.scriptId, storyteller.id, input.playerCount, isPractice],
         );
         await logEvent(tx, {
           gameId: game.id, phase: null, actor: 'st', type: 'game_created',
           payload: {
-            scriptId: input.scriptId, playerCount: input.playerCount, storytellerPlayerId: storyteller.id, isPractice: input.isPractice,
+            scriptId: input.scriptId, playerCount: input.playerCount, storytellerPlayerId: storyteller.id, isPractice,
             ...(input.previousGameId ? { previousGameId: input.previousGameId } : {}),
           },
         });

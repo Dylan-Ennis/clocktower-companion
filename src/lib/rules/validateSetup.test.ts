@@ -63,3 +63,30 @@ describe('validateSetup', () => {
     expect(v({ ...valid(), redHerringSeatId: 's7' })).toContain('The red herring must be a good player');
   });
 });
+
+describe('small games: 3 or 4 players (Plan 10)', () => {
+  const three = (a: string, b: string, c: string): SetupInput => ({
+    assignments: [{ seatId: 's1', characterId: a }, { seatId: 's2', characterId: b }, { seatId: 's3', characterId: c }],
+    drunkShownCharacterId: null, bluffs: [], redHerringSeatId: null,
+  });
+  it('only asks for exactly one Demon: any mix of the rest is the Storyteller’s call', () => {
+    expect(v(three('chef', 'empath', 'imp'), 3)).toEqual([]);
+    expect(v(three('chef', 'poisoner', 'imp'), 3)).toEqual([]);
+    expect(v({ ...three('chef', 'empath', 'imp'), assignments: [...three('chef', 'empath', 'imp').assignments, { seatId: 's4', characterId: 'saint' }] }, 4)).toEqual([]);
+  });
+  it('refuses a game with no Demon', () => {
+    expect(v(three('chef', 'empath', 'monk'), 3)).toEqual(['A game needs exactly 1 Demon']);
+  });
+  it('keeps every other check', () => {
+    expect(v(three('chef', 'chef', 'imp'), 3)).toContain('Chef is assigned twice');
+    expect(v({ ...three('chef', 'empath', 'imp'), assignments: three('chef', 'empath', 'imp').assignments.slice(0, 2) }, 3)).toContain('Every seat needs exactly one character');
+    expect(v(three('fortuneteller', 'empath', 'imp'), 3)).toContain('The Fortune Teller needs a red herring');
+  });
+  it('from 5 players up the team counts are still checked', () => {
+    const five: SetupInput = {
+      assignments: ['chef', 'empath', 'monk', 'slayer', 'imp'].map((characterId, i) => ({ seatId: `s${i + 1}`, characterId })),
+      drunkShownCharacterId: null, bluffs: [], redHerringSeatId: null,
+    };
+    expect(v(five, 5)).toContain('Expected 3 Townsfolk, 0 Outsiders, 1 Minions, 1 Demon');
+  });
+});

@@ -1,5 +1,5 @@
 import { charactersForScript, type Character } from '@/lib/characters';
-import { distributionFor } from '@/lib/rules/setup';
+import { distributionFor, MAX_PLAYERS, MIN_PLAYERS, OFFICIAL_MIN_PLAYERS } from '@/lib/rules/setup';
 
 export interface SetupInput {
   assignments: { seatId: string; characterId: string }[];
@@ -32,13 +32,17 @@ export function validateSetup(scriptId: string, playerCount: number, input: Setu
   }
   const inPlay = (id: string) => seen.has(id);
 
-  if (input.assignments.length === playerCount && playerCount >= 5 && playerCount <= 15) {
+  const count = (team: string) => assigned.filter(c => c.team === team).length;
+  if (input.assignments.length === playerCount && playerCount >= OFFICIAL_MIN_PLAYERS && playerCount <= MAX_PLAYERS) {
     const want = distributionFor(playerCount, { baronInPlay: inPlay('baron') });
-    const count = (team: string) => assigned.filter(c => c.team === team).length;
     if (count('townsfolk') !== want.townsfolk || count('outsider') !== want.outsider ||
         count('minion') !== want.minion || count('demon') !== want.demon) {
       errors.push(`Expected ${want.townsfolk} Townsfolk, ${want.outsider} Outsiders, ${want.minion} Minions, ${want.demon} Demon`);
     }
+  } else if (input.assignments.length === playerCount && playerCount >= MIN_PLAYERS && playerCount < OFFICIAL_MIN_PLAYERS) {
+    // 3 or 4 players isn't an official size, so there is no table to hold the Storyteller to.
+    // The one thing every game needs is a single Demon.
+    if (count('demon') !== 1) errors.push('A game needs exactly 1 Demon');
   }
 
   if (inPlay('drunk')) {

@@ -28,6 +28,24 @@ describe('createGame', () => {
     expect(await isStorytellerOf(db, g.gameId, 'nope')).toBe(false);
     expect(await isStorytellerOf(db, g.gameId, undefined)).toBe(false);
   });
+  // Each game here gets its own Storyteller: a group can't hold the same new name twice.
+  const sized = (playerCount: number) =>
+    createGame(db, { groupId, scriptId: 'trouble-brewing', playerCount, storyteller: { newName: `ST of ${playerCount}` }, isPractice: false });
+  it('takes 3 to 15 players', async () => {
+    for (const n of [2, 16, 4.5]) {
+      await expect(sized(n)).rejects.toMatchObject({ code: 'BAD_REQUEST', message: 'Player count must be 3 to 15' });
+    }
+    for (const n of [3, 4, 15]) expect((await gameByRoomCode(db, (await sized(n)).roomCode))?.playerCount).toBe(n);
+  });
+  it('saves a game under 5 players as practice, whatever was asked (not an official size)', async () => {
+    const practice = async (playerCount: number) => {
+      const g = await sized(playerCount);
+      return (await db.query<{ is_practice: boolean }>('select is_practice from games where id = $1', [g.gameId])).rows[0].is_practice;
+    };
+    expect(await practice(3)).toBe(true);
+    expect(await practice(4)).toBe(true);
+    expect(await practice(5)).toBe(false);
+  });
   it('logs an event', async () => {
     await newGame();
     expect((await db.query<{ type: string }>('select type from events')).rows.map(r => r.type)).toContain('game_created');

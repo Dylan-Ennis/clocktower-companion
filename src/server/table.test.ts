@@ -8,7 +8,7 @@ import { createGroup } from '@/server/groups';
 import { dawn, openNight } from '@/server/night';
 import { openPrompt, submitPrompt } from '@/server/nightPhone';
 import { confirmKill } from '@/server/nightSt';
-import type { StartedGame } from '@/server/nightTestKit';
+import { startedGame, type StartedGame } from '@/server/nightTestKit';
 import { tableByRoomCode, tableView } from '@/server/table';
 import type { Db } from '@/server/db';
 
@@ -117,6 +117,22 @@ describe('tableView', () => {
   it('refuses a game that does not exist', async () => {
     await expect(tableView(db, '00000000-0000-0000-0000-000000000000')).rejects.toMatchObject({ code: 'NOT_FOUND' });
     await expect(tableView(db, 'nope')).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  });
+});
+
+describe('a 3-player game (Plan 10)', () => {
+  it('runs through a night and a dawn, and the table shows its three seats', async () => {
+    const g = await startedGame(db, ['chef', 'empath', 'imp']);
+    await openNight(db, g.gameId);
+    await dawn(db, g.gameId);
+    await openNight(db, g.gameId);
+    const v = await tableView(db, g.gameId);
+    expect(v.phase).toBe('N2');
+    expect(v.seats.map(s => s.seatNumber)).toEqual([1, 2, 3]);
+    const { rows: [row] } = await db.query<{ t: number; o: number; m: number; d: number; is_practice: boolean }>(
+      'select townsfolk_count as t, outsider_count as o, minion_count as m, demon_count as d, is_practice from games where id = $1', [g.gameId]);
+    // The counts saved are the ones actually dealt.
+    expect(row).toEqual({ t: 2, o: 0, m: 0, d: 1, is_practice: true });
   });
 });
 
