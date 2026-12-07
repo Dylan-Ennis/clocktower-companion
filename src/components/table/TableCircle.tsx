@@ -1,0 +1,140 @@
+import { seatPositions, shortName } from './layout';
+
+/** One seat as the whole room may see it (TableSeat in src/server/table.ts). */
+export type TableSeatView = { seatNumber: number; name: string; dead: boolean; ghostVoteUsed: boolean };
+
+/** What sits in the middle of the table: a small label, a large line and a small line. */
+export type TableCentre = { label?: string; main?: string; sub?: string };
+
+const GOLD = '#c9a227';
+const PARCHMENT = '#efe6d2';
+const MIST = '#a89f91';
+/** A little brighter than the app's blood red, so a dead player's name reads across a room. */
+const DEAD_RED = '#d4453a';
+const BACKING = 'rgb(13 10 11 / 0.85)';
+
+const FRAME = {
+  wide: { w: 640, h: 360, cx: 320, cy: 166, rx: 252, ry: 122 },
+  tall: { w: 222, h: 380, cx: 111, cy: 176, rx: 78, ry: 138 },
+} as const;
+
+/** Seats and names shrink as the table fills, so 15 players still fit. */
+function sizing(shape: 'wide' | 'tall', count: number): { r: number; fs: number; maxChars: number } {
+  if (shape === 'wide') {
+    if (count <= 8) return { r: 23, fs: 19, maxChars: 10 };
+    if (count <= 12) return { r: 20, fs: 17, maxChars: 9 };
+    return { r: 17, fs: 15, maxChars: 8 };
+  }
+  if (count <= 6) return { r: 17, fs: 15, maxChars: 9 };
+  if (count <= 10) return { r: 15, fs: 13, maxChars: 8 };
+  return { r: 12, fs: 11, maxChars: 7 };
+}
+
+const ghostOf = (s: TableSeatView) => (s.dead ? (s.ghostVoteUsed ? 'used' : 'ready') : 'none');
+
+/**
+ * The table everyone may see: seats on an oval, seat 1 at the top, clockwise. A living player is a
+ * gold-ringed seat number; a dead player is a headstone with their name in red, and a small ghost
+ * after the name while their ghost vote is still ready. It shows no character, ever: it only gets
+ * what tableView() sends. `pill` gives the names a dark backing (for the bright day sky).
+ */
+export function TableCircle({ seats, shape, pill, centre, className }: {
+  seats: TableSeatView[]; shape: 'wide' | 'tall'; pill: boolean; centre?: TableCentre; className?: string;
+}) {
+  const f = FRAME[shape];
+  const { r, fs, maxChars } = sizing(shape, seats.length);
+  const at = seatPositions(seats.length, f.rx / f.ry);
+  const big = shape === 'wide' ? 58 : 30;
+  // Digits and a room code get the large size; a phrase ("Time's up", "Good wins") a smaller one.
+  const mainSize = centre?.main && centre.main.length > 5 ? Math.round(big * 0.6) : big;
+  // Alone in the middle (no timer running), the label is the thing to read, so it grows.
+  const labelSize = (shape === 'wide' ? 16 : 11) * (centre?.main ? 1 : 1.5);
+  const subSize = shape === 'wide' ? 14 : 10;
+  const labelWidth = (centre?.label?.length ?? 0) * labelSize * 1.05 + labelSize * 2;
+  const back = centre?.main
+    ? { w: Math.max(big * 3.5, labelWidth), h: big * 1.75, y: f.cy - big * 0.9 }
+    : { w: labelWidth, h: labelSize * 2.4, y: f.cy - labelSize * 1.2 };
+
+  return (
+    <div className={className}>
+      <svg viewBox={`0 0 ${f.w} ${f.h}`} className="h-full w-full" aria-hidden>
+        {centre && (
+          <g>
+            {pill && (centre.main || centre.label) && (
+              <rect x={f.cx - back.w / 2} y={back.y} width={back.w} height={back.h} rx={Math.min(back.h / 2, big * 0.85)} fill={BACKING} />
+            )}
+            {centre.label && (
+              <text x={f.cx} y={centre.main ? f.cy - big * 0.38 : f.cy + labelSize * 0.35} textAnchor="middle" fill={GOLD}
+                style={{ fontFamily: 'var(--font-display)', fontSize: labelSize, letterSpacing: '0.2em', textTransform: 'uppercase' }}>
+                {centre.label}
+              </text>
+            )}
+            {centre.main && (
+              <text x={f.cx} y={f.cy + mainSize * 0.55} textAnchor="middle" fill={PARCHMENT}
+                style={{ fontFamily: 'var(--font-body)', fontWeight: 700, fontSize: mainSize, fontVariantNumeric: 'lining-nums tabular-nums' }}>
+                {centre.main}
+              </text>
+            )}
+            {centre.sub && (
+              <text x={f.cx} y={f.cy + big * 1.2} textAnchor="middle" fill={PARCHMENT}
+                style={{ fontFamily: 'var(--font-body)', fontWeight: 600, fontSize: subSize }}>
+                {centre.sub}
+              </text>
+            )}
+          </g>
+        )}
+
+        {seats.map((s, i) => {
+          const x = Math.round(f.cx + f.rx * at[i].x);
+          const y = Math.round(f.cy + f.ry * at[i].y);
+          const ghost = ghostOf(s);
+          const name = shortName(s.name, maxChars);
+          const textWidth = [...name].length * fs * 0.5 + (ghost === 'ready' ? fs * 0.9 : 0);
+          const nameY = y + r + fs + 3;
+          const hw = r * 0.85;
+          return (
+            <g key={s.seatNumber} data-seat={s.seatNumber} data-dead={s.dead ? 'true' : 'false'} data-ghost={ghost}>
+              {s.dead ? (
+                <>
+                  <path d={`M${x - hw},${y + r} V${y - r * 0.2} A${hw},${hw} 0 0 1 ${x + hw},${y - r * 0.2} V${y + r} Z`}
+                    fill="#241b28" stroke={MIST} strokeWidth={1.5} />
+                  <text x={x} y={y + r * 0.5} textAnchor="middle" fill={MIST} style={{ fontSize: r }}>†</text>
+                </>
+              ) : (
+                <>
+                  <circle cx={x} cy={y} r={r} fill={BACKING} stroke={GOLD} strokeWidth={2.5} />
+                  {/* The body font: the display font's 1 reads as a capital I across a room. */}
+                  <text x={x} y={y + r * 0.36} textAnchor="middle" fill={GOLD}
+                    style={{ fontFamily: 'var(--font-body)', fontWeight: 700, fontSize: r * 1.1, fontVariantNumeric: 'lining-nums' }}>
+                    {s.seatNumber}
+                  </text>
+                </>
+              )}
+              {pill && <rect x={x - textWidth / 2 - 8} y={nameY - fs + 1} width={textWidth + 16} height={fs + 5} rx={(fs + 5) / 2} fill={BACKING} />}
+              <text x={x - (ghost === 'ready' ? fs * 0.45 : 0)} y={nameY} textAnchor="middle" fill={s.dead ? DEAD_RED : PARCHMENT}
+                style={{ fontFamily: 'var(--font-body)', fontWeight: 700, fontSize: fs }}>
+                {name}
+              </text>
+              {ghost === 'ready' && (
+                <g transform={`translate(${x + textWidth / 2 - fs * 0.35},${nameY - fs * 0.32}) scale(${fs / 16})`}>
+                  <path d="M-6,7 V-1 A6,6 0 0 1 6,-1 V7 L3,5 L0,7 L-3,5 Z" fill={PARCHMENT} />
+                  <circle cx={-2.2} cy={-1} r={1.1} fill="#0d0a0b" />
+                  <circle cx={2.2} cy={-1} r={1.1} fill="#0d0a0b" />
+                </g>
+              )}
+            </g>
+          );
+        })}
+      </svg>
+
+      {/* The same facts in words, for anyone who can't see the picture. */}
+      <ul className="sr-only">
+        {seats.map(s => (
+          <li key={s.seatNumber}>
+            Seat {s.seatNumber}, {s.name}, {s.dead ? `dead, ghost vote ${s.ghostVoteUsed ? 'used' : 'ready'}` : 'alive'}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}

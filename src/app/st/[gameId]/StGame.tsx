@@ -151,6 +151,7 @@ export function StGame() {
           <Grimoire view={view} act={act} />
         </>
       )}
+      <TableLink roomCode={game.roomCode} />
       <DeviceLink gameId={game.id} />
     </div>
   );
@@ -159,6 +160,18 @@ export function StGame() {
 function JoinHint({ roomCode }: { roomCode: string }) {
   const origin = useSyncExternalStore(noopSubscribe, () => window.location.host, () => '');
   return <p className="mt-1 text-mist">Players open <span className="text-parchment">{origin || 'this site'}/join</span> and enter <span className="text-parchment">{roomCode}</span>.</p>;
+}
+
+/** Where to point a TV: the table everyone may see. Safe to show to the whole room. */
+function TableLink({ roomCode }: { roomCode: string }) {
+  const origin = useSyncExternalStore(noopSubscribe, () => window.location.origin, () => '');
+  return (
+    <Card>
+      <h2 className="text-base">Table screen</h2>
+      <p className="text-sm text-mist">For a TV or shared screen. Shows no characters.</p>
+      <p className="mt-2 break-all rounded-lg bg-ink/70 p-3 font-mono text-sm">{`${origin}/table/${roomCode}`}</p>
+    </Card>
+  );
 }
 
 /** The secret link that opens this grimoire on another device. Only shown on the device that created the game. */

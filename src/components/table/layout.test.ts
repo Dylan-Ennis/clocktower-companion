@@ -20,6 +20,24 @@ describe('seatPositions', () => {
     }
     expect(seatPositions(0)).toEqual([]);
   });
+  it('spaces the seats evenly along a stretched table, so names never crowd at its ends', () => {
+    for (const [rx, ry] of [[250, 112], [78, 138]]) {
+      for (const n of [5, 9, 15]) {
+        const p = seatPositions(n, rx / ry);
+        expect(at(p[0])).toEqual([0, -1]);
+        const gaps = p.map((a, i) => {
+          const b = p[(i + 1) % n];
+          return Math.hypot((b.x - a.x) * rx, (b.y - a.y) * ry);
+        });
+        // Neighbours are close to the same distance apart all the way round. (Spaced by angle
+        // instead, the nearest pair sat about half as far apart as the furthest.) With few seats
+        // the straight line across a narrow end is shorter than the walk around it, so allow more.
+        expect(Math.min(...gaps) / Math.max(...gaps)).toBeGreaterThan(n >= 9 ? 0.85 : 0.7);
+        // Still clockwise from the top: the second seat is to the right of the first.
+        expect(p[1].x).toBeGreaterThan(0);
+      }
+    }
+  });
 });
 
 describe('shortName', () => {
