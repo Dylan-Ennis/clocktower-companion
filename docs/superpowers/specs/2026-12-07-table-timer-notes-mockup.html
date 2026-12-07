@@ -1,0 +1,151 @@
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Cinzel+Decorative:wght@400;700&family=Cormorant+Garamond:wght@500;600;700&display=swap');
+  .tvs { display: grid; grid-template-columns: repeat(auto-fit, minmax(440px, 1fr)); gap: 20px; }
+  .tv { position: relative; aspect-ratio: 16/9; border-radius: 10px; overflow: hidden; border: 5px solid #111; }
+  .tv svg, .ptable svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .cap { font-size: 0.85rem; margin: 8px 0 0; text-align: center; }
+  /* The app's own sky, copied from globals.css */
+  .sky { position: absolute; inset: 0; overflow: hidden; }
+  .sky.night { background-color: #070b18; background-image:
+    radial-gradient(ellipse 90% 55% at 50% -10%, rgb(40 60 130 / 0.45), transparent 70%),
+    radial-gradient(ellipse 130% 28% at 50% 104%, rgb(139 26 26 / 0.24), transparent 70%); }
+  .sky.day { background-image: linear-gradient(180deg, #f4dfae 0%, #e2b26a 20%, #a8642c 38%, #5a3016 58%, #2a160b 82%, #1c0f08 100%); }
+  .moon { position: absolute; left: 80%; top: 6%; width: 22px; height: 22px; border-radius: 50%;
+    box-shadow: inset -6px 3px 0 0 rgb(239 230 210 / 0.8), 0 0 70px 34px rgb(220 228 255 / 0.07); transform: rotate(-20deg); }
+  .sun { position: absolute; left: 50%; top: 7%; width: 170px; height: 170px; transform: translate(-50%, -50%);
+    background: radial-gradient(circle closest-side, rgb(255 248 220 / 0.9), rgb(255 236 180 / 0.35) 40%, transparent 72%); }
+  .star { position: absolute; border-radius: 50%; background: #efe6d2; }
+  .cloud { position: absolute; height: 6px; border-radius: 50%; background: rgb(255 250 235 / 0.4); filter: blur(3px); }
+
+  .phones { display: flex; flex-wrap: wrap; gap: 28px; justify-content: center; margin-top: 12px; }
+  .phone-wrap { text-align: center; }
+  .phone { width: 250px; height: 520px; border-radius: 30px; border: 6px solid #111; overflow: hidden; position: relative;
+    font-family: 'Cormorant Garamond', Georgia, serif; font-weight: 600; color: #efe6d2; }
+  .screen { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: space-between; padding: 22px 14px 26px; text-align: center; }
+  .lbl { font-family: 'Cinzel Decorative', serif; font-size: 11px; letter-spacing: 0.3em; color: #c9a227; }
+  .lbl.name { letter-spacing: 0.25em; color: #a89f91; margin-top: 3px; }
+  .day .lbl { color: #5a2e0c; }
+  .timer { margin-top: 8px; display: inline-block; background: rgb(13 10 11 / 0.85); border-radius: 999px; padding: 2px 16px; font-size: 24px; font-variant-numeric: lining-nums tabular-nums; }
+  .mid { margin-bottom: 26px; font-size: 16px; }
+  .mid svg { display: block; margin: 0 auto 20px; }
+  .chips { display: flex; gap: 10px; justify-content: center; width: 100%; }
+  .chip { border: 1px solid rgb(201 162 39 / 0.25); border-radius: 999px; padding: 8px 20px; font-size: 14px; color: #a89f91; background: rgb(13 10 11 / 0.35); }
+  .ptable { position: relative; width: 100%; flex: 1; margin: 6px 0; }
+  .panel { width: 100%; flex: 1; margin: 10px 0; border: 1px solid rgb(201 162 39 / 0.2); border-radius: 12px; background: rgb(13 10 11 / 0.85); padding: 6px 10px; text-align: left; }
+  .row { display: flex; align-items: baseline; gap: 8px; border-bottom: 1px solid rgb(201 162 39 / 0.15); padding: 5px 0; font-size: 15px; }
+  .row b { font-family: 'Cinzel Decorative', serif; color: #c9a227; font-size: 11px; width: 13px; }
+  .row i { color: #a89f91; font-style: normal; margin-left: auto; font-size: 13px; }
+  .row.dead span { color: #d4453a; }
+  .free { margin-top: 8px; font-size: 13px; color: #a89f91; }
+  .tiny { font-size: 12px; color: #a89f91; }
+</style>
+
+<h2>Take two: the table in the app's own look</h2>
+<p class="subtitle">Same sky, colours and fonts the app has now. The table sits on top of it. Dead players are headstones with their name in red (not crossed out), and a small ghost beside the name while their ghost vote is still ready. Cara and Gus still have theirs; Eli has used his.</p>
+
+<div class="tvs">
+  <div><div class="tv" id="tvDay"></div><p class="cap"><b>TV, by day:</b> the timer runs in the middle</p></div>
+  <div><div class="tv" id="tvNight"></div><p class="cap"><b>TV, by night:</b> no timer; tonight's deaths stay hidden until dawn</p></div>
+</div>
+
+<h2 style="margin-top:2.5rem">The phone: today's screen, with as little added as possible</h2>
+<p class="subtitle">The first phone is the screen you have now. The only additions are the timer under the name, and two small buttons at the bottom. Tapping one opens the table or your notes over the same sky.</p>
+
+<div class="phones">
+  <div class="phone-wrap">
+    <div class="phone day" id="p1"></div>
+    <p class="cap"><b>Today's screen</b> + timer + two buttons</p>
+  </div>
+  <div class="phone-wrap">
+    <div class="phone" id="p2"></div>
+    <p class="cap"><b>Table</b> opened (shown at night)</p>
+  </div>
+  <div class="phone-wrap">
+    <div class="phone day" id="p3"></div>
+    <p class="cap"><b>Notes</b> opened</p>
+  </div>
+</div>
+
+<script>
+(function () {
+  var names = ['Ann', 'Ben', 'Cara', 'Dev', 'Eli', 'Fay', 'Gus', 'Hana'];
+  var state = ['alive', 'alive', 'ghost', 'alive', 'used', 'alive', 'ghost', 'alive'];
+  var P = '#efe6d2', GOLD = '#c9a227', MIST = '#a89f91', RED = '#d4453a';
+
+  // The app's seeded star field (skyState.ts), so the stars sit where they do in the app.
+  function stars() {
+    var s = 7, out = '';
+    function rand() { s = (s * 9301 + 49297) % 233280; return s / 233280; }
+    for (var i = 0; i < 16; i++) {
+      var x = 4 + rand() * 92, y = 8 + rand() * 40, size = rand() < 0.25 ? 2 : 1, op = 0.3 + rand() * 0.55; rand();
+      out += '<span class="star" style="left:' + x + '%;top:' + y + '%;width:' + size + 'px;height:' + size + 'px;opacity:' + op + '"></span>';
+    }
+    return out;
+  }
+  function sky(kind) {
+    return kind === 'night'
+      ? '<div class="sky night"><div class="moon"></div>' + stars() + '</div>'
+      : '<div class="sky day"><div class="sun"></div><div class="cloud" style="left:6%;top:33%;width:60%"></div><div class="cloud" style="left:40%;top:37%;width:52%;opacity:.75"></div></div>';
+  }
+
+  function seat(x, y, i, r, fs, pill) {
+    var s = state[i], dead = s !== 'alive', out = '';
+    if (!dead) {
+      out += '<circle cx="' + x + '" cy="' + y + '" r="' + r + '" fill="rgb(13 10 11 / 0.85)" stroke="' + GOLD + '" stroke-width="2.5"/>';
+      out += '<text x="' + x + '" y="' + (y + r * 0.33) + '" text-anchor="middle" font-family="Cinzel Decorative, serif" font-weight="700" font-size="' + r * 0.9 + '" fill="' + GOLD + '">' + (i + 1) + '</text>';
+    } else {
+      var hw = r * 0.85;
+      out += '<path d="M' + (x - hw) + ',' + (y + r) + ' V' + (y - r * 0.2) + ' A' + hw + ',' + hw + ' 0 0 1 ' + (x + hw) + ',' + (y - r * 0.2) + ' V' + (y + r) + ' Z" fill="#241b28" stroke="' + MIST + '" stroke-width="1.5"/>';
+      out += '<text x="' + x + '" y="' + (y + r * 0.5) + '" text-anchor="middle" font-size="' + r + '" fill="' + MIST + '">†</text>';
+    }
+    var ghost = s === 'ghost', tw = names[i].length * fs * 0.5 + (ghost ? fs * 0.9 : 0), ny = y + r + fs + 3;
+    if (pill) out += '<rect x="' + (x - tw / 2 - 8) + '" y="' + (ny - fs + 1) + '" width="' + (tw + 16) + '" height="' + (fs + 5) + '" rx="' + (fs + 5) / 2 + '" fill="rgb(13 10 11 / 0.85)"/>';
+    var tx = x - (ghost ? fs * 0.45 : 0);
+    out += '<text x="' + tx + '" y="' + ny + '" text-anchor="middle" font-family="Cormorant Garamond, serif" font-weight="700" font-size="' + fs + '" fill="' + (dead ? RED : P) + '">' + names[i] + '</text>';
+    if (ghost) {
+      var gx = x + tw / 2 - fs * 0.35, gy = ny - fs * 0.32, k = fs / 16;
+      out += '<g transform="translate(' + gx + ',' + gy + ') scale(' + k + ')"><path d="M-6,7 V-1 A6,6 0 0 1 6,-1 V7 L3,5 L0,7 L-3,5 Z" fill="' + P + '"/><circle cx="-2.2" cy="-1" r="1.1" fill="#0d0a0b"/><circle cx="2.2" cy="-1" r="1.1" fill="#0d0a0b"/></g>';
+    }
+    return out;
+  }
+
+  function table(o) {
+    var svg = '<svg viewBox="0 0 ' + o.w + ' ' + o.h + '" xmlns="http://www.w3.org/2000/svg">';
+    if (o.pill && o.timer) svg += '<rect x="' + (o.cx - 100) + '" y="' + (o.cy - 50) + '" width="200" height="100" rx="50" fill="rgb(13 10 11 / 0.8)"/>';
+    if (o.label) svg += '<text x="' + o.cx + '" y="' + (o.cy - (o.timer ? 22 : -6)) + '" text-anchor="middle" font-family="Cinzel Decorative, serif" font-size="16" letter-spacing="5" fill="' + GOLD + '">' + o.label + '</text>';
+    if (o.timer) svg += '<text x="' + o.cx + '" y="' + (o.cy + 34) + '" text-anchor="middle" font-family="Cormorant Garamond, serif" font-weight="700" font-size="58" fill="' + P + '">4:32</text>';
+    for (var i = 0; i < 8; i++) {
+      var a = (-90 + i * 45) * Math.PI / 180;
+      svg += seat(Math.round(o.cx + o.rx * Math.cos(a)), Math.round(o.cy + o.ry * Math.sin(a)), i, o.r, o.fs, o.pill);
+    }
+    return svg + '</svg>';
+  }
+
+  var tv = { w: 640, h: 360, cx: 320, cy: 172, rx: 250, ry: 112, r: 23, fs: 19 };
+  document.getElementById('tvDay').innerHTML = sky('day') + table(Object.assign({ label: 'DAY 3', timer: true, pill: true }, tv));
+  document.getElementById('tvNight').innerHTML = sky('night') + table(Object.assign({ label: 'NIGHT 4', timer: false, pill: false }, tv));
+
+  var sigil = '<svg width="120" height="120" viewBox="0 0 100 100"><defs><radialGradient id="g" cx="50%" cy="55%" r="55%"><stop offset="0%" stop-color="#c9a227" stop-opacity="0.22"/><stop offset="100%" stop-color="#c9a227" stop-opacity="0"/></radialGradient></defs>' +
+    '<circle cx="50" cy="56" r="44" fill="url(#g)"/><path d="M60 10 a13 13 0 1 0 13 17 a10 10 0 1 1 -13 -17z" fill="#efe6d2" fill-opacity="0.92"/>' +
+    '<path d="M38 92 V44 L50 26 L62 44 V92 Z" fill="none" stroke="#c9a227" stroke-width="2.5" stroke-linejoin="round"/><circle cx="50" cy="56" r="8" fill="none" stroke="#c9a227" stroke-width="2"/>' +
+    '<path d="M50 56 V51 M50 56 L54 58" stroke="#efe6d2" stroke-width="1.6" stroke-linecap="round"/><circle cx="50" cy="56" r="1.3" fill="#b3261e"/>' +
+    '<path d="M45 92 V80 a5 5 0 0 1 10 0 V92" fill="none" stroke="#c9a227" stroke-width="2"/><path d="M30 92 H70" stroke="#c9a227" stroke-width="2.5" stroke-linecap="round"/></svg>';
+
+  document.getElementById('p1').innerHTML = sky('day') + '<div class="screen">' +
+    '<div><div class="lbl">DAY 3</div><div class="lbl name">ANN</div><div class="timer">4:32</div></div>' +
+    '<div class="mid">' + sigil + 'Waiting for the Storyteller…</div>' +
+    '<div class="chips"><span class="chip">Table</span><span class="chip">Notes</span></div></div>';
+
+  document.getElementById('p2').innerHTML = sky('night') + '<div class="screen">' +
+    '<div><div class="lbl">NIGHT 4</div><div class="lbl name">THE TABLE</div></div>' +
+    '<div class="ptable">' + table({ w: 222, h: 380, cx: 111, cy: 172, rx: 78, ry: 138, r: 17, fs: 15, pill: false }) + '</div>' +
+    '<div class="chips"><span class="chip">Back</span></div></div>';
+
+  var rows = [['Ann', '(you)'], ['Ben', 'says Chef, 1 pair'], ['Cara', 'claimed Monk'], ['Dev', 'quiet. evil?'], ['Eli', 'Empath, 0 then 1'], ['Fay', 'tap to add…'], ['Gus', 'tap to add…'], ['Hana', 'tap to add…']];
+  var list = rows.map(function (r, i) { return '<div class="row' + (state[i] !== 'alive' ? ' dead' : '') + '"><b>' + (i + 1) + '</b><span>' + r[0] + '</span><i>' + r[1] + '</i></div>'; }).join('');
+  document.getElementById('p3').innerHTML = sky('day') + '<div class="screen">' +
+    '<div><div class="lbl">DAY 3</div><div class="lbl name">MY NOTES</div></div>' +
+    '<div class="panel">' + list + '<div class="free">Ben and Dev voted together twice.</div></div>' +
+    '<div><div class="tiny" style="margin-bottom:8px">Only on this phone. Nobody else sees it.</div><div class="chips"><span class="chip">Back</span></div></div></div>';
+})();
+</script>
