@@ -16,6 +16,20 @@ async function showsNoCharacter(page: Page, who: string) {
   }
 }
 
+/** The table sits in a box: a frame with a visible border that holds every seat. */
+async function isFramed(page: Page, who: string) {
+  const frame = page.locator('[data-table-frame]');
+  await expect(frame, `${who} has a frame`).toBeVisible();
+  const border = await frame.evaluate(el => parseFloat(getComputedStyle(el).borderTopWidth));
+  expect(border, `${who}'s frame has a border`).toBeGreaterThan(0);
+  const box = (await frame.boundingBox())!;
+  for (const seat of await page.locator('[data-seat]').all()) {
+    const s = (await seat.boundingBox())!;
+    const inside = s.x >= box.x && s.y >= box.y && s.x + s.width <= box.x + box.width && s.y + s.height <= box.y + box.height;
+    expect(inside, `${who}: every seat is inside the frame`).toBe(true);
+  }
+}
+
 /** Taps the shared card, closes it, and waits for the phone to settle. */
 async function reveal(page: Page) {
   await page.getByRole('button', { name: 'Tap to reveal' }).click();
@@ -84,6 +98,7 @@ test('the table, the timer and notes', async ({ browser }) => {
   }
   await expect(tablePage.locator('[data-seat]')).toHaveCount(5);
   for (const [i, name] of NAMES.entries()) await expect(seat(i + 1)).toContainText(name);
+  await isFramed(tablePage, 'the TV table');
 
   // ---------------------------------------------------------------- setup and start
   const view = await (await st.get(`/api/games/${game.gameId}/st`)).json();
@@ -163,11 +178,13 @@ test('the table, the timer and notes', async ({ browser }) => {
   await expect(stPage.getByText('3 min')).toBeVisible();
   await stButton('Start').click();
   await expect(aPhone.getByText(/^(3:00|2:5\d)$/)).toBeVisible();
+  // Each phone asks again every few seconds, so the clock has moved on by the time a change shows.
+  // The windows are wide enough for that and still can't be mistaken for the step before.
   await stButton('+1 min').click();
-  await expect(aPhone.getByText(/^(4:00|3:5\d)$/)).toBeVisible();
+  await expect(aPhone.getByText(/^(4:00|3:[3-5]\d)$/)).toBeVisible();
   await stButton('−1 min').click();
   await stButton('−1 min').click();
-  await expect(aPhone.getByText(/^(2:00|1:5\d)$/)).toBeVisible();
+  await expect(aPhone.getByText(/^(2:00|1:[2-5]\d)$/)).toBeVisible();
   await stButton('End now').click();
   await expect(aPhone.getByText("Time's up")).toBeVisible();
   await expect(tablePage.getByText("Time's up")).toBeVisible();
@@ -202,6 +219,7 @@ test('the table, the timer and notes', async ({ browser }) => {
   await expect(cy.getByRole('heading', { name: 'The table' })).toBeVisible();
   await expect(cy.getByText('Day 2')).toBeVisible();
   await isBelow(cy.locator('svg:has([data-seat])'), chip(cy, 'Back'));
+  await isFramed(cy, "a phone's table");
   await expect(cy.locator('[data-seat="1"]')).toHaveAttribute('data-dead', 'true');
   await expect(cy.locator('[data-seat][data-dead="false"]')).toHaveCount(4);
   await showsNoCharacter(cy, "a phone's table");

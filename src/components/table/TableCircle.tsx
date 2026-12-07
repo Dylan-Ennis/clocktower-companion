@@ -56,7 +56,9 @@ export function TableCircle({ seats, shape, pill, centre, className }: {
     : { w: labelWidth, h: labelSize * 2.4, y: f.cy - labelSize * 1.2 };
 
   return (
-    <div className={className}>
+    // The box around the table: the app's card look (thin gold border, dark glass), kept light
+    // enough for the sky to show through.
+    <div data-table-frame className={`rounded-3xl border-2 border-gold/50 bg-ink/35 p-1 shadow-[0_10px_40px_-12px_rgb(0_0_0/0.8)] ${className ?? ''}`}>
       <svg viewBox={`0 0 ${f.w} ${f.h}`} className="h-full w-full" aria-hidden>
         {centre && (
           <g>

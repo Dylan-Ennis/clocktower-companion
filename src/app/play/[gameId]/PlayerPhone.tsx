@@ -61,6 +61,9 @@ export function PlayerPhone() {
       const v = await api<PhoneView>(`/api/games/${gameId}/me`);
       if (mine !== latest.current) return;
       setView(v);
+      // The newest answer decides. This page keeps its state while the phone visits another page
+      // (to join, say), so "not seated" must not outlive the answer that said so.
+      setNotSeated(false);
       if ('table' in v) {
         const measured = clockOffset(v.table.now, Date.now());
         setOffsetMs(inUse => steadyOffset(inUse, measured));
