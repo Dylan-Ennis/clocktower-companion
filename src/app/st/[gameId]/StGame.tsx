@@ -6,11 +6,13 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { Button, Card, ErrorText, Select, Sigil, teamLabel, teamStyle } from '@/components/ui';
 import { useConfirm } from '@/components/ui/Confirm';
 import { api, ApiError, storage } from '@/lib/client/api';
+import { clockOffset } from '@/lib/client/countdown';
 import { useDoorbell } from '@/lib/client/useDoorbell';
 import { DayPanel } from './DayPanel';
 import { EndGamePanel } from './EndGamePanel';
 import { showsWhoSawRole } from './grimoire';
 import { NightPanel } from './NightPanel';
+import { swFor } from './scarlet';
 import { SeatOrder } from './SeatOrder';
 import type { StCharacter, StSeat, StView } from './types';
 
@@ -27,6 +29,8 @@ export function StGame() {
   // Two failed refreshes in a row means the connection is gone: say so until one works.
   const failures = useRef(0);
   const [offline, setOffline] = useState(false);
+  // The gap to the server's clock, measured as each answer arrives (for the day timer).
+  const [offsetMs, setOffsetMs] = useState(0);
 
   // An answer older than one already shown is dropped: a poll that started before a save and
   // lands after it never puts the old state back. (Slow answers still show, in order.)
@@ -39,6 +43,7 @@ export function StGame() {
       if (mine < shown.current) return;
       shown.current = mine;
       setView(v);
+      setOffsetMs(clockOffset(v.game.now, Date.now()));
       failures.current = 0;
       setOffline(false);
     } catch (err) {
@@ -147,7 +152,7 @@ export function StGame() {
         <>
           <EndGamePanel view={view} act={act} />
           {view.night && <NightPanel view={view} act={act} />}
-          {view.day && <DayPanel view={view} act={act} />}
+          {view.day && <DayPanel view={view} act={act} offsetMs={offsetMs} />}
           <Grimoire view={view} act={act} />
         </>
       )}
@@ -328,6 +333,11 @@ function Grimoire({ view, act }: { view: StView; act: (fn: () => Promise<unknown
   // Who has seen their role matters only while roles are handed out (night 1).
   const showSeen = showsWhoSawRole(view.game.status, view.game.currentPhase);
   const chip = 'min-h-11 rounded-full border border-gold/25 px-3 text-sm text-mist hover:border-gold/60 hover:text-parchment';
+  // "Mark dead" by day asks how they died, inside the seat's own card.
+  const [marking, setMarking] = useState<string | null>(null);
+  const [swTakes, setSwTakes] = useState(true);
+  const post = (path: string, body: unknown) => api(`/api/games/${view.game.id}/st/${path}`, { method: 'POST', body });
+  const nameOf = (id: string) => view.seats.find(x => x.id === id)?.displayName ?? '—';
   return (
     <Card>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -371,6 +381,24 @@ function Grimoire({ view, act }: { view: StView; act: (fn: () => Promise<unknown
                   onClick={() => act(() => api(`/api/games/${view.game.id}/st/resend-role`, { method: 'POST', body: { seatId: s.id } }))}>
                   Re-send role
                 </button>
+                {s.isAlive && (
+                  <button className={chip} aria-label={`Mark ${s.displayName} dead`}
+                    onClick={async () => {
+                      if (view.day) { setSwTakes(true); setMarking(marking === s.id ? null : s.id); return; }
+                      // By night there is nothing to ask: the Demon's own kill is confirmed in the night list.
+                      if (await confirm(`Mark ${s.displayName} dead? The table and the phones show it at dawn.`)) {
+                        act(() => post('death', { seatId: s.id, scarletWomanTakesOver: false, demonKill: false }));
+                      }
+                    }}>
+                    Mark dead
+                  </button>
+                )}
+                {s.undoableDeathId && (
+                  <button className={chip} aria-label={`Undo ${s.displayName}'s death`}
+                    onClick={() => act(() => post('death-undo', { deathId: s.undoableDeathId }))}>
+                    Undo death
+                  </button>
+                )}
                 {s.released ? <span className="self-center text-sm text-ember">seat released</span> : (
                   <button className={chip}
                     onClick={async () => {
@@ -382,6 +410,29 @@ function Grimoire({ view, act }: { view: StView; act: (fn: () => Promise<unknown
                   </button>
                 )}
               </div>}
+              {view.day && s.isAlive && marking === s.id && (() => {
+                const swSeatId = swFor(view, s.id);
+                const mark = (demonKill: boolean) => {
+                  setMarking(null);
+                  act(() => post('death', { seatId: s.id, scarletWomanTakesOver: swSeatId !== null && swTakes, demonKill }));
+                };
+                return (
+                  <div className="mt-2 rounded-lg border border-blood-bright/40 bg-blood/10 p-3">
+                    <p>How did they die?</p>
+                    {swSeatId && (
+                      <label className="mt-1 flex min-h-12 items-center gap-2 text-sm">
+                        <input type="checkbox" className="h-5 w-5 accent-gold" checked={swTakes} onChange={e => setSwTakes(e.target.checked)} />
+                        The Scarlet Woman ({nameOf(swSeatId)}) becomes the Imp
+                      </label>
+                    )}
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      <button className={chip} onClick={() => mark(true)}>The Demon, last night</button>
+                      <button className={chip} onClick={() => mark(false)}>Another way</button>
+                      <button className={chip} onClick={() => setMarking(null)}>Cancel</button>
+                    </div>
+                  </div>
+                );
+              })()}
             </li>
           );
         })}

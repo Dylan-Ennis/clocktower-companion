@@ -148,6 +148,40 @@ test('the table, the timer and notes', async ({ browser }) => {
   expect((await stApi('timer', { action: 'clear' })).ok()).toBe(true);
   await Promise.all(everyScreen.map(page => expect(page.getByText("Time's up")).toHaveCount(0)));
 
+  // ---------------------------------------------------------------- the Storyteller's own controls
+  // The timer box: 5 minutes to start with; set 3 and start.
+  const stButton = (name: string) => stPage.getByRole('button', { name, exact: true });
+  const aPhone = phones[4];
+  await stButton('One minute less').click();
+  await stButton('One minute less').click();
+  await expect(stPage.getByText('3 min')).toBeVisible();
+  await stButton('Start').click();
+  await expect(aPhone.getByText(/^(3:00|2:5\d)$/)).toBeVisible();
+  await stButton('+1 min').click();
+  await expect(aPhone.getByText(/^(4:00|3:5\d)$/)).toBeVisible();
+  await stButton('−1 min').click();
+  await stButton('−1 min').click();
+  await expect(aPhone.getByText(/^(2:00|1:5\d)$/)).toBeVisible();
+  await stButton('End now').click();
+  await expect(aPhone.getByText("Time's up")).toBeVisible();
+  await expect(tablePage.getByText("Time's up")).toBeVisible();
+  await stButton('Hide').click();
+  await expect(aPhone.getByText("Time's up")).toHaveCount(0);
+  await expect(tablePage.getByText("Time's up")).toHaveCount(0);
+
+  // A death the Storyteller forgot to confirm last night, marked from the grimoire.
+  await stButton('Mark Bo dead').click();
+  await expect(stPage.getByText('How did they die?')).toBeVisible();
+  await stButton('The Demon, last night').click();
+  await expect(seat(2)).toHaveAttribute('data-dead', 'true');
+  await expect(stPage.getByText('killed by the Demon (marked late)')).toBeVisible();
+  await stButton("Undo Bo's death").click();
+  await expect(seat(2)).toHaveAttribute('data-dead', 'false');
+  await expect(stPage.getByText('killed by the Demon (marked late)')).toHaveCount(0);
+  // A death from an earlier night can't be undone from here.
+  await expect(stButton("Undo Ann's death")).toHaveCount(0);
+  await showsNoCharacter(tablePage, 'the table');
+
   // ---------------------------------------------------------------- the table on a phone
   const cy = phones[2];
   const chip = (page: Page, name: string) => page.getByRole('button', { name, exact: true });

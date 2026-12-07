@@ -3,30 +3,28 @@
 import { useState } from 'react';
 import { Button, Card, Select } from '@/components/ui';
 import { useConfirm } from '@/components/ui/Confirm';
-import { scarletWomanTakes, slayerShooter, slayerShot, type DaySeat } from '@/lib/rules/day';
+import { slayerShooter, slayerShot, type DaySeat } from '@/lib/rules/day';
 import { api } from '@/lib/client/api';
+import { DayTimer } from './DayTimer';
+import { daySeatsOf, swFor as scarletWomanFor } from './scarlet';
 import type { DayView, NominationView, StView } from './types';
 
 type Act = (fn: () => Promise<unknown>) => Promise<void>;
 
 const CAUSE: Record<string, string> = {
   execution: 'executed', slayer_shot: 'shot by the Slayer', virgin_trigger: 'executed by the Virgin', other: 'died',
+  demon_kill: 'killed by the Demon (marked late)',
 };
 
 /** The day, logged in a few taps: nominations, votes, the block, the execution, and public abilities. */
-export function DayPanel({ view, act }: { view: StView; act: Act }) {
+export function DayPanel({ view, act, offsetMs }: { view: StView; act: Act; offsetMs: number }) {
   const day = view.day as DayView;
   const gameId = view.game.id;
   const post = (path: string, body: unknown) => api(`/api/games/${gameId}/st/${path}`, { method: 'POST', body });
   const nameOf = (id: string) => view.seats.find(s => s.id === id)?.displayName ?? '—';
-  const teamOf = (characterId: string | null) => view.characters.find(c => c.id === characterId)?.team;
-  const daySeats: DaySeat[] = view.seats.map(s => ({
-    seatId: s.id, seatNumber: s.seatNumber, characterId: s.currentCharacterId ?? 'chef', alive: s.isAlive,
-    poisoned: day.poisonedSeatIds.includes(s.id),
-  }));
+  const daySeats = daySeatsOf(view);
   /** The Scarlet Woman's seat if she would take over from this Demon dying now. */
-  const swFor = (seatId: string) =>
-    teamOf(view.seats.find(s => s.id === seatId)?.currentCharacterId ?? null) === 'demon' ? scarletWomanTakes(daySeats, seatId, day.aliveCount) : null;
+  const swFor = (seatId: string) => scarletWomanFor(view, seatId);
 
   const alive = view.seats.filter(s => s.isAlive);
   const nominatedBy = new Set(day.nominations.map(n => n.nominatorSeatId));
@@ -49,6 +47,8 @@ export function DayPanel({ view, act }: { view: StView; act: Act }) {
           ))}
         </div>
       </div>
+
+      <DayTimer view={view} act={act} offsetMs={offsetMs} />
 
       {day.diedLastNightSeatIds.length > 0 && (
         <p className="mt-2">Died last night: <span className="text-blood-bright">{day.diedLastNightSeatIds.map(nameOf).join(', ')}</span></p>
