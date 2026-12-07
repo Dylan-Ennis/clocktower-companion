@@ -25,6 +25,8 @@ export interface NightGame {
   status: string;
   current_phase: string | null;
   st_channel_key: string;
+  /** The table screen's doorbell channel: rung whenever something the whole room can see changes. */
+  table_channel_key: string;
 }
 
 /** 'N3' → 3, 'D12' → 12. */
@@ -35,7 +37,7 @@ export function nightNumber(phase: string): number {
 export async function lockNightGame(tx: Db, gameId: string): Promise<NightGame> {
   if (!isUuid(gameId)) throw new AppError('NOT_FOUND', 'Game not found');
   const { rows } = await tx.query<NightGame>(
-    'select id, status, current_phase, st_channel_key from games where id = $1 for update',
+    'select id, status, current_phase, st_channel_key, table_channel_key from games where id = $1 for update',
     [gameId],
   );
   if (!rows[0]) throw new AppError('NOT_FOUND', 'Game not found');
@@ -157,7 +159,7 @@ async function startPhase(tx: Db, gameId: string, from: string, to: string): Pro
 async function everyone(tx: Db, game: NightGame): Promise<string[]> {
   const { rows } = await tx.query<{ channel_key: string }>(
     'select channel_key from seats where game_id = $1 order by seat_number', [game.id]);
-  return [...rows.map(r => r.channel_key), game.st_channel_key];
+  return [...rows.map(r => r.channel_key), game.st_channel_key, game.table_channel_key];
 }
 
 /** The ST's Dusk: every seat gets exactly one prompt, all at once. */

@@ -2,6 +2,7 @@ import type { Db } from '@/server/db';
 import { getCharacter } from '@/lib/characters';
 import type { SeatRow } from '@/server/games';
 import { hasOpenPrompt } from '@/server/nightPhone';
+import { publiclyAlive } from '@/server/table';
 
 /**
  * Everything a player's phone may know, right now. It never carries role or info content:
@@ -65,7 +66,7 @@ async function lifeOf(db: Db, seat: SeatRow, phase: string | null): Promise<Life
             (select np.alive_at_dusk from night_prompts np where np.seat_id = s.id and np.phase = $2 and np.kind = 'dusk') as alive_at_dusk
      from seats s where s.id = $1`,
     [seat.id, phase ?? '']);
-  const alive = phase?.startsWith('N') ? (s.alive_at_dusk ?? true) : s.is_alive;
+  const alive = publiclyAlive(phase, s.is_alive, s.alive_at_dusk);
   return { dead: !alive, ghostVoteUsed: s.ghost_vote_used };
 }
 

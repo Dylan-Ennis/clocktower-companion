@@ -63,6 +63,6 @@ export async function endGame(
     await tx.query('update phases set ended_at = now() where game_id = $1 and ended_at is null', [gameId]);
     await logEvent(tx, { gameId, phase: game.current_phase, actor: 'st', type: 'game_ended', payload: input });
     const { rows } = await tx.query<{ channel_key: string }>('select channel_key from seats where game_id = $1', [gameId]);
-    return { ring: [...rows.map(r => r.channel_key), game.st_channel_key] };
+    return { ring: [...rows.map(r => r.channel_key), game.st_channel_key, game.table_channel_key] };
   });
 }

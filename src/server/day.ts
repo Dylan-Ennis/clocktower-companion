@@ -297,7 +297,7 @@ export async function setGhostVote(db: Db, gameId: string, seatId: string, used:
       : { rows: [] as { channel_key: string }[] };
     if (!s) throw new AppError('BAD_REQUEST', 'That player is not in this game');
     await logEvent(tx, { gameId, phase: game.current_phase, actor: 'st', type: 'ghost_vote', payload: { seatId, used } });
-    return { ring: [s.channel_key, game.st_channel_key] };
+    return { ring: [s.channel_key, game.st_channel_key, game.table_channel_key] };
   });
 }
 
@@ -324,7 +324,7 @@ async function scarletWomanTakeover(tx: Db, gameId: string, phase: string, seats
   await tx.query(`update seats set current_character_id = 'imp', current_alignment = 'evil' where id = $1`, [sw.seatId]);
 }
 
-const everyone = (game: NightGame, seats: DaySeatRow[]) => [...seats.map(s => s.channelKey), game.st_channel_key];
+const everyone = (game: NightGame, seats: DaySeatRow[]) => [...seats.map(s => s.channelKey), game.st_channel_key, game.table_channel_key];
 
 /** Executes the player on the block. One execution a day. */
 export async function execute(db: Db, gameId: string, nominationId: string, opts: { scarletWomanTakesOver: boolean }): Promise<Rings> {

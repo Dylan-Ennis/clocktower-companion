@@ -2,7 +2,7 @@ import { strToU8, zipSync } from 'fflate';
 import type { Db } from '@/server/db';
 
 /** Columns never exported: they are secrets, not game data. */
-const SECRET_COLUMNS = new Set(['seat_token_hash', 'channel_key', 'st_code_hash', 'st_channel_key', 'admin_code_hash']);
+const SECRET_COLUMNS = new Set(['seat_token_hash', 'channel_key', 'st_code_hash', 'st_channel_key', 'table_channel_key', 'admin_code_hash']);
 
 /**
  * One CSV cell. RFC 4180 quoting, and a leading ' on text that a spreadsheet would read as a

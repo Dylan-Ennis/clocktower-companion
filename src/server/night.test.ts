@@ -45,8 +45,9 @@ describe('openNight (Dusk)', () => {
     expect(at('imp')).toMatchObject({ title: 'Pick the player you suspect most', record_as: 'suspicion' });
     // The Monk doesn't act on night 1, so the Drunk who thinks they're the Monk gets the decoy too.
     expect(at('drunk')).toMatchObject({ acting_character_id: 'monk', record_as: 'suspicion' });
-    expect(r.ring).toHaveLength(9);
-    expect(new Set(r.ring).size).toBe(9);
+    // Eight seats, the Storyteller and the table screen.
+    expect(r.ring).toHaveLength(10);
+    expect(new Set(r.ring).size).toBe(10);
   });
 
   it('cannot be tapped twice, even at the same moment', async () => {
@@ -108,7 +109,7 @@ describe('dawn', () => {
       [g.gameId, poisoner.playerId, empath.playerId]);
     await db.query(`update night_prompts set submitted_at = now() where seat_id = $1`, [poisoner.id]);
     const r = await dawn(db, g.gameId);
-    expect(r.ring).toHaveLength(9);
+    expect(r.ring).toHaveLength(10);
     expect(await phaseOf(g.gameId)).toBe('D1');
     const rows = await prompts(g.gameId, 'N1');
     expect(rows.filter(p => p.seat_id !== poisoner.id).every(p => p.closed_at !== null)).toBe(true);
