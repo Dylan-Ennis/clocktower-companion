@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { Card, Label } from '@/components/ui';
 import { FREE_MAX, loadNotes, NOTE_MAX, saveNotes, type GameNotes } from '@/lib/client/notes';
 import type { TableSeatView } from '@/components/table/TableCircle';
-import { CHIP } from './TableSheet';
+import { CHIP, SheetHeader } from './TableSheet';
 
 const FIELD = 'w-full rounded-lg border border-gold/25 bg-ink/70 px-3 text-base text-parchment placeholder:text-mist/60 focus:border-gold focus:outline-none';
 
@@ -15,7 +15,7 @@ const FIELD = 'w-full rounded-lg border border-gold/25 bg-ink/70 px-3 text-base 
  */
 export function NotesSheet({ gameId, table, mySeatNumber, onBack }: {
   gameId: string;
-  table: { seats: TableSeatView[] };
+  table: { phase: string | null; seats: TableSeatView[] };
   mySeatNumber: number;
   onBack: () => void;
 }) {
@@ -26,10 +26,9 @@ export function NotesSheet({ gameId, table, mySeatNumber, onBack }: {
   };
 
   return (
-    <div className="flex flex-1 flex-col gap-4">
-      <div><button type="button" className={CHIP} onClick={onBack}>Back</button></div>
-      <Card>
-        <h1 className="mb-3 text-xl">Your notes</h1>
+    <div className="flex flex-1 flex-col items-center gap-3 pb-[6dvh]">
+      <SheetHeader phase={table.phase} title="My notes" />
+      <Card className="w-full">
         <ul className="flex flex-col gap-2">
           {table.seats.map(seat => (
             <li key={seat.seatNumber} className="flex items-center gap-2">
@@ -61,8 +60,11 @@ export function NotesSheet({ gameId, table, mySeatNumber, onBack }: {
             className={`${FIELD} py-2`}
           />
         </div>
-        <p className="mt-3 text-sm text-mist">Only on this phone. Nobody else sees it.</p>
       </Card>
+      <div className="mt-auto flex w-full flex-col items-center gap-2 text-center">
+        <p className="text-sm text-mist">Only on this phone. Nobody else sees it.</p>
+        <div className="flex min-h-16 items-center"><button type="button" className={CHIP} onClick={onBack}>Back</button></div>
+      </div>
     </div>
   );
 }

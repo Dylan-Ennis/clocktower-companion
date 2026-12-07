@@ -8,7 +8,7 @@ import { Sky } from '@/components/sky/Sky';
 import { TableCircle, type TableCentre } from '@/components/table/TableCircle';
 import { useCountdown } from '@/components/table/useCountdown';
 import { api, ApiError } from '@/lib/client/api';
-import { clockOffset } from '@/lib/client/countdown';
+import { clockOffset, steadyOffset } from '@/lib/client/countdown';
 import { useDoorbell } from '@/lib/client/useDoorbell';
 import type { TableView } from '@/server/table';
 
@@ -33,6 +33,9 @@ export function TableScreen() {
   // The view, with the gap to the server's clock measured as it arrived (for the timer).
   const [got, setGot] = useState<{ view: Answer; offsetMs: number } | null>(null);
   const [missing, setMissing] = useState(false);
+  // Two failed tries in a row means the connection is gone: say so, so nobody trusts an old table.
+  const failures = useRef(0);
+  const [offline, setOffline] = useState(false);
   const host = useSyncExternalStore(noopSubscribe, () => window.location.host, () => '');
   const portrait = useSyncExternalStore(onTurn, () => window.matchMedia(PORTRAIT).matches, () => false);
 
@@ -43,13 +46,17 @@ export function TableScreen() {
     try {
       const view = await api<Answer>(`/api/rooms/${encodeURIComponent(roomCode)}/table`);
       if (mine !== latest.current) return;
-      setGot({ view, offsetMs: clockOffset(view.now, Date.now()) });
+      const measured = clockOffset(view.now, Date.now());
+      setGot(had => ({ view, offsetMs: steadyOffset(had ? had.offsetMs : null, measured) }));
       setMissing(false);
+      failures.current = 0;
+      setOffline(false);
     } catch (err) {
       if (mine !== latest.current) return;
       // No such room: say so, and keep asking in case the code was typed before the game was made.
-      // Any other failure (no signal): keep showing what we have; the next try may work.
-      if (err instanceof ApiError && err.code === 'NOT_FOUND') { setGot(null); setMissing(true); }
+      // Any other failure (no signal): keep showing what we have, and say so after a second miss.
+      if (err instanceof ApiError && err.code === 'NOT_FOUND') { setGot(null); setMissing(true); failures.current = 0; setOffline(false); }
+      else if (++failures.current >= 2) setOffline(true);
     }
   }, [roomCode]);
 
@@ -88,6 +95,11 @@ export function TableScreen() {
       <h1 className="sr-only">The table for room {roomCode}</h1>
       {view && (
         <TableCircle seats={view.seats} shape={portrait ? 'tall' : 'wide'} pill={kind === 'day'} centre={centre} className="h-full w-full" />
+      )}
+      {offline && (
+        <p role="status" className="fixed inset-x-0 top-[2vmin] mx-auto w-fit rounded-lg border border-ember/60 bg-ink/85 px-4 py-2 text-parchment">
+          Connection lost — retrying…
+        </p>
       )}
       {missing && (
         <div className="rounded-2xl bg-ink/80 p-6 text-center">

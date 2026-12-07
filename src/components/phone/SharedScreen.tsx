@@ -32,7 +32,7 @@ export function SharedScreen({ name, onReveal, busy, life, phase, timer, onTable
         </p>
         {/* Hangs below the name without taking room, so nothing moves when the timer starts or stops. */}
         {timer != null && (
-          <p className="absolute left-1/2 top-full mt-1 -translate-x-1/2 whitespace-nowrap rounded-full bg-ink/85 px-5 py-1 text-3xl font-bold tabular-nums text-parchment">
+          <p className="absolute left-1/2 top-full mt-1 -translate-x-1/2 whitespace-nowrap rounded-full bg-ink/85 px-5 py-0.5 text-2xl font-bold tabular-nums text-parchment">
             {timer}
           </p>
         )}

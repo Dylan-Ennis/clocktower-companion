@@ -14,7 +14,7 @@ import { Sky } from '@/components/sky/Sky';
 import { useCountdown } from '@/components/table/useCountdown';
 import { Card, ErrorText, Sigil } from '@/components/ui';
 import { api, ApiError } from '@/lib/client/api';
-import { clockOffset } from '@/lib/client/countdown';
+import { clockOffset, steadyOffset } from '@/lib/client/countdown';
 import { useDoorbell } from '@/lib/client/useDoorbell';
 import type { TableView } from '@/server/table';
 
@@ -40,7 +40,7 @@ export function PlayerPhone() {
   // The table or the notes, opened from the waiting screen. Anything private arriving closes it.
   const [sheet, setSheet] = useState<'table' | 'notes' | null>(null);
   // The gap to the server's clock, measured as each answer arrives (for the day timer).
-  const [offsetMs, setOffsetMs] = useState(0);
+  const [offsetMs, setOffsetMs] = useState<number | null>(null);
 
   // Night or day behind every screen (cards and prompts too); public, so the same on every phone.
   // Before the game (lobby) and after it, night. Not known until the first answer arrives.
@@ -61,7 +61,10 @@ export function PlayerPhone() {
       const v = await api<PhoneView>(`/api/games/${gameId}/me`);
       if (mine !== latest.current) return;
       setView(v);
-      if ('table' in v) setOffsetMs(clockOffset(v.table.now, Date.now()));
+      if ('table' in v) {
+        const measured = clockOffset(v.table.now, Date.now());
+        setOffsetMs(inUse => steadyOffset(inUse, measured));
+      }
       if (v.screen !== 'waiting') setSheet(null);
       // Dawn (or the ST) closed the prompt while it was open: put it away.
       // An open prompt stays open while a card arrives; it's put away only when the night closed it.
@@ -96,7 +99,7 @@ export function PlayerPhone() {
   useDoorbell(view?.channelKey, refresh);
 
   const table = view && 'table' in view ? view.table : null;
-  const timer = useCountdown(table?.timer?.endsAt, offsetMs);
+  const timer = useCountdown(table?.timer?.endsAt, offsetMs ?? 0);
 
   async function reveal() {
     setBusy(true);

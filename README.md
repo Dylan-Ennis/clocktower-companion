@@ -115,7 +115,7 @@ On Vercel each copy of the app keeps at most 3 database connections; Supabase's 
 
 | Command | What it checks |
 |---|---|
-| `npm test` | The whole suite (471 tests) on an in-memory Postgres (PGlite). |
+| `npm test` | The whole suite (477 tests) on an in-memory Postgres (PGlite). |
 | `npm run test:pg` | The same suite on a real PostgreSQL server, so the "two phones at once" tests really run at once. Uses a throwaway local server on port 55432, made from the PostgreSQL binaries already installed (set `PG_BIN` if they're not in the default place). Add `-- --remove` to delete its folder afterwards. |
 | `npm run e2e` | Real browsers (Playwright). One full game with a Storyteller and seven phones, checking no phone ever shows a character outside its own reveal; and a second game with five phones and a TV, checking the table screen, the day timer and notes. Needs `npx playwright install chromium` once. |
 | `npx tsx scripts/smoke.ts [url]` | A full game over HTTP against a running server (defaults to `http://localhost:3000`). |

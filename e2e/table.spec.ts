@@ -1,7 +1,7 @@
 // The table screen, the day timer and notes, in real browsers: a Storyteller, five phones and a
 // shared "TV" page. As in full-game.spec.ts, the phones go through the screens a player uses and
 // the Storyteller's moves go through its own API unless the step is about the Storyteller's screen.
-import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import data from '../src/data/characters/trouble-brewing.json' with { type: 'json' };
 
 const NAMES = ['Ann', 'Bo', 'Cy', 'Di', 'Ed'];
@@ -143,6 +143,12 @@ test('the table, the timer and notes', async ({ browser }) => {
   const everyScreen = [...phones, tablePage];
   expect((await stApi('timer', { action: 'start', minutes: 5 })).ok()).toBe(true);
   await Promise.all(everyScreen.map(page => expect(page.getByText(/^(5:00|4:5\d)$/)).toBeVisible()));
+  // On a short phone (an iPhone SE in Safari) the timer must not run into the logo.
+  await phones[0].setViewportSize({ width: 375, height: 553 });
+  const timerBox = await phones[0].getByText(/^\d:\d\d$/).boundingBox();
+  const logoBox = await phones[0].locator('main svg').first().boundingBox();
+  expect(timerBox && logoBox && timerBox.y + timerBox.height <= logoBox.y, 'the timer ends above the logo').toBe(true);
+  await phones[0].setViewportSize({ width: 390, height: 844 });
   expect((await stApi('timer', { action: 'end' })).ok()).toBe(true);
   await Promise.all(everyScreen.map(page => expect(page.getByText("Time's up")).toBeVisible()));
   expect((await stApi('timer', { action: 'clear' })).ok()).toBe(true);
@@ -183,10 +189,19 @@ test('the table, the timer and notes', async ({ browser }) => {
   await showsNoCharacter(tablePage, 'the table');
 
   // ---------------------------------------------------------------- the table on a phone
+  /** `lower` starts below where `upper` ends. */
+  const isBelow = async (upper: Locator, lower: Locator) => {
+    const [a, b] = [await upper.boundingBox(), await lower.boundingBox()];
+    expect(a && b && b.y >= a.y + a.height - 1, 'the second thing sits below the first').toBe(true);
+  };
   const cy = phones[2];
   const chip = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
   await chip(cy, 'Table').click();
   await expect(cy.locator('[data-seat]')).toHaveCount(5);
+  // As in the approved mockup: the phase and "The table" above the picture, "Back" under it.
+  await expect(cy.getByRole('heading', { name: 'The table' })).toBeVisible();
+  await expect(cy.getByText('Day 2')).toBeVisible();
+  await isBelow(cy.locator('svg:has([data-seat])'), chip(cy, 'Back'));
   await expect(cy.locator('[data-seat="1"]')).toHaveAttribute('data-dead', 'true');
   await expect(cy.locator('[data-seat][data-dead="false"]')).toHaveCount(4);
   await showsNoCharacter(cy, "a phone's table");
@@ -199,6 +214,10 @@ test('the table, the timer and notes', async ({ browser }) => {
   const LATE = 'changed their story zq3x';
   await chip(cy, 'Notes').click();
   await expect(cy.getByText('Only on this phone. Nobody else sees it.')).toBeVisible();
+  // As in the approved mockup: "My notes" on top, then the notes, the privacy line, and "Back" last.
+  await expect(cy.getByRole('heading', { name: 'My notes' })).toBeVisible();
+  await isBelow(cy.getByLabel('Other notes'), cy.getByText('Only on this phone. Nobody else sees it.'));
+  await isBelow(cy.getByText('Only on this phone. Nobody else sees it.'), chip(cy, 'Back'));
   // Their own seat has no note.
   await expect(cy.getByText('(you)')).toBeVisible();
   await expect(cy.getByLabel('Note on Cy')).toHaveCount(0);
@@ -227,6 +246,13 @@ test('the table, the timer and notes', async ({ browser }) => {
   await chip(cy, 'Notes').click();
   await expect(cy.getByLabel('Note on Di')).toHaveValue(LATE);
   await expect(cy.getByLabel('Note on Bo')).toHaveValue(NOTE);
+
+  // The TV says so when it loses its connection, instead of quietly showing an old table.
+  await tablePage.context().setOffline(true);
+  await expect(tablePage.getByText('Connection lost — retrying…')).toBeVisible();
+  await tablePage.context().setOffline(false);
+  await expect(tablePage.getByText('Connection lost — retrying…')).toHaveCount(0);
+  await expect(tablePage.locator('[data-seat]')).toHaveCount(5);
 
   // Notes never leave the phone: nothing any phone sent carries them.
   expect(sent.length).toBeGreaterThan(20);

@@ -357,6 +357,14 @@ export async function confirmKill(db: Db, gameId: string, input: ConfirmedKill):
     // Undo tonight's earlier confirmation first.
     await undoKill(tx, gameId, phase);
 
+    // Someone the Storyteller marked dead by hand tonight ("Mark dead" on the grimoire) can't die
+    // again here: that would leave two deaths for one player. (Checked after the undo above, so
+    // changing an earlier confirmation of the same kill is still fine; a refusal undoes nothing.)
+    if (diedSeatId) {
+      const { rows: [now] } = await tx.query<{ is_alive: boolean }>('select is_alive from seats where id = $1 and game_id = $2', [diedSeatId, gameId]);
+      if (now && !now.is_alive) bad('That player is already marked dead. Undo that death first, then confirm the kill.');
+    }
+
     // Apply the new one.
     await tx.query(
       `update night_actions set outcome = $4, ability_worked = $5

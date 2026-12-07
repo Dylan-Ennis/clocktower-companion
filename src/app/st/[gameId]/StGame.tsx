@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { Button, Card, ErrorText, Select, Sigil, teamLabel, teamStyle } from '@/components/ui';
 import { useConfirm } from '@/components/ui/Confirm';
 import { api, ApiError, storage } from '@/lib/client/api';
-import { clockOffset } from '@/lib/client/countdown';
+import { clockOffset, steadyOffset } from '@/lib/client/countdown';
 import { useDoorbell } from '@/lib/client/useDoorbell';
 import { DayPanel } from './DayPanel';
 import { EndGamePanel } from './EndGamePanel';
@@ -30,7 +30,7 @@ export function StGame() {
   const failures = useRef(0);
   const [offline, setOffline] = useState(false);
   // The gap to the server's clock, measured as each answer arrives (for the day timer).
-  const [offsetMs, setOffsetMs] = useState(0);
+  const [offsetMs, setOffsetMs] = useState<number | null>(null);
 
   // An answer older than one already shown is dropped: a poll that started before a save and
   // lands after it never puts the old state back. (Slow answers still show, in order.)
@@ -43,7 +43,8 @@ export function StGame() {
       if (mine < shown.current) return;
       shown.current = mine;
       setView(v);
-      setOffsetMs(clockOffset(v.game.now, Date.now()));
+      const measured = clockOffset(v.game.now, Date.now());
+      setOffsetMs(inUse => steadyOffset(inUse, measured));
       failures.current = 0;
       setOffline(false);
     } catch (err) {
@@ -152,7 +153,7 @@ export function StGame() {
         <>
           <EndGamePanel view={view} act={act} />
           {view.night && <NightPanel view={view} act={act} />}
-          {view.day && <DayPanel view={view} act={act} offsetMs={offsetMs} />}
+          {view.day && <DayPanel view={view} act={act} offsetMs={offsetMs ?? 0} />}
           <Grimoire view={view} act={act} />
         </>
       )}

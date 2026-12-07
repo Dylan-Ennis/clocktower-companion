@@ -3,6 +3,7 @@ import { dawn, openNight } from '@/server/night';
 import { openPrompt, submitPrompt } from '@/server/nightPhone';
 import { confirmKill, nightView, reopenPrompt, sendTrigger, setPoisonOverride, type NightRowCharacter } from '@/server/nightSt';
 import { phoneView, revealNext } from '@/server/phone';
+import { markDeath, undoDeath } from '@/server/day';
 import { sendInfo, setRavenPreset } from '@/server/nightInfo';
 import { stView } from '@/server/stView';
 import { startedGame, type StartedGame } from '@/server/nightTestKit';
@@ -246,5 +247,37 @@ describe('info in the night view', () => {
     await setRavenPreset(db, g.gameId, id('ravenkeeper'), preset);
     expect((await row('ravenkeeper')).raven?.preset).toEqual(preset);
     expect((await row('imp')).raven).toBeNull();
+  });
+});
+
+describe('a death marked by hand tonight, then the kill box (Plan 10 review)', () => {
+  const deathsOf = async (c: string) =>
+    (await db.query<{ id: string; cause: string }>(
+      `select d.id, d.cause::text as cause from deaths d join seats s on s.player_id = d.player_id and s.game_id = d.game_id
+       where d.game_id = $1 and s.id = $2 order by d.cause`, [g.gameId, id(c)])).rows;
+
+  it('refuses to kill the same player twice, and says how to put it right', async () => {
+    await submit('imp', 'chef');
+    await markDeath(db, g.gameId, id('chef'));
+    const e = await errOf(confirmKill(db, g.gameId, { outcome: 'kill_succeeded', diedSeatId: id('chef'), newImpSeatId: null }));
+    expect(e).toMatchObject({ code: 'BAD_REQUEST', message: 'That player is already marked dead. Undo that death first, then confirm the kill.' });
+    expect((await deathsOf('chef')).map(d => d.cause)).toEqual(['other']);
+    expect((await seatState('chef')).is_alive).toBe(false);
+  });
+
+  it('after the hand-marked death is undone, the kill goes through as one death', async () => {
+    await submit('imp', 'chef');
+    await markDeath(db, g.gameId, id('chef'));
+    await undoDeath(db, g.gameId, (await deathsOf('chef'))[0].id);
+    await confirmKill(db, g.gameId, { outcome: 'kill_succeeded', diedSeatId: id('chef'), newImpSeatId: null });
+    expect((await deathsOf('chef')).map(d => d.cause)).toEqual(['demon_kill']);
+  });
+
+  it('refuses a Mayor bounce onto a player already marked dead', async () => {
+    await submit('imp', 'mayor');
+    await markDeath(db, g.gameId, id('chef'));
+    const e = await errOf(confirmKill(db, g.gameId, { outcome: 'mayor_redirect', diedSeatId: id('chef'), newImpSeatId: null }));
+    expect(e).toMatchObject({ code: 'BAD_REQUEST' });
+    expect((await deathsOf('chef')).map(d => d.cause)).toEqual(['other']);
   });
 });

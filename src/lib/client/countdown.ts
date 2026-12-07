@@ -9,6 +9,18 @@ export function clockOffset(serverNowIso: string, clientNowMs: number): number {
   return Date.parse(serverNowIso) - clientNowMs;
 }
 
+/**
+ * The offset to count with, given the one in use and a new measurement. Every measurement comes
+ * out short by however long the answer took to arrive, so the largest one seen is the nearest to
+ * the truth: keeping it stops the timer jumping back a second or two after a slow answer. A
+ * measurement more than a few seconds away from the one in use means the device's clock was
+ * changed, and starts again.
+ */
+export function steadyOffset(inUse: number | null, measured: number): number {
+  if (inUse === null || Math.abs(measured - inUse) > 5_000) return measured;
+  return Math.max(inUse, measured);
+}
+
 /** Milliseconds until `endsAtIso` (zero or less once it has passed). */
 export function msLeft(endsAtIso: string, offsetMs: number, clientNowMs: number): number {
   return Date.parse(endsAtIso) - (clientNowMs + offsetMs);
