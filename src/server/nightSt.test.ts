@@ -3,8 +3,8 @@ import { dawn, openNight } from '@/server/night';
 import { openPrompt, submitPrompt } from '@/server/nightPhone';
 import { confirmKill, nightView, reopenPrompt, sendTrigger, setPoisonOverride, type NightRowCharacter } from '@/server/nightSt';
 import { phoneView, revealNext } from '@/server/phone';
-import { markDeath, undoDeath } from '@/server/day';
-import { sendInfo, setRavenPreset } from '@/server/nightInfo';
+import { dayView, markDeath, undoDeath } from '@/server/day';
+import { loadInfoContext, sendInfo, setRavenPreset } from '@/server/nightInfo';
 import { stView } from '@/server/stView';
 import { startedGame, type StartedGame } from '@/server/nightTestKit';
 import type { Db } from '@/server/db';
@@ -298,5 +298,95 @@ describe('a player who died tonight, on the night list', () => {
     expect(rk.diedTonight).toBe(true);
     expect(rk.raven).not.toBeNull();
     expect(rk.trigger?.state).toBe('ready');
+  });
+});
+
+// The rules: a poisoned player is poisoned only while a Poisoner is in play.
+describe('poison ends when the Poisoner is gone', () => {
+  const kill = (c: string) => confirmKill(db, g.gameId, { outcome: 'kill_succeeded', diedSeatId: id(c), newImpSeatId: null });
+  const poisonedByDay = async () => (await dayView(db, g.gameId))!.poisonedSeatIds;
+
+  it('a player who acts after the Demon is no longer poisoned once the Demon kills the Poisoner', async () => {
+    await submit('poisoner', 'empath');
+    expect(await row('empath')).toMatchObject({ poisonedBy: 'poisoner', worked: false });
+    await submit('imp', 'poisoner');
+    await kill('poisoner');
+    expect(await row('empath')).toMatchObject({ poisonedBy: null, worked: true });
+  });
+
+  it('a player who acted before the Demon was still poisoned when they acted', async () => {
+    await submit('poisoner', 'monk');
+    await submit('imp', 'poisoner');
+    await kill('poisoner');
+    expect(await row('monk')).toMatchObject({ poisonedBy: 'poisoner', worked: false });
+  });
+
+  it('the poison is back if the kill is changed and the Poisoner lives', async () => {
+    await submit('poisoner', 'empath');
+    await submit('imp', 'poisoner');
+    await kill('poisoner');
+    await confirmKill(db, g.gameId, { outcome: 'poisoned_no_effect', diedSeatId: null, newImpSeatId: null });
+    expect(await row('empath')).toMatchObject({ poisonedBy: 'poisoner', worked: false });
+  });
+
+  it("the Storyteller's own poison call does not depend on the Poisoner", async () => {
+    await setPoisonOverride(db, g.gameId, id('empath'), true);
+    await submit('imp', 'poisoner');
+    await kill('poisoner');
+    expect(await row('empath')).toMatchObject({ poisonedBy: 'storyteller', worked: false });
+  });
+
+  it("the Spy's grimoire stops showing the poison once the Poisoner is dead", async () => {
+    await submit('poisoner', 'empath');
+    expect((await loadInfoContext(db, g.gameId, 'N2', id('chef'))).poisonedSeatIds).toEqual([id('empath')]);
+    await submit('imp', 'poisoner');
+    await kill('poisoner');
+    expect((await loadInfoContext(db, g.gameId, 'N2', id('chef'))).poisonedSeatIds).toEqual([]);
+  });
+
+  it('by day the poison lasts only while the Poisoner is alive', async () => {
+    await submit('poisoner', 'soldier');
+    await dawn(db, g.gameId);
+    expect(await poisonedByDay()).toEqual([id('soldier')]);
+    const died = await db.query<{ id: string }>('select id from deaths where game_id = $1', [g.gameId]);
+    expect(died.rows).toHaveLength(0);
+    await markDeath(db, g.gameId, id('poisoner'));
+    expect(await poisonedByDay()).toEqual([]);
+    // Undoing the death puts the poison back.
+    const { rows: [death] } = await db.query<{ id: string }>('select id from deaths where game_id = $1', [g.gameId]);
+    await undoDeath(db, g.gameId, death.id);
+    expect(await poisonedByDay()).toEqual([id('soldier')]);
+  });
+
+  it('by day the poison is gone after a night in which the Poisoner was killed', async () => {
+    await submit('poisoner', 'soldier');
+    await submit('imp', 'poisoner');
+    await kill('poisoner');
+    await dawn(db, g.gameId);
+    expect(await poisonedByDay()).toEqual([]);
+  });
+
+  it('by day the poison is gone if the Poisoner has become the Imp', async () => {
+    await submit('poisoner', 'soldier');
+    await dawn(db, g.gameId);
+    await db.query(`update seats set current_character_id = 'imp' where id = $1`, [id('poisoner')]);
+    expect(await poisonedByDay()).toEqual([]);
+  });
+
+  it('records a Fortune Teller as not poisoned for a night the Poisoner died in', async () => {
+    g = await startedGame(db, ['fortuneteller', 'empath', 'chef', 'washerwoman', 'soldier', 'poisoner', 'imp']);
+    await openNight(db, g.gameId);
+    await dawn(db, g.gameId);
+    for (const s of g.seats) await revealNext(db, s);
+    await openNight(db, g.gameId); // N2
+    await submit('poisoner', 'fortuneteller');
+    await submit('fortuneteller', 'chef', 'imp');
+    await submit('imp', 'poisoner');
+    await kill('poisoner');
+    await dawn(db, g.gameId);
+    const { rows: [ft] } = await db.query<{ was_poisoned: boolean; ability_worked: boolean }>(
+      `select was_poisoned, ability_worked from night_actions where game_id = $1 and phase = 'N2' and player_id = $2`,
+      [g.gameId, g.seatOf('fortuneteller').playerId]);
+    expect(ft).toEqual({ was_poisoned: false, ability_worked: true });
   });
 });

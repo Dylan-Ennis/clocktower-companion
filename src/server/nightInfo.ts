@@ -8,7 +8,7 @@ import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
 import { buildNightChecklist } from '@/lib/rules/nightChecklist';
 import {
-  becameDemonToday, executedToday, loadFacts, loadSnapshot, lockNightGame, nightNumber, requireNight, type Rings, type SnapshotSeat,
+  becameDemonToday, executedToday, loadFacts, loadSnapshot, lockNightGame, nightNumber, poisonerGone, requireNight, type Rings, type SnapshotSeat,
 } from '@/server/night';
 
 export interface SentInfo {
@@ -78,6 +78,8 @@ export async function loadInfoGrimoire(tx: Db, gameId: string, phase: string): P
 
   const snapshot = await loadSnapshot(tx, gameId, phase);
   const facts = snapshot.length ? (await loadFacts(tx, gameId, phase, snapshot)).facts : null;
+  // The Poisoner's poison is gone from the grimoire once the Poisoner is out of play.
+  const gone = facts ? await poisonerGone(tx, gameId, facts.poisonerSeatId) : false;
 
   const seats = seatRows.map(s => ({
     seatId: s.id, seatNumber: s.seat_number, name: s.display_name, characterId: s.current_character_id,
@@ -87,7 +89,7 @@ export async function loadInfoGrimoire(tx: Db, gameId: string, phase: string): P
     seats,
     redHerringSeatId: setup?.red_herring_player_id ? (seatOfPlayer.get(setup.red_herring_player_id) ?? null) : null,
     executedSeatId: executed ? (seatOfPlayer.get(executed.player_id) ?? null) : null,
-    poisonedSeatIds: facts ? Object.keys(facts.poisonedBy) : [],
+    poisonedSeatIds: facts ? Object.keys(facts.poisonedBy).filter(id => !(gone && facts.poisonedBy[id] === 'poisoner')) : [],
     protectedSeatId: facts?.protectedSeatId ?? null,
     masterSeatId: facts?.masterSeatId ?? null,
     bluffs: setup ? [setup.demon_bluff_1, setup.demon_bluff_2, setup.demon_bluff_3].filter((b): b is string => !!b) : [],

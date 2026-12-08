@@ -1,7 +1,7 @@
 import type { Db } from '@/server/db';
 import { getCharacter } from '@/lib/characters';
 import { actingCharacterFor, type NightSeat } from '@/lib/rules/nightChecklist';
-import { nightFacts, type FactAction, type FactSeat, type NightFacts } from '@/lib/rules/nightFacts';
+import { nightFacts, standingWhenActed, type FactAction, type FactSeat, type NightFacts } from '@/lib/rules/nightFacts';
 import { duskPromptFor } from '@/lib/rules/prompts';
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
@@ -139,11 +139,33 @@ export async function executedToday(tx: Db, gameId: string, night: number): Prom
   return rows.length > 0;
 }
 
-/** Seats poisoned during day k: poison from night k lasts through the day. */
+/** Whether tonight's Poisoner is out of play now: dead, or no longer the Poisoner. */
+export async function poisonerGone(tx: Db, gameId: string, poisonerSeatId: string | null): Promise<boolean> {
+  if (!poisonerSeatId) return false;
+  const { rows: [seat] } = await tx.query<{ is_alive: boolean; current_character_id: string }>(
+    'select is_alive, current_character_id from seats where game_id = $1 and id = $2', [gameId, poisonerSeatId]);
+  return !seat || !seat.is_alive || seat.current_character_id !== 'poisoner';
+}
+
+/** Whether a character acts after the Demon on nights after the first. */
+export function actsAfterDemon(characterId: string): boolean {
+  const order = getCharacter(characterId).otherNightOrder;
+  const demon = getCharacter('imp').otherNightOrder;
+  return order !== null && demon !== null && order > demon;
+}
+
+/**
+ * Seats poisoned during day k: poison from night k lasts through the day, but the Poisoner's
+ * only while that Poisoner is alive and still the Poisoner. Read live, so undoing a death
+ * brings the poison back.
+ */
 export async function poisonedOnDay(tx: Db, gameId: string, day: number): Promise<Set<string>> {
   const { rows } = await tx.query<{ seat_id: string }>(
-    `select s.id as seat_id from status_effects e join seats s on s.game_id = e.game_id and s.player_id = e.player_id
-     where e.game_id = $1 and e.phase = $2 and e.effect = 'poisoned'`,
+    `select s.id as seat_id from status_effects e
+     join seats s on s.game_id = e.game_id and s.player_id = e.player_id
+     left join seats src on src.game_id = e.game_id and src.player_id = e.source_player_id
+     where e.game_id = $1 and e.phase = $2 and e.effect = 'poisoned'
+       and (e.source_player_id is null or (src.is_alive and src.current_character_id = 'poisoner'))`,
     [gameId, `N${day}`]);
   return new Set(rows.map(r => r.seat_id));
 }
@@ -249,13 +271,15 @@ export async function dawn(db: Db, gameId: string): Promise<Rings> {
     const { facts, actions } = await loadFacts(tx, gameId, phase, snapshot);
     const bySeat = new Map(snapshot.map(s => [s.seatId, s]));
     const playerOf = (seatId: string | null) => (seatId ? (bySeat.get(seatId)?.playerId ?? null) : null);
+    const gone = await poisonerGone(tx, gameId, facts.poisonerSeatId);
 
     for (const a of actions) {
       const seat = bySeat.get(a.seatId)!;
+      const stood = standingWhenActed(facts, seat, actsAfterDemon(a.actingAs), gone);
       await tx.query(
         `update night_actions set was_poisoned = $4, was_drunk = $5, ability_worked = coalesce(ability_worked, $6)
          where game_id = $1 and phase = $2 and player_id = $3`,
-        [gameId, phase, seat.playerId, Boolean(facts.poisonedBy[a.seatId]), seat.characterId === 'drunk', facts.worked[a.seatId]],
+        [gameId, phase, seat.playerId, Boolean(stood.poisonedBy), seat.characterId === 'drunk', stood.worked],
       );
     }
 

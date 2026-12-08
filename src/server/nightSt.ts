@@ -3,11 +3,12 @@ import { getCharacter, type SpecialStepKind } from '@/lib/characters';
 import { KILL_OUTCOMES, starpassCandidate, suggestKill, type KillOutcome, type KillSuggestion } from '@/lib/rules/kill';
 import { checkInfo, infoKindFor, suggestInfo, type InfoDraft, type InfoKind, type RavenPreset } from '@/lib/rules/info';
 import { buildNightChecklist } from '@/lib/rules/nightChecklist';
+import { standingWhenActed } from '@/lib/rules/nightFacts';
 import { triggeredPromptFor } from '@/lib/rules/prompts';
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
 import {
-  becameDemonToday, executedToday, loadFacts, loadSnapshot, lockNightGame, nightNumber, requireNight,
+  actsAfterDemon, becameDemonToday, executedToday, loadFacts, loadSnapshot, lockNightGame, nightNumber, poisonerGone, requireNight,
   type LoadedAction, type Rings, type SnapshotSeat,
 } from '@/server/night';
 import { loadInfoGrimoire, sentInfoFor, type SentInfo } from '@/server/nightInfo';
@@ -111,6 +112,7 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
   const night = nightNumber(phase);
   const prompts = await promptStates(db, gameId, phase);
   const { facts, actions, overrides } = await loadFacts(db, gameId, phase, snapshot);
+  const gone = await poisonerGone(db, gameId, facts.poisonerSeatId);
   const { rows: died } = await db.query<{ seat_id: string }>(
     `select s.id as seat_id from deaths d join seats s on s.game_id = d.game_id and s.player_id = d.player_id
      where d.game_id = $1 and d.phase = $2`, [gameId, phase]);
@@ -174,9 +176,8 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
       actingAs: step.actingAs,
       isDrunk: step.isDrunk,
       hints: step.hints,
-      poisonedBy: facts.poisonedBy[step.seatId] ?? null,
+      ...standingWhenActed(facts, step, actsAfterDemon(step.actingAs), gone),
       poisonOverride: overrides[step.seatId] ?? null,
-      worked: facts.worked[step.seatId] ?? false,
       realPrompt,
       submission: realPrompt ? asSubmission(own) : null,
       kill: isImpRow

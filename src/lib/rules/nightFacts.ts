@@ -70,3 +70,18 @@ export function nightFacts(seats: FactSeat[], actions: FactAction[], overrides: 
     poisonerSeatId,
   };
 }
+
+/**
+ * How a seat stood when it acted. The Poisoner's poison lasts only while a Poisoner is in
+ * play, so once the Poisoner is gone (dead, or no longer the Poisoner) it no longer counts for
+ * characters that act after the Demon. Characters that acted before the Demon were still
+ * poisoned when they acted. The Storyteller's own poison call never ends this way.
+ * @param afterDemon whether this seat's character acts after the Demon in the night order
+ */
+export function standingWhenActed(
+  facts: NightFacts, seat: { seatId: string; characterId: string }, afterDemon: boolean, poisonerGone: boolean,
+): { poisonedBy: 'poisoner' | 'storyteller' | null; worked: boolean } {
+  const by = facts.poisonedBy[seat.seatId] ?? null;
+  if (by === 'poisoner' && poisonerGone && afterDemon) return { poisonedBy: null, worked: seat.characterId !== 'drunk' };
+  return { poisonedBy: by, worked: facts.worked[seat.seatId] ?? false };
+}
