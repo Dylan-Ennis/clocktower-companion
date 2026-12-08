@@ -24,9 +24,9 @@ export async function winSuggestion(db: Db, gameId: string): Promise<{ win: WinS
 
   // How the most recent Demon died (a starpassed Imp's seat still says imp).
   const demonPlayers = new Set(seats.filter(s => getCharacter(s.characterId).team === 'demon').map(s => s.playerId));
-  const demonDeaths = deaths
-    .filter(d => demonPlayers.has(d.player_id))
+  const newestFirst = [...deaths]
     .sort((a, b) => phaseRank(b.phase) - phaseRank(a.phase) || new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+  const demonDeaths = newestFirst.filter(d => demonPlayers.has(d.player_id));
 
   const saint = seats.find(s => s.characterId === 'saint');
   const saintExecuted = isDay && saint && deaths.some(d => d.player_id === saint.playerId && d.phase === phase && d.cause === 'execution');
@@ -35,6 +35,7 @@ export async function winSuggestion(db: Db, gameId: string): Promise<{ win: WinS
     seats,
     isDay,
     demonDeathCause: demonDeaths[0]?.cause ?? null,
+    lastDeathCause: newestFirst[0]?.cause ?? null,
     saintExecutedToday: saintExecuted ? { poisoned: saint.poisoned } : null,
     executedToday: isDay ? await executionDoneOn(db, gameId, phase) : false,
   });

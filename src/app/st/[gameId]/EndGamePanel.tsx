@@ -2,9 +2,9 @@
 
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
-import { Button, Card, Input, Select } from '@/components/ui';
+import { Button, Card, Input } from '@/components/ui';
 import { useConfirm } from '@/components/ui/Confirm';
-import { WIN_REASONS, type WinReason } from '@/lib/rules/day';
+import { OUTCOMES, type WinReason } from '@/lib/rules/day';
 import { api } from '@/lib/client/api';
 import type { StView } from './types';
 
@@ -13,11 +13,19 @@ type Act = (fn: () => Promise<unknown>) => Promise<void>;
 export const REASON_LABEL: Record<WinReason, string> = {
   demon_executed: 'The Demon was executed',
   demon_killed_by_slayer: 'The Slayer killed the Demon',
+  mayor_win: 'The Mayor, three players left and no execution',
+  final_two_by_kill: "Two players left after the Demon's kill",
+  final_two_by_execution: 'Two players left after an execution',
   final_two: 'Only two players are left',
   saint_executed: 'The Saint was executed',
-  mayor_win: 'The Mayor survived to the final three',
-  other: 'Other',
+  other: 'Another way',
 };
+
+type Outcome = { team: 'good' | 'evil'; reason: WinReason };
+const teamWins = (team: 'good' | 'evil') => (team === 'good' ? 'Good wins' : 'Evil wins');
+/** The reason as it reads in the list of outcomes (beside the two more exact "two players left"). */
+const pickLabel = (reason: WinReason) => (reason === 'final_two' ? 'Two players left another way' : REASON_LABEL[reason]);
+const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
 
 /** The suggested result (never automatic), and ending the game. */
 export function EndGamePanel({ view, act }: { view: StView; act: Act }) {
@@ -44,41 +52,56 @@ function EndForm({ view, act, notes, setNotes }: { view: StView; act: Act; notes
   const confirm = useConfirm();
   const { suggestion, mayorHint } = view.end;
   const [open, setOpen] = useState(false);
-  const [team, setTeam] = useState<'good' | 'evil'>(suggestion?.team ?? 'good');
-  const [reason, setReason] = useState<WinReason>(suggestion?.reason ?? 'other');
-  const end = async () => {
-    if (!(await confirm(`End the game: ${team === 'good' ? 'Good' : 'Evil'} wins?`))) return;
-    act(() => api(`/api/games/${view.game.id}/st/end`, { method: 'POST', body: { winningTeam: team, winReason: reason, notes: notes.trim() || null } }));
+  // The app's suggestion is chosen to begin with; with no suggestion, the Storyteller chooses.
+  const [choice, setChoice] = useState<Outcome | null>(suggestion);
+  const endWith = async (o: Outcome) => {
+    if (!(await confirm(`End the game: ${teamWins(o.team)}?`))) return;
+    act(() => api(`/api/games/${view.game.id}/st/end`, { method: 'POST', body: { winningTeam: o.team, winReason: o.reason, notes: notes.trim() || null } }));
   };
   return (
     <Card className={suggestion ? 'border-gold/70' : ''}>
       {suggestion && (
         <p className="text-lg">
-          <span className={suggestion.team === 'good' ? 'text-azure' : 'text-blood-bright'}>{suggestion.team === 'good' ? 'Good wins' : 'Evil wins'}</span>
-          : {REASON_LABEL[suggestion.reason].toLowerCase()}. End the game?
+          <span className={suggestion.team === 'good' ? 'text-azure' : 'text-blood-bright'}>{teamWins(suggestion.team)}</span>
+          : {lowerFirst(REASON_LABEL[suggestion.reason])}. End the game?
         </p>
       )}
-      {!suggestion && mayorHint && <p className="text-lg">If the day ends with no execution, good wins (Mayor).</p>}
+      {!suggestion && mayorHint && (
+        <>
+          <p className="text-lg">Three players are alive and the Mayor is one of them. If the day ends with no execution, good wins.</p>
+          <Button className="mt-3" onClick={() => endWith({ team: 'good', reason: 'mayor_win' })}>No execution today: Good wins (Mayor)</Button>
+        </>
+      )}
       {!suggestion && !open && (
-        <button className="min-h-12 text-sm text-mist underline-offset-4 hover:text-parchment hover:underline" onClick={() => setOpen(true)}>
-          End the game…
-        </button>
+        <Button variant="ghost" className={mayorHint ? 'mt-3' : ''} onClick={() => setOpen(true)}>End the game</Button>
       )}
       {(suggestion || open) && (
-        <div className="mt-3 grid gap-2 sm:grid-cols-[auto_1fr]">
-          <div role="group" aria-label="Winning team" className="flex overflow-hidden rounded-lg border border-gold/30">
-            {(['good', 'evil'] as const).map(t => (
-              <button key={t} aria-pressed={team === t} onClick={() => setTeam(t)}
-                className={`min-h-12 px-4 font-display ${team === t ? (t === 'good' ? 'bg-azure/30' : 'bg-blood/50') : 'text-mist'}`}>
-                {t === 'good' ? 'Good' : 'Evil'}
-              </button>
+        <div className="mt-3 grid gap-3">
+          {/* Every way a game can end, so the result is one tap whatever the app worked out. */}
+          <div role="radiogroup" aria-label="How the game ended" className="grid gap-4 sm:grid-cols-2">
+            {(['good', 'evil'] as const).map(team => (
+              <div key={team} className="flex flex-col gap-2">
+                <p aria-hidden className={`font-display text-sm uppercase tracking-[0.2em] ${team === 'good' ? 'text-azure' : 'text-blood-bright'}`}>{teamWins(team)}</p>
+                {OUTCOMES.filter(o => o.team === team).map(o => {
+                  const on = choice?.team === o.team && choice.reason === o.reason;
+                  return (
+                    <button key={o.reason} type="button" role="radio" aria-checked={on}
+                      aria-label={`${teamWins(team)}: ${lowerFirst(pickLabel(o.reason))}`} onClick={() => setChoice(o)}
+                      className={`min-h-12 rounded-lg border px-3 py-2 text-left ${on
+                        ? (team === 'good' ? 'border-azure bg-azure/25 text-parchment' : 'border-blood-bright bg-blood/45 text-parchment')
+                        : 'border-gold/25 bg-ink/40 text-mist hover:border-gold/60 hover:text-parchment'}`}>
+                      {pickLabel(o.reason)}
+                    </button>
+                  );
+                })}
+              </div>
             ))}
           </div>
-          <Select aria-label="Why" value={reason} onChange={e => setReason(e.target.value as WinReason)}>
-            {WIN_REASONS.map(r => <option key={r} value={r}>{REASON_LABEL[r]}</option>)}
-          </Select>
-          <Input className="sm:col-span-2" placeholder="Notes (optional)" value={notes} onChange={e => setNotes(e.target.value)} maxLength={1000} />
-          <Button className="sm:col-span-2" onClick={end}>End game</Button>
+          <Input placeholder="Notes (optional)" value={notes} onChange={e => setNotes(e.target.value)} maxLength={1000} />
+          <div className="flex gap-3">
+            {!suggestion && <Button variant="ghost" onClick={() => setOpen(false)}>Not now</Button>}
+            <Button disabled={!choice} onClick={() => choice && endWith(choice)}>End game</Button>
+          </div>
         </div>
       )}
     </Card>

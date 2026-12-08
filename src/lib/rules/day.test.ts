@@ -72,7 +72,7 @@ describe('scarletWomanTakes', () => {
 });
 
 describe('suggestWin', () => {
-  const base = { isDay: true, demonDeathCause: null, saintExecutedToday: null, executedToday: false };
+  const base = { isDay: true, demonDeathCause: null, lastDeathCause: null, saintExecutedToday: null, executedToday: false };
   it('good wins when no Demon is alive, with the reason from how it died', () => {
     expect(suggestWin({ ...base, seats: kill(['imp']), demonDeathCause: 'execution' }).win).toEqual({ team: 'good', reason: 'demon_executed' });
     expect(suggestWin({ ...base, seats: kill(['imp']), demonDeathCause: 'slayer_shot' }).win).toEqual({ team: 'good', reason: 'demon_killed_by_slayer' });
@@ -89,6 +89,16 @@ describe('suggestWin', () => {
   it('evil wins with two alive', () => {
     const two = kill(['washerwoman', 'slayer', 'virgin', 'saint', 'mayor', 'recluse', 'spy']);
     expect(suggestWin({ ...base, seats: two }).win).toEqual({ team: 'evil', reason: 'final_two' });
+  });
+  it("says how it came down to two: the Demon's kill, an execution, or another way", () => {
+    const two = kill(['washerwoman', 'slayer', 'virgin', 'saint', 'mayor', 'recluse', 'spy']);
+    const reasonAfter = (lastDeathCause: string | null) => suggestWin({ ...base, seats: two, lastDeathCause }).win;
+    expect(reasonAfter('demon_kill')).toEqual({ team: 'evil', reason: 'final_two_by_kill' });
+    expect(reasonAfter('starpass_self_kill')).toEqual({ team: 'evil', reason: 'final_two_by_kill' });
+    expect(reasonAfter('execution')).toEqual({ team: 'evil', reason: 'final_two_by_execution' });
+    expect(reasonAfter('virgin_trigger')).toEqual({ team: 'evil', reason: 'final_two_by_execution' });
+    expect(reasonAfter('other')).toEqual({ team: 'evil', reason: 'final_two' });
+    expect(reasonAfter(null)).toEqual({ team: 'evil', reason: 'final_two' });
   });
   it('hints at the Mayor by day with 3 alive and no execution', () => {
     const three = kill(['washerwoman', 'slayer', 'virgin', 'saint', 'recluse', 'spy']);

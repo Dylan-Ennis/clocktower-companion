@@ -14,8 +14,32 @@ export interface DaySeat {
   poisoned: boolean;
 }
 
-export type WinReason = 'demon_executed' | 'demon_killed_by_slayer' | 'final_two' | 'saint_executed' | 'mayor_win' | 'other';
-export const WIN_REASONS: readonly WinReason[] = ['demon_executed', 'demon_killed_by_slayer', 'final_two', 'saint_executed', 'mayor_win', 'other'];
+/**
+ * Why a game ended. Three are for "only two players left": after the Demon's kill, after an
+ * execution (the wrong player voted out with three left), or the plain `final_two` when it
+ * happened another way (and for games saved before the other two existed).
+ */
+export type WinReason =
+  | 'demon_executed' | 'demon_killed_by_slayer' | 'mayor_win'
+  | 'final_two_by_kill' | 'final_two_by_execution' | 'final_two' | 'saint_executed'
+  | 'other';
+export const WIN_REASONS: readonly WinReason[] = [
+  'demon_executed', 'demon_killed_by_slayer', 'mayor_win',
+  'final_two_by_kill', 'final_two_by_execution', 'final_two', 'saint_executed',
+  'other',
+];
+/** Every way a game can end, as the Storyteller picks it: the winning team with its reason. */
+export const OUTCOMES: readonly { team: 'good' | 'evil'; reason: WinReason }[] = [
+  { team: 'good', reason: 'demon_executed' },
+  { team: 'good', reason: 'demon_killed_by_slayer' },
+  { team: 'good', reason: 'mayor_win' },
+  { team: 'good', reason: 'other' },
+  { team: 'evil', reason: 'final_two_by_kill' },
+  { team: 'evil', reason: 'final_two_by_execution' },
+  { team: 'evil', reason: 'final_two' },
+  { team: 'evil', reason: 'saint_executed' },
+  { team: 'evil', reason: 'other' },
+];
 export interface WinSuggestion { team: 'good' | 'evil'; reason: WinReason }
 
 const team = (s: DaySeat) => getCharacter(s.characterId).team;
@@ -79,6 +103,8 @@ export function suggestWin(input: {
   seats: DaySeat[];
   isDay: boolean;
   demonDeathCause: string | null;
+  /** How the most recent death of all happened (for "only two players left"). */
+  lastDeathCause: string | null;
   saintExecutedToday: { poisoned: boolean } | null;
   executedToday: boolean;
 }): { win: WinSuggestion | null; mayorHint: boolean } {
@@ -92,7 +118,12 @@ export function suggestWin(input: {
   if (input.saintExecutedToday && !input.saintExecutedToday.poisoned) {
     return { win: { team: 'evil', reason: 'saint_executed' }, mayorHint: false };
   }
-  if (alive.length <= 2) return { win: { team: 'evil', reason: 'final_two' }, mayorHint: false };
+  if (alive.length <= 2) {
+    const last = input.lastDeathCause;
+    const reason: WinReason = last === 'demon_kill' || last === 'starpass_self_kill' ? 'final_two_by_kill'
+      : last === 'execution' || last === 'virgin_trigger' ? 'final_two_by_execution' : 'final_two';
+    return { win: { team: 'evil', reason }, mayorHint: false };
+  }
   const mayor = alive.find(s => s.characterId === 'mayor');
   const mayorHint = input.isDay && alive.length === 3 && !input.executedToday && !!mayor && healthy(mayor);
   return { win: null, mayorHint };

@@ -44,6 +44,21 @@ describe('winSuggestion', () => {
     for (const c of ['washerwoman', 'slayer', 'virgin', 'chef', 'empath', 'mayor', 'soldier', 'saint', 'poisoner']) await markDeath(db, g.gameId, id(c));
     expect((await winSuggestion(db, g.gameId)).win).toEqual({ team: 'evil', reason: 'final_two' });
   });
+  it('evil wins by execution when the wrong player is voted out with three left', async () => {
+    for (const c of ['washerwoman', 'slayer', 'virgin', 'empath', 'mayor', 'soldier', 'saint', 'poisoner']) await markDeath(db, g.gameId, id(c));
+    await executeOnDay('scarletwoman', 'chef');
+    expect((await winSuggestion(db, g.gameId)).win).toEqual({ team: 'evil', reason: 'final_two_by_execution' });
+  });
+  it('evil wins by the kill when the Demon kills down to two at night', async () => {
+    for (const c of ['washerwoman', 'slayer', 'virgin', 'empath', 'mayor', 'soldier', 'saint', 'poisoner']) await markDeath(db, g.gameId, id(c));
+    await openNight(db, g.gameId); // night 2, three alive: Chef, Scarlet Woman, Imp
+    const imp = g.seatOf('imp');
+    const p = (await openPrompt(db, imp))!;
+    await submitPrompt(db, imp, { promptId: p.promptId, targetSeatIds: [id('chef')] });
+    await confirmKill(db, g.gameId, { outcome: 'kill_succeeded', diedSeatId: id('chef'), newImpSeatId: null });
+    await dawn(db, g.gameId);
+    expect((await winSuggestion(db, g.gameId)).win).toEqual({ team: 'evil', reason: 'final_two_by_kill' });
+  });
   it('is nothing while the game goes on', async () => {
     expect(await winSuggestion(db, g.gameId)).toEqual({ win: null, mayorHint: false });
   });
@@ -64,6 +79,10 @@ describe('endGame', () => {
     expect((await errOf(endGame(db, g.gameId, { winningTeam: 'evil', winReason: 'other', notes: null })))?.code).toBe('INVALID_STATE');
   });
 
+  it.each(['final_two_by_kill', 'final_two_by_execution'] as const)('saves the reason %s', async reason => {
+    await endGame(db, g.gameId, { winningTeam: 'evil', winReason: reason, notes: null });
+    expect((await stView(db, g.gameId)).end.result).toEqual({ team: 'evil', reason, notes: null });
+  });
   it('stops everything afterwards (Review Focus 5)', async () => {
     await openNight(db, g.gameId);
     const p = (await openPrompt(db, g.seatOf('chef')))!;

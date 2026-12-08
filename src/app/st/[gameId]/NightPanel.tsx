@@ -68,7 +68,11 @@ export function NightPanel({ view, act }: { view: StView; act: Act }) {
         <div className="flex gap-2">
           {night.canDusk && (
             <Button block={false} onClick={async () => {
-              if (await confirm('Dusk: send every phone its night prompt?')) act(() => post('dusk'));
+              // Three alive with a working Mayor and no execution: by the rules the game is over.
+              const ok = view.end.mayorHint
+                ? await confirm('Three players are alive, the Mayor is one of them and nobody was executed today: by the rules good wins now. Go to night anyway?', 'Go to night')
+                : await confirm('Dusk: send every phone its night prompt?');
+              if (ok) act(() => post('dusk'));
             }}>Dusk: send prompts</Button>
           )}
           {night.canDawn && <Button block={false} variant="ghost" onClick={dawn}>Dawn</Button>}
