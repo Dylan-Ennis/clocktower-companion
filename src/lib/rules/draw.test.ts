@@ -1,4 +1,6 @@
 import { drawBag, seededRng } from '@/lib/rules/draw';
+import { poolNeeds, poolShortfall } from '@/lib/rules/pool';
+import { charactersForScript } from '@/lib/characters';
 import { distributionFor } from '@/lib/rules/setup';
 import { getCharacter } from '@/lib/characters';
 
@@ -33,5 +35,94 @@ describe('drawBag', () => {
   });
   it('is deterministic for a seed', () => {
     expect(drawBag('trouble-brewing', 9, seededRng(42))).toEqual(drawBag('trouble-brewing', 9, seededRng(42)));
+  });
+});
+
+describe('drawBag from a chosen pool', () => {
+  const draws = (n: number, pool: string[], times = 60) =>
+    Array.from({ length: times }, (_, i) => drawBag('trouble-brewing', n, seededRng(i * 31 + 7), pool));
+
+  it('exactly enough characters: deals those, in a random order', () => {
+    const pool = ['chef', 'empath', 'monk', 'washerwoman', 'librarian', 'butler', 'poisoner', 'imp']; // 8 players: 5/1/1/1
+    const bags = draws(8, pool);
+    for (const bag of bags) expect([...bag].sort()).toEqual([...pool].sort());
+    expect(new Set(bags.map(b => b.join())).size).toBeGreaterThan(1);
+  });
+  it('a larger pool: every character drawn is from it, and the counts are legal', () => {
+    const pool = ['chef', 'empath', 'monk', 'washerwoman', 'librarian', 'slayer', 'mayor', 'butler', 'saint', 'recluse', 'drunk', 'poisoner', 'spy', 'baron', 'imp'];
+    for (const bag of draws(9, pool)) {
+      expect(bag).toHaveLength(9);
+      expect(new Set(bag).size).toBe(9);
+      for (const id of bag) expect(pool).toContain(id);
+      expect(teamCounts(bag)).toEqual(distributionFor(9, { baronInPlay: bag.includes('baron') }));
+    }
+  });
+  it('leaves the Baron out when the pool has too few Outsiders for him', () => {
+    const pool = ['chef', 'empath', 'monk', 'washerwoman', 'librarian', 'slayer', 'poisoner', 'baron', 'imp']; // 7 players, no Outsider ticked
+    for (const bag of draws(7, pool)) expect(bag).not.toContain('baron');
+  });
+  it('puts the Baron in when the pool only fits with him', () => {
+    // 7 players without the Baron need 5 Townsfolk; only 3 are ticked, with 2 Outsiders.
+    const pool = ['chef', 'empath', 'monk', 'butler', 'saint', 'poisoner', 'baron', 'imp'];
+    for (const bag of draws(7, pool)) {
+      expect(bag).toContain('baron');
+      expect(teamCounts(bag)).toEqual({ townsfolk: 3, outsider: 2, minion: 1, demon: 1 });
+    }
+  });
+  it('refuses a pool that cannot fill the game', () => {
+    expect(() => drawBag('trouble-brewing', 7, seededRng(1), ['chef', 'empath', 'imp'])).toThrow();
+  });
+  it('ignores names that are not characters of the script', () => {
+    const pool = ['chef', 'empath', 'monk', 'poisoner', 'imp', 'nobody'];
+    for (const bag of draws(5, pool, 10)) expect([...bag].sort()).toEqual(['chef', 'empath', 'imp', 'monk', 'poisoner']);
+  });
+});
+
+describe('poolShortfall', () => {
+  const all = charactersForScript('trouble-brewing');
+  const short = (n: number, pool: string[]) => poolShortfall(all, n, pool);
+
+  it('is empty for the whole script and for an exact legal set', () => {
+    expect(short(7, all.map(c => c.id))).toEqual([]);
+    expect(short(8, ['chef', 'empath', 'monk', 'washerwoman', 'librarian', 'butler', 'poisoner', 'imp'])).toEqual([]);
+    expect(short(3, ['chef', 'empath', 'imp'])).toEqual([]);
+  });
+  it('says which kinds are short, with how many are needed and ticked', () => {
+    expect(short(7, ['chef', 'empath', 'poisoner'])).toEqual([
+      'Tick at least 5 Townsfolk (2 ticked)',
+      'Tick the Demon',
+    ]);
+    expect(short(9, ['chef', 'empath', 'monk', 'washerwoman', 'librarian', 'butler', 'poisoner', 'imp'])).toEqual([
+      'Tick at least 2 Outsiders (1 ticked)',
+    ]);
+    expect(short(13, ['chef', 'empath', 'monk', 'washerwoman', 'librarian', 'slayer', 'mayor', 'virgin', 'soldier', 'poisoner', 'spy', 'imp'])).toEqual([
+      'Tick at least 3 Minions (2 ticked)',
+    ]);
+  });
+  it('counts for the Baron when he is the only Minion ticked', () => {
+    // 7 players with the Baron: 3 Townsfolk and 2 Outsiders.
+    expect(short(7, ['chef', 'empath', 'monk', 'washerwoman', 'librarian', 'baron', 'imp'])).toEqual([
+      'Tick at least 2 Outsiders, as the Baron will be in play (0 ticked)',
+    ]);
+  });
+  it('is fine when the pool fits only with the Baron', () => {
+    expect(short(7, ['chef', 'empath', 'monk', 'butler', 'saint', 'poisoner', 'baron', 'imp'])).toEqual([]);
+  });
+});
+
+describe('poolNeeds: the counts the draw goes by, for the checklist', () => {
+  const all = charactersForScript('trouble-brewing');
+  const needs = (n: number, pool: string[]) => poolNeeds(all, n, pool);
+  it('is the usual counts when the pool fits without the Baron', () => {
+    expect(needs(7, all.map(c => c.id))).toEqual({ townsfolk: 5, outsider: 0, minion: 1, demon: 1 });
+  });
+  it("is the Baron's counts when the pool fits only with him", () => {
+    expect(needs(7, ['chef', 'empath', 'monk', 'butler', 'saint', 'poisoner', 'baron', 'imp'])).toEqual({ townsfolk: 3, outsider: 2, minion: 1, demon: 1 });
+  });
+  it("is the Baron's counts when he is the only Minion ticked, even if the pool is short", () => {
+    expect(needs(7, ['chef', 'baron', 'imp'])).toEqual({ townsfolk: 3, outsider: 2, minion: 1, demon: 1 });
+  });
+  it('is the usual counts for a short pool the Baron cannot rescue', () => {
+    expect(needs(7, ['chef', 'poisoner', 'baron'])).toEqual({ townsfolk: 5, outsider: 0, minion: 1, demon: 1 });
   });
 });

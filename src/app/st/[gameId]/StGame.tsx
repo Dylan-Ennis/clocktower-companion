@@ -8,7 +8,9 @@ import { useConfirm } from '@/components/ui/Confirm';
 import { api, ApiError, storage } from '@/lib/client/api';
 import { clockOffset, steadyOffset } from '@/lib/client/countdown';
 import { useDoorbell } from '@/lib/client/useDoorbell';
+import { poolShortfall } from '@/lib/rules/pool';
 import { DayPanel } from './DayPanel';
+import { DrawPool, useDrawPool } from './DrawPool';
 import { EndGamePanel } from './EndGamePanel';
 import { showsWhoSawRole } from './grimoire';
 import { NightPanel } from './NightPanel';
@@ -242,9 +244,16 @@ function SetupPanel({ view, act }: { view: StView; act: (fn: () => Promise<unkno
   const [redHerring, setRedHerring] = useState(view.setup?.redHerringSeatId ?? '');
   const inPlay = new Set(Object.values(assign).filter(Boolean));
   const change = (fn: () => void) => fn();
+  // "Draw from the bag" deals from the characters the Storyteller ticked (all of them, at first).
+  const pool = useDrawPool(characters);
+  const [choosing, setChoosing] = useState(false);
+  const short = poolShortfall(characters, game.playerCount, pool.ticked);
 
   async function draw() {
-    const r = await api<{ assignments: { seatId: string; characterId: string }[] }>(`/api/games/${game.id}/st/draw`, { method: 'POST' });
+    const r = await api<{ assignments: { seatId: string; characterId: string }[] }>(`/api/games/${game.id}/st/draw`, {
+      method: 'POST',
+      body: pool.narrowed ? { pool: pool.ticked } : undefined,
+    });
     change(() => setAssign(Object.fromEntries(r.assignments.map(a => [a.seatId, a.characterId]))));
   }
 
@@ -275,8 +284,18 @@ function SetupPanel({ view, act }: { view: StView; act: (fn: () => Promise<unkno
     <Card>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-lg">Setup</h2>
-        <Button variant="ghost" block={false} onClick={() => act(draw)}>Draw from the bag</Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="ghost" block={false} aria-expanded={choosing} onClick={() => setChoosing(c => !c)}>Choose the pool</Button>
+          <Button variant="ghost" block={false} disabled={short.length > 0} onClick={() => act(draw)}>Draw from the bag</Button>
+        </div>
       </div>
+      {pool.narrowed && <p className="mt-1 text-sm text-mist">Drawing from {pool.ticked.length} of {pool.total} characters</p>}
+      {short.length > 0 && (
+        <ul className="mt-1 text-sm text-ember">
+          {short.map(line => <li key={line}>{line}</li>)}
+        </ul>
+      )}
+      {choosing && <DrawPool characters={characters} playerCount={game.playerCount} pool={pool} />}
       <p className="mt-1 text-sm text-mist">
         {counts.map(([t, n]) => <span key={t} className={`mr-3 ${teamStyle[t]}`}>{teamLabel[t]} {n}</span>)}
       </p>

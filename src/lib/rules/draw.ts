@@ -1,4 +1,5 @@
-import { charactersForScript, type Team } from '@/lib/characters';
+import { charactersForScript } from '@/lib/characters';
+import { poolFits, tickedByKind } from '@/lib/rules/pool';
 import { distributionFor } from '@/lib/rules/setup';
 
 /** Small deterministic PRNG (mulberry32) for reproducible draws in tests. */
@@ -22,14 +23,29 @@ function shuffle<T>(items: T[], rng: () => number): T[] {
   return out;
 }
 
-/** "Draw from the bag": a random legal set of characters for the player count. The ST can override any of it. */
-export function drawBag(scriptId: string, playerCount: number, rng: () => number): string[] {
-  const pool = (team: Team) => charactersForScript(scriptId).filter(c => c.team === team).map(c => c.id);
-  const take = (team: Team, n: number) => shuffle(pool(team), rng).slice(0, n);
+/**
+ * "Draw from the bag": a random legal set of characters for the player count. The ST can override
+ * any of it. With a `pool` (the characters the ST ticked), only those are drawn; the Baron is left
+ * out, or put in, when the pool only fits one way. Throws when the pool can't fill the game
+ * (poolShortfall says why).
+ */
+export function drawBag(scriptId: string, playerCount: number, rng: () => number, pool?: readonly string[]): string[] {
+  const characters = charactersForScript(scriptId);
+  const ticked = pool ?? characters.map(c => c.id);
+  const have = tickedByKind(characters, ticked);
+  const take = (team: 'townsfolk' | 'outsider' | 'minion' | 'demon', n: number) => shuffle(have[team], rng).slice(0, n);
 
   const base = distributionFor(playerCount);
   const demons = take('demon', base.demon);
-  const minions = take('minion', base.minion);
+  let minions = take('minion', base.minion);
+  if (pool) {
+    const withBaron = poolFits(characters, playerCount, ticked, true);
+    const without = poolFits(characters, playerCount, ticked, false);
+    if (!withBaron && !without) throw new RangeError('The chosen characters cannot fill this game');
+    const others = have.minion.filter(m => m !== 'baron');
+    if (minions.includes('baron') && !withBaron) minions = shuffle(others, rng).slice(0, base.minion);
+    else if (!minions.includes('baron') && !without) minions = ['baron', ...shuffle(others, rng).slice(0, base.minion - 1)];
+  }
   const counts = distributionFor(playerCount, { baronInPlay: minions.includes('baron') });
   const outsiders = take('outsider', counts.outsider);
   const townsfolk = take('townsfolk', counts.townsfolk);
