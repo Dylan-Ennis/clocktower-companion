@@ -17,7 +17,8 @@ const inRange = (n: unknown) => (typeof n === 'number' && Number.isFinite(n) ? M
 /**
  * The day timer. The Storyteller starts it, adds or cuts a minute, or ends it early; every phone
  * and the table screen show the same time. The server holds the end time, so it keeps running if
- * this device sleeps. It never makes a sound. `offsetMs` is the gap to the server's clock.
+ * this device sleeps. It makes no sound here or on a phone; the table screen may ring a bell when it
+ * runs out (useTableSounds). `offsetMs` is the gap to the server's clock.
  */
 export function DayTimer({ view, act, offsetMs }: { view: StView; act: Act; offsetMs: number }) {
   const stored = useSyncExternalStore(noopSubscribe, () => storage.get<number>(MINUTES_KEY), () => null);

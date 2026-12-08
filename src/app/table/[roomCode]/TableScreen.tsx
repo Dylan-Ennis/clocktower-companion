@@ -7,8 +7,9 @@ import { phaseKind, phaseLabel } from '@/components/phone/phase';
 import { Sky } from '@/components/sky/Sky';
 import { TableCircle, type TableCentre } from '@/components/table/TableCircle';
 import { useCountdown } from '@/components/table/useCountdown';
+import { useTableSounds } from '@/components/table/useTableSounds';
 import { api, ApiError } from '@/lib/client/api';
-import { clockOffset, steadyOffset } from '@/lib/client/countdown';
+import { clockOffset, formatLeft, steadyOffset } from '@/lib/client/countdown';
 import { useDoorbell } from '@/lib/client/useDoorbell';
 import type { TableView } from '@/server/table';
 
@@ -24,9 +25,9 @@ function onTurn(cb: () => void) {
 type Answer = TableView & { channelKey: string };
 
 /**
- * The table for a TV or shared screen. Only for looking: nothing here can be pressed. It asks the
- * server again every few seconds, when the doorbell rings and when the screen wakes, so it keeps
- * itself right with nobody touching it.
+ * The table for a TV or shared screen. Only for looking: the one thing that can be pressed is the
+ * sound switch. It asks the server again every few seconds, when the doorbell rings and when the
+ * screen wakes, so it keeps itself right with nobody touching it.
  */
 export function TableScreen() {
   const roomCode = useParams<{ roomCode: string }>().roomCode.toUpperCase();
@@ -83,6 +84,8 @@ export function TableScreen() {
   }, [kind]);
 
   const left = useCountdown(playing ? view.timer?.endsAt : null, got?.offsetMs ?? 0);
+  // Night falling and the timer running out can be heard here, once someone turns the sounds on.
+  const sounds = useTableSounds(view ? { status: view.status, phase: view.phase, timeUp: left === null ? null : left === formatLeft(0) } : null);
 
   let centre: TableCentre | undefined;
   if (view?.status === 'ended') centre = { label: 'Game over', main: view.winningTeam === 'evil' ? 'Evil wins' : view.winningTeam === 'good' ? 'Good wins' : undefined };
@@ -95,6 +98,12 @@ export function TableScreen() {
       <h1 className="sr-only">The table for room {roomCode}</h1>
       {view && (
         <TableCircle seats={view.seats} shape={portrait ? 'tall' : 'wide'} pill={kind === 'day'} centre={centre} className="h-full w-full" />
+      )}
+      {view && (
+        <button type="button" aria-pressed={sounds.on} disabled={sounds.failed} onClick={sounds.toggle}
+          className={`fixed bottom-[2vmin] right-[2vmin] min-h-11 rounded-full border border-gold/40 bg-ink/75 px-4 text-[max(0.95rem,1.7vmin)] hover:border-gold/80 hover:text-parchment ${sounds.on ? 'text-mist/70' : 'text-parchment'}`}>
+          {sounds.failed ? 'This screen cannot play sounds' : sounds.on ? 'Sounds on' : 'Turn sounds on'}
+        </button>
       )}
       {offline && (
         <p role="status" className="fixed inset-x-0 top-[2vmin] mx-auto w-fit rounded-lg border border-ember/60 bg-ink/85 px-4 py-2 text-parchment">
