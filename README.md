@@ -63,6 +63,20 @@ src/app/        pages (player: /join, /play/[id]; Storyteller: /st, /st/[id]; sh
 supabase/       SQL migrations (schema + generated Trouble Brewing seed)
 ```
 
+## Add to your phone's home screen
+
+On iPhone or iPad, open the site in Safari, use Share → Add to Home Screen,
+and keep Open as Web App enabled if offered. On Android, use the browser's
+Install app or Add to Home screen menu item.
+
+New installations launch at the main menu, even when installed from a room link.
+The app still needs an internet connection for live games. If an existing home
+screen icon keeps opening an old room, remove that icon and add the site again
+after this update is deployed. An already open app may resume its current game.
+
+App icons reuse the existing clocktower mark; regenerate them with
+`node scripts/generate-app-icons.mjs` after changing the Sigil artwork.
+
 ## Run it locally
 
 You need Node 20+. No database is required: without `DATABASE_URL`, the dev server uses an in-memory Postgres (PGlite), and its data is lost when it stops.

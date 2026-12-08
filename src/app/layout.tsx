@@ -9,6 +9,11 @@ const body = Cormorant_Garamond({ variable: '--font-body-face', subsets: ['latin
 export const metadata: Metadata = {
   title: 'Clocktower Companion',
   description: 'Run in-person Blood on the Clocktower nights from your phones.',
+  appleWebApp: {
+    capable: true,
+    title: 'Clocktower Companion',
+    statusBarStyle: 'default',
+  },
 };
 
 export const viewport: Viewport = {
