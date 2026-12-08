@@ -59,12 +59,15 @@ async function main() {
   }
   const dup = await new Phone('Anna2').call('POST', '/api/join', { roomCode, player: { newName: 'anna' } });
   assert(dup.status === 409 && dup.data.error === 'NAME_TAKEN', 'duplicate name refused');
-  const suggestions = await new Phone('x').call('GET', `/api/rooms/${roomCode}/players?q=an`);
+  const suggestions = await new Phone('x').call('GET', `/api/rooms/${roomCode}/players?q=anna`);
+  const partial = await new Phone('x').call('GET', `/api/rooms/${roomCode}/players?q=an`);
+  const everyone = await new Phone('x').call('GET', `/api/rooms/${roomCode}/players?q=`);
   const room = await new Phone('y').call('GET', `/api/rooms/${roomCode}`);
   assert(room.status === 200 && !JSON.stringify(room.data).includes(group.data.groupCode), 'room lookup does not reveal the group code');
   const resumed = await phones[0].call('POST', '/api/join', { roomCode, player: { newName: 'Anna' } });
   assert(resumed.status === 409, 'typing an existing name as new is still refused');
-  assert(suggestions.data.players.some((p: { displayName: string }) => p.displayName === 'Anna'), 'name suggestions work');
+  assert(suggestions.data.players.length === 1 && suggestions.data.players[0].displayName === 'Anna', 'a name typed in full is found');
+  assert(partial.data.players.length === 0 && everyone.data.players.length === 0, "the room code does not list the group's names");
 
   for (const p of phones) {
     const me = await p.call('GET', `/api/games/${gameId}/me`);

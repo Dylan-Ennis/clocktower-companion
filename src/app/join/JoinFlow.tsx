@@ -22,12 +22,12 @@ export function JoinFlow() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
-  // Name suggestions from the group, as the player types.
+  // Someone coming back on a new phone: their own name, once typed in full. Nobody else's is shown.
   useEffect(() => {
     if (step !== 'name' || !room) return;
     const t = window.setTimeout(() => {
       api<{ players: PlayerSummary[] }>(`/api/rooms/${encodeURIComponent(code)}/players?q=${encodeURIComponent(name)}`)
-        .then(r => setSuggestions(r.players.slice(0, 8)))
+        .then(r => setSuggestions(r.players.slice(0, 1)))
         .catch(() => setSuggestions([]));
     }, 180);
     return () => window.clearTimeout(t);
@@ -129,9 +129,9 @@ export function JoinFlow() {
           <Card>
             <Label htmlFor="name">Your name</Label>
             <Input id="name" value={name} onChange={e => setName(e.target.value)} maxLength={24} autoComplete="off" placeholder="Type your name" autoFocus />
-            {suggestions.length > 0 && (
-              <ul className="mt-3 flex flex-col gap-2" aria-label="Players in this group">
-                {suggestions.map(p => (
+            {exact && (
+              <ul className="mt-3 flex flex-col gap-2" aria-label="Is this you?">
+                {[exact].map(p => (
                   <li key={p.id}>
                     <button
                       onClick={() => join({ playerId: p.id })}

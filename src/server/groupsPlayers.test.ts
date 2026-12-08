@@ -1,6 +1,6 @@
 import { createTestDb } from '@/server/testDb';
 import { createGroup, groupByCode, isGroupAdmin } from '@/server/groups';
-import { createPlayer, suggestPlayers, getPlayer } from '@/server/players';
+import { createPlayer, suggestPlayers, getPlayer, playerNamed } from '@/server/players';
 import type { Db } from '@/server/db';
 
 let db: Db;
@@ -42,6 +42,25 @@ describe('players', () => {
     await createPlayer(db, g.groupId, 'Anna');
     expect((await suggestPlayers(db, g.groupId, 'mi')).map(p => p.displayName)).toEqual(['Mike R.']);
     expect((await suggestPlayers(db, g.groupId, '')).map(p => p.displayName)).toEqual(['Anna', 'Mike R.']);
+  });
+  it('playerNamed finds a name typed in full, whatever the capitals or spacing', async () => {
+    const g = await createGroup(db, 'G');
+    const mike = await createPlayer(db, g.groupId, 'Mike R.');
+    const anna = await createPlayer(db, g.groupId, 'Anna');
+    expect(await playerNamed(db, g.groupId, 'Anna')).toEqual(anna);
+    expect(await playerNamed(db, g.groupId, '  anna ')).toEqual(anna);
+    expect(await playerNamed(db, g.groupId, 'MIKE   r.')).toEqual(mike);
+  });
+  it('playerNamed gives nothing for part of a name, an empty name or a name too long to be one', async () => {
+    const g = await createGroup(db, 'G');
+    await createPlayer(db, g.groupId, 'Anna');
+    for (const typed of ['', ' ', 'a', 'ann', 'nna', 'annaa', 'x'.repeat(200)]) expect(await playerNamed(db, g.groupId, typed), `"${typed}"`).toBeNull();
+  });
+  it('playerNamed only looks in that group', async () => {
+    const a = await createGroup(db, 'A');
+    const b = await createGroup(db, 'B');
+    await createPlayer(db, a.groupId, 'Anna');
+    expect(await playerNamed(db, b.groupId, 'Anna')).toBeNull();
   });
   it('getPlayer only finds players in that group', async () => {
     const a = await createGroup(db, 'A');
