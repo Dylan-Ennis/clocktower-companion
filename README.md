@@ -10,7 +10,7 @@ The Storyteller always makes the calls. The app carries information privately an
 
 - **Groups:** a Storyteller creates a group (a friend circle) once. Names, games and stats belong to the group.
 - **Games:** create a Trouble Brewing game for 3 to 15 players and get a four-letter room code. The official game starts at 5; a game for 3 or 4 is always saved as a practice game (left out of the stats), the draw deals Townsfolk and the Demon, and the only team rule is exactly one Demon. Players only ever need the room code; the group code and admin code are for the Storyteller and stay tucked under "Group details".
-- **Joining:** players open `/join`, enter the code, and pick their name from the group's list or add a new one. Names are unique within a group, ignoring case and extra spaces. A phone remembers who it belongs to, and nothing else.
+- **Joining:** players open `/join`, enter the code and type their name. Nobody else's name is ever shown: someone already in the group (coming back on a new phone, say) is offered their own name once they have typed it in full, and anyone else joins as a new player. Names are unique within a group, ignoring case and extra spaces. A phone remembers who it belongs to, and nothing else.
 - **Seating:** the Storyteller drags players into clockwise order. A seat can be released if a phone dies, and the player rejoins from any device.
 - **Setup:** "Draw from the bag" suggests a legal set of characters, including the Baron's extra Outsiders. "Choose the pool" opens a checklist of the script: the draw then deals only from the ticked characters, the screen says what the pool is short of for the player count, and the choice is kept on that device. The Storyteller can override anything: the Drunk's fake Townsfolk, the three Demon bluffs and the Fortune Teller's red herring. One "Start the game" button saves the setup and starts; an invalid setup is refused first, with plain-English reasons.
 - **Role reveal:** when the game starts, every phone shows the same "Tap to reveal" card. The role shows for 10 seconds, then is gone for good. The server refuses to send it again, so refreshing doesn't bring it back. The Drunk sees their fake Townsfolk. In games of 7 or more, the evil team learn each other on the role card itself (official rules): each Minion sees who the Demon is, and the Demon sees their Minions and three bluffs (20 seconds for these cards). The Storyteller can re-send a role, team info included.
@@ -129,7 +129,7 @@ On Vercel each copy of the app keeps at most 3 database connections; Supabase's 
 
 | Command | What it checks |
 |---|---|
-| `npm test` | The whole suite (531 tests) on an in-memory Postgres (PGlite). |
+| `npm test` | The whole suite (534 tests) on an in-memory Postgres (PGlite). |
 | `npm run test:pg` | The same suite on a real PostgreSQL server, so the "two phones at once" tests really run at once. Uses a throwaway local server on port 55432, made from the PostgreSQL binaries already installed (set `PG_BIN` if they're not in the default place). Add `-- --remove` to delete its folder afterwards. |
 | `npm run e2e` | Real browsers (Playwright). One full game with a Storyteller and seven phones, checking no phone ever shows a character outside its own reveal; and a second game with five phones and a TV, checking the table screen, the day timer and notes. Needs `npx playwright install chromium` once. |
 | `npx tsx scripts/smoke.ts [url]` | A full game over HTTP against a running server (defaults to `http://localhost:3000`). |

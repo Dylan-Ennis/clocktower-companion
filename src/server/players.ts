@@ -22,6 +22,17 @@ export async function suggestPlayers(db: Db, groupId: string, query: string): Pr
   return rows.map(toSummary);
 }
 
+/**
+ * The player in this group whose name is exactly what was typed (capitals and spacing aside), or
+ * null. The join screen uses this and nothing wider, so a phone never sees a name it wasn't given.
+ */
+export async function playerNamed(db: Db, groupId: string, typed: string): Promise<PlayerSummary | null> {
+  const key = typed.trim().replace(/\s+/g, ' ').toLowerCase();
+  if (!key) return null;
+  const { rows } = await db.query<Row>('select id, display_name from players where group_id = $1 and name_key = $2', [groupId, key]);
+  return rows[0] ? toSummary(rows[0]) : null;
+}
+
 export async function createPlayer(db: Db, groupId: string, displayName: string): Promise<PlayerSummary> {
   const name = cleanName(displayName);
   try {
@@ -32,7 +43,7 @@ export async function createPlayer(db: Db, groupId: string, displayName: string)
     return toSummary(row);
   } catch (err) {
     if (isUniqueViolation(err)) {
-      throw new AppError('NAME_TAKEN', 'That name is taken. If it is you, pick it from the list.');
+      throw new AppError('NAME_TAKEN', 'That name is taken. If it is you, type it in full and tap it.');
     }
     throw err;
   }
