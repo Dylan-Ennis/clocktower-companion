@@ -169,10 +169,8 @@ export async function autoSendInfoAtDawn(tx: Db, gameId: string, phase: string, 
        and info_type in ('two_players_one_character', 'number', 'character', 'grimoire')`,
     [gameId, phase]);
   const done = new Set(answered.map(r => r.player_id));
-  // Killed tonight: they never woke, so they get nothing (the ST can still save an answer by hand).
-  const { rows: died } = await tx.query<{ player_id: string }>(
-    'select player_id from deaths where game_id = $1 and phase = $2', [gameId, phase]);
-  for (const d of died) done.add(d.player_id);
+  // Killed tonight: they never woke, so they get nothing.
+  for (const playerId of await diedTonight(tx, gameId, phase)) done.add(playerId);
   const contextFor = await loadInfoGrimoire(tx, gameId, phase);
   for (const step of checklist) {
     if (step.kind !== 'character') continue;
@@ -188,6 +186,30 @@ export async function autoSendInfoAtDawn(tx: Db, gameId: string, phase: string, 
   }
 }
 
+/** The players who died during this night, by any cause (the Demon's kill or the ST's own "Mark dead"). */
+async function diedTonight(tx: Db, gameId: string, phase: string): Promise<Set<string>> {
+  const { rows } = await tx.query<{ player_id: string }>('select player_id from deaths where game_id = $1 and phase = $2', [gameId, phase]);
+  return new Set(rows.map(r => r.player_id));
+}
+
+/**
+ * At dawn, before anything is released: a player who died tonight gets no info, even if the ST
+ * saved an answer for them (before the kill was confirmed, say). They still chose on their phone
+ * like everyone else, so nothing gave the death away; they just learn nothing. The Ravenkeeper is
+ * the exception: dying is what gives them their answer.
+ */
+export async function dropInfoForTheDeadAtDawn(tx: Db, gameId: string, phase: string, snapshot: SnapshotSeat[]): Promise<void> {
+  const dead = await diedTonight(tx, gameId, phase);
+  for (const seat of snapshot) {
+    if (!dead.has(seat.playerId) || infoKindFor(seat.actingAs) === 'ravenkeeper') continue;
+    const { rows } = await tx.query(
+      `delete from info_given where game_id = $1 and phase = $2 and player_id = $3 and released_at is null
+         and info_type in ('two_players_one_character', 'number', 'character', 'grimoire') returning id`,
+      [gameId, phase, seat.playerId]);
+    if (rows.length) await logEvent(tx, { gameId, phase, actor: 'system', type: 'info_dropped', payload: { seatId: seat.seatId, reason: 'died_tonight' } });
+  }
+}
+
 /** The ST saves a player's answer for tonight. It reaches the phone at dawn. */
 export async function sendInfo(db: Db, gameId: string, seatId: string, input: SendInput): Promise<Rings> {
   return db.transaction(async tx => {
@@ -199,6 +221,7 @@ export async function sendInfo(db: Db, gameId: string, seatId: string, input: Se
     const kind = infoKindFor(seat.actingAs);
     if (!kind || kind === 'ravenkeeper') throw new AppError('INVALID_STATE', 'This player gets no info from you tonight');
     if (!(await wakesTonight(tx, gameId, phase, snapshot, seatId))) throw new AppError('INVALID_STATE', 'This player does not wake tonight');
+    if ((await diedTonight(tx, gameId, phase)).has(seat.playerId)) throw new AppError('INVALID_STATE', 'This player died tonight, so they get no info.');
 
     const ctx = await loadInfoContext(tx, gameId, phase, seatId);
     const draft = input.draft;

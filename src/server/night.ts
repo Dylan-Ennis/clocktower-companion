@@ -5,7 +5,7 @@ import { nightFacts, type FactAction, type FactSeat, type NightFacts } from '@/l
 import { duskPromptFor } from '@/lib/rules/prompts';
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
-import { autoSendInfoAtDawn, recheckInfoAtDawn } from '@/server/nightInfo';
+import { autoSendInfoAtDawn, dropInfoForTheDeadAtDawn, recheckInfoAtDawn } from '@/server/nightInfo';
 import { isUuid } from '@/server/sql';
 
 /** Doorbell channels to ring once the change is committed. Never sent back to the caller. */
@@ -275,6 +275,7 @@ export async function dawn(db: Db, gameId: string): Promise<Rings> {
       'update night_prompts set closed_at = now() where game_id = $1 and phase = $2 and closed_at is null',
       [gameId, phase],
     );
+    await dropInfoForTheDeadAtDawn(tx, gameId, phase, snapshot);
     await autoSendInfoAtDawn(tx, gameId, phase, snapshot);
     await recheckInfoAtDawn(tx, gameId, phase);
     await releaseDawnCards(tx, gameId, phase);

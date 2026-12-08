@@ -146,6 +146,12 @@ function CharacterRow({ row, nameOf, charName, teamOf, post, act, view }: {
       </div>
 
       {row.kill && <KillBox row={row} nameOf={nameOf} view={view} act={act} post={post} />}
+      {/* Their phone still let them choose, so nothing gave the death away; they just learn nothing. */}
+      {row.diedTonight && !row.kill && !row.raven && (
+        <p className="mt-2 rounded-lg border border-blood-bright/40 bg-ink/60 px-3 py-2 text-sm text-parchment">
+          Died tonight, so they get no information.
+        </p>
+      )}
       {row.info && <InfoBox row={row} view={view} act={act} post={post} />}
       {row.trigger && !row.raven?.answer && <TriggerBox row={row} nameOf={nameOf} act={act} post={post} />}
       {row.raven && <RavenPreset row={row} view={view} act={act} post={post} />}

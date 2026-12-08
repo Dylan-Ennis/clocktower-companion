@@ -32,7 +32,9 @@ export interface NightRowCharacter {
   submission: Submission | null;
   kill: { suggestion: KillSuggestion | null; confirmed: ConfirmedKill | null; locked: boolean } | null;
   trigger: { state: TriggerState; submission: Submission | null } | null;
-  /** Info the ST sends this seat tonight (not the Ravenkeeper: see raven). */
+  /** Died during this night (the Demon's kill, or marked dead by hand). */
+  diedTonight: boolean;
+  /** Info the ST sends this seat tonight (not the Ravenkeeper: see raven). None for a player who died tonight. */
   info: InfoPanel | null;
   raven: RavenPanel | null;
 }
@@ -185,7 +187,9 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
           }
         : null,
       trigger,
-      info: infoKind && infoKind !== 'ravenkeeper' ? infoPanel(step.seatId, infoKind) : null,
+      diedTonight: diedTonight.has(step.seatId),
+      // The dead learn nothing: no box to fill in (dawn drops any answer saved before they died).
+      info: infoKind && infoKind !== 'ravenkeeper' && !diedTonight.has(step.seatId) ? infoPanel(step.seatId, infoKind) : null,
       raven: infoKind === 'ravenkeeper'
         ? (() => {
             const answer = (sentInfo.get(step.seatId) ?? []).find(i => i.infoType === 'character');

@@ -1,5 +1,6 @@
 import { createTestDb } from '@/server/testDb';
 import { suggestInfo, type RavenPreset } from '@/lib/rules/info';
+import { markDeath } from '@/server/day';
 import { dawn, openNight } from '@/server/night';
 import { loadInfoContext, sendInfo, sendTeamInfo, sentInfoFor, setRavenPreset } from '@/server/nightInfo';
 import { openPrompt, submitPrompt } from '@/server/nightPhone';
@@ -259,6 +260,54 @@ describe('Dawn sends the info nobody sent', () => {
       `select 1 from info_given where game_id = $1 and phase = 'N2' and player_id = $2 and info_type = 'number'`,
       [k.gameId, k.seatOf('empath').playerId]);
     expect(n2).toHaveLength(0);
+  });
+  describe('a player who died tonight gets no info, however it was saved', () => {
+    let k: StartedGame;
+    /** Night 2 of a 7-player game, with the Imp's choice of the Empath in. */
+    beforeEach(async () => {
+      k = await startedGame(db, ['monk', 'empath', 'chef', 'washerwoman', 'soldier', 'poisoner', 'imp']);
+      await openNight(db, k.gameId);
+      await dawn(db, k.gameId);
+      await openNight(db, k.gameId);
+      const imp = k.seatOf('imp');
+      const p = (await openPrompt(db, imp))!;
+      await submitPrompt(db, imp, { promptId: p.promptId, targetSeatIds: [k.seatOf('empath').id] });
+    });
+    const kill = () => confirmKill(db, k.gameId, { outcome: 'kill_succeeded', diedSeatId: k.seatOf('empath').id, newImpSeatId: null });
+    const n2InfoOf = async (playerId: string) =>
+      (await db.query(`select 1 from info_given where game_id = $1 and phase = 'N2' and player_id = $2 and info_type = 'number'`, [k.gameId, playerId])).rows;
+
+    it('an answer the Storyteller saved before the kill is dropped at dawn', async () => {
+      const empath = k.seatOf('empath');
+      await sendInfo(db, k.gameId, empath.id, { draft: { type: 'number', number: 1 } });
+      await kill();
+      await dawn(db, k.gameId);
+      expect(await n2InfoOf(empath.playerId)).toHaveLength(0);
+      // Their dawn card for tonight is the same "Nothing new" everyone without info gets.
+      const { rows: tonight } = await db.query<{ info_type: string; info_text: string }>(
+        `select info_type, info_text from info_given where game_id = $1 and phase = 'N2' and player_id = $2`, [k.gameId, empath.playerId]);
+      expect(tonight).toEqual([{ info_type: 'nothing', info_text: 'Nothing new for you tonight.' }]);
+    });
+    it('the Storyteller cannot save an answer for them after the kill', async () => {
+      const empath = k.seatOf('empath');
+      await kill();
+      expect(await errOf(sendInfo(db, k.gameId, empath.id, { draft: { type: 'number', number: 1 } })))
+        .toMatchObject({ code: 'INVALID_STATE', message: 'This player died tonight, so they get no info.' });
+    });
+    it('a player marked dead by hand tonight is treated the same', async () => {
+      const empath = k.seatOf('empath');
+      await sendInfo(db, k.gameId, empath.id, { draft: { type: 'number', number: 1 } });
+      await markDeath(db, k.gameId, empath.id, { demonKill: false, scarletWomanTakesOver: false });
+      await dawn(db, k.gameId);
+      expect(await n2InfoOf(empath.playerId)).toHaveLength(0);
+    });
+    it('everyone still alive keeps the answer the Storyteller saved', async () => {
+      const empath = k.seatOf('empath');
+      await sendInfo(db, k.gameId, empath.id, { draft: { type: 'number', number: 2 } });
+      await confirmKill(db, k.gameId, { outcome: 'blocked_by_monk', diedSeatId: null, newImpSeatId: null });
+      await dawn(db, k.gameId);
+      expect(await n2InfoOf(empath.playerId)).toHaveLength(1);
+    });
   });
   it('a Fortune Teller who never chose gets "Nothing new"', async () => {
     const ft = await startedGame(db, ['fortuneteller', 'empath', 'chef', 'washerwoman', 'soldier', 'poisoner', 'imp']);

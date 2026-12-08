@@ -281,3 +281,22 @@ describe('a death marked by hand tonight, then the kill box (Plan 10 review)', (
     expect((await deathsOf('chef')).map(d => d.cause)).toEqual(['other']);
   });
 });
+
+describe('a player who died tonight, on the night list', () => {
+  it('has no info box once the kill is confirmed, and gets it back if the kill is changed', async () => {
+    await submit('imp', 'empath');
+    expect(await row('empath')).toMatchObject({ diedTonight: false, info: { kind: 'empath' } });
+    await confirmKill(db, g.gameId, { outcome: 'kill_succeeded', diedSeatId: id('empath'), newImpSeatId: null });
+    expect(await row('empath')).toMatchObject({ diedTonight: true, info: null });
+    await confirmKill(db, g.gameId, { outcome: 'blocked_by_monk', diedSeatId: null, newImpSeatId: null });
+    expect(await row('empath')).toMatchObject({ diedTonight: false, info: { kind: 'empath' } });
+  });
+  it('a Ravenkeeper who died tonight keeps their answer box: dying is what wakes them', async () => {
+    await submit('imp', 'ravenkeeper');
+    await confirmKill(db, g.gameId, { outcome: 'kill_succeeded', diedSeatId: id('ravenkeeper'), newImpSeatId: null });
+    const rk = await row('ravenkeeper');
+    expect(rk.diedTonight).toBe(true);
+    expect(rk.raven).not.toBeNull();
+    expect(rk.trigger?.state).toBe('ready');
+  });
+});
