@@ -33,3 +33,7 @@ Terms that came up while building this project, one line each.
 - **Rate limit:** a cap on how often someone can do something (one message a second), so nobody can flood the chat.
 - **Lazy evaluation:** working something out only when it is needed (the vote closes on the next look after the last turn ends) instead of running a timer.
 - **Migration:** a script that changes the database's structure (new tables or columns), applied once, in order.
+- **Conditional copy:** on-screen words that change with a setting (the day box reads differently in online games).
+- **Unread indicator / badge:** a mark (the gold dot and glow) that shows a chat has messages you haven't looked at; "read state" is the record of what each person has seen.
+- **Stale state:** a screen still showing an old situation (a button stuck "busy" from the last game) because the app kept the page's memory when you left it.
+- **Navigation:** moving between screens; a Home button gives a fixed way back to the start without a reload.

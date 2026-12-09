@@ -16,35 +16,20 @@ export interface ChatMessage {
 }
 type Conversation = { id: string; memberSeatNumbers: number[] };
 type Seat = { seatNumber: number; name: string };
+export type ChatFeed = { messages: ChatMessage[]; conversations: Conversation[]; reload: () => Promise<void> };
 
-const POLL_MS = 3000;
 const MAX = 500;
 
-export function ChatPanel({ endpoint, seats, mySeatNumber, canWrite, closedNote, pulse, compact = false }: {
-  /** `/api/games/{id}/chat` for a phone, `/api/games/{id}/st/chat` for the Storyteller. */
-  endpoint: string;
-  seats: Seat[];
-  /** This phone's seat; null for the Storyteller (who has no private chats). */
-  mySeatNumber: number | null;
-  canWrite: boolean;
-  /** Shown instead of the box when writing is closed (at night, for players). */
-  closedNote: string;
-  pulse?: unknown;
-  compact?: boolean;
-}) {
+/**
+ * The messages this screen may read, kept for the whole game so the page knows about new ones
+ * even while the chat is closed. Fetches again whenever `pulse` changes (each poll or doorbell).
+ */
+export function useChatFeed(endpoint: string | null, pulse: unknown): ChatFeed {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [conversations, setConversations] = useState<Conversation[]>([]);
-  const [open, setOpen] = useState<string | null>(null); // null: the town square
-  const [picking, setPicking] = useState(false);
-  const [text, setText] = useState('');
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
   const lastId = useRef<string | null>(null);
-  const bottom = useRef<HTMLDivElement>(null);
-
-  const nameOf = useCallback((n: number | null) => seats.find(s => s.seatNumber === n)?.name ?? `Seat ${n}`, [seats]);
-
-  const load = useCallback(async () => {
+  const reload = useCallback(async () => {
+    if (!endpoint) return;
     try {
       const after = lastId.current ? `?after=${encodeURIComponent(lastId.current)}` : '';
       const r = await api<{ messages: ChatMessage[]; conversations: Conversation[] }>(`${endpoint}${after}`);
@@ -53,18 +38,43 @@ export function ChatPanel({ endpoint, seats, mySeatNumber, canWrite, closedNote,
         lastId.current = r.messages[r.messages.length - 1].id;
         setMessages(m => [...m, ...r.messages.filter(x => !m.some(y => y.id === x.id))]);
       }
-    } catch { /* the next poll tries again */ }
+    } catch { /* the next pulse tries again */ }
   }, [endpoint]);
+  useEffect(() => { const t = window.setTimeout(reload, 0); return () => window.clearTimeout(t); }, [pulse, reload]);
+  return { messages, conversations, reload };
+}
 
-  useEffect(() => {
-    const first = window.setTimeout(load, 0);
-    const id = window.setInterval(load, POLL_MS);
-    return () => { window.clearTimeout(first); window.clearInterval(id); };
-  }, [load]);
-  useEffect(() => { const t = window.setTimeout(load, 0); return () => window.clearTimeout(t); }, [pulse, load]);
+export function ChatPanel({ endpoint, feed, unread, onSeen, seats, mySeatNumber, canWrite, closedNote, compact = false }: {
+  /** `/api/games/{id}/chat` for a phone, `/api/games/{id}/st/chat` for the Storyteller. */
+  endpoint: string;
+  feed: ChatFeed;
+  /** Chats ('town' or a private chat's id) with messages not looked at yet; they light up. */
+  unread?: Set<string>;
+  /** Called with the chat on screen and its newest message, so it counts as read. */
+  onSeen?: (channel: string, lastId: string) => void;
+  seats: Seat[];
+  /** This phone's seat; null for the Storyteller (who has no private chats). */
+  mySeatNumber: number | null;
+  canWrite: boolean;
+  /** Shown instead of the box when writing is closed (at night, for players). */
+  closedNote: string;
+  compact?: boolean;
+}) {
+  const { messages, conversations, reload: load } = feed;
+  const [open, setOpen] = useState<string | null>(null); // null: the town square
+  const [picking, setPicking] = useState(false);
+  const [text, setText] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const bottom = useRef<HTMLDivElement>(null);
+
+  const nameOf = useCallback((n: number | null) => seats.find(s => s.seatNumber === n)?.name ?? `Seat ${n}`, [seats]);
 
   const shown = messages.filter(m => m.conversationId === open);
   useEffect(() => { bottom.current?.scrollIntoView({ block: 'end' }); }, [shown.length, open]);
+  // Whatever is on screen has been read.
+  const newest = picking ? undefined : shown[shown.length - 1]?.id;
+  useEffect(() => { if (newest && onSeen) onSeen(open ?? 'town', newest); }, [newest, open, onSeen]);
 
   async function send(e: FormEvent) {
     e.preventDefault();
@@ -104,9 +114,9 @@ export function ChatPanel({ endpoint, seats, mySeatNumber, canWrite, closedNote,
     <div className="flex min-h-0 w-full flex-1 flex-col">
       {mySeatNumber !== null && (
         <div className="flex gap-2 overflow-x-auto pb-2" role="tablist" aria-label="Chats">
-          <Tab on={open === null && !picking} onClick={() => { setOpen(null); setPicking(false); }}>Town square</Tab>
+          <Tab on={open === null && !picking} lit={!!unread?.has('town') && open !== null} onClick={() => { setOpen(null); setPicking(false); }}>Town square</Tab>
           {conversations.map(c => (
-            <Tab key={c.id} on={open === c.id && !picking} onClick={() => { setOpen(c.id); setPicking(false); }}>{titleOf(c)}</Tab>
+            <Tab key={c.id} on={open === c.id && !picking} lit={!!unread?.has(c.id) && open !== c.id} onClick={() => { setOpen(c.id); setPicking(false); }}>{titleOf(c)}</Tab>
           ))}
           <Tab on={picking} onClick={() => setPicking(true)}>+ Private</Tab>
         </div>
@@ -116,7 +126,7 @@ export function ChatPanel({ endpoint, seats, mySeatNumber, canWrite, closedNote,
         <PickPeople seats={seats.filter(s => s.seatNumber !== mySeatNumber)} busy={busy} onPick={startPrivate} />
       ) : (
         <>
-          {open !== null && <p className="mb-1 text-center text-xs text-mist">Only you and {titleOf(conversations.find(c => c.id === open) ?? { id: '', memberSeatNumbers: [] })} can read this. It is saved, and shared in the stats after the game.</p>}
+          {open !== null && <p className="sky-ink mb-1 text-center text-xs text-mist">Only you and {titleOf(conversations.find(c => c.id === open) ?? { id: '', memberSeatNumbers: [] })} can read this. It is saved, and shared in the stats after the game.</p>}
           <div className={`min-h-0 flex-1 overflow-y-auto rounded-xl border border-gold/20 bg-ink/70 p-3 text-left ${compact ? 'max-h-80' : ''}`} aria-label="Messages" role="log">
             {shown.length === 0 && <p className="text-center text-mist">{open === null ? 'Nothing said yet.' : 'Say something.'}</p>}
             {shown.map(m => m.kind === 'private_notice' ? (
@@ -149,11 +159,16 @@ export function ChatPanel({ endpoint, seats, mySeatNumber, canWrite, closedNote,
   );
 }
 
-function Tab({ on, onClick, children }: { on: boolean; onClick: () => void; children: React.ReactNode }) {
+/** A chat's tab. Lit (glowing, with a dot) while it has a message not looked at yet. */
+function Tab({ on, lit = false, onClick, children }: { on: boolean; lit?: boolean; onClick: () => void; children: string }) {
   return (
-    <button type="button" role="tab" aria-selected={on} onClick={onClick}
-      className={`min-h-10 shrink-0 rounded-full border px-4 text-sm ${on ? 'border-gold bg-gold/20 text-parchment' : 'border-gold/30 bg-ink/70 text-mist'}`}>
+    <button type="button" role="tab" aria-selected={on} onClick={onClick} aria-label={lit ? `${children}, new message` : children}
+      className={`relative min-h-10 shrink-0 rounded-full border px-4 text-sm ${
+        on ? 'border-gold bg-gold font-semibold text-ink'
+          : lit ? 'border-gold bg-blood/70 text-parchment shadow-[0_0_14px_rgba(212,175,55,0.8)]'
+            : 'border-gold/30 bg-ink/70 text-mist'}`}>
       {children}
+      {lit && <span className="absolute -right-0.5 -top-0.5 h-3 w-3 rounded-full bg-gold" aria-hidden />}
     </button>
   );
 }

@@ -2,12 +2,13 @@
 
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PromptPicker, type PromptView } from '@/components/phone/PromptPicker';
 import { InfoCard, type InfoCardData } from '@/components/phone/InfoCard';
 import { RoleCard, type RevealCard } from '@/components/phone/RoleCard';
 import { NotesSheet } from '@/components/phone/NotesSheet';
-import { ChatPanel } from '@/components/chat/ChatPanel';
+import { ChatPanel, useChatFeed } from '@/components/chat/ChatPanel';
+import { unreadChannels } from '@/lib/client/chatUnread';
 import { SheetHeader } from '@/components/phone/TableSheet';
 import { mayNominate, NominationsSheet, VoteSheet } from '@/components/phone/OnlineDay';
 import { SharedScreen } from '@/components/phone/SharedScreen';
@@ -16,7 +17,7 @@ import { phaseKind } from '@/components/phone/phase';
 import { Sky } from '@/components/sky/Sky';
 import { useCountdown } from '@/components/table/useCountdown';
 import { Card, ErrorText, Sigil } from '@/components/ui';
-import { api, ApiError } from '@/lib/client/api';
+import { api, ApiError, storage } from '@/lib/client/api';
 import { clockOffset, steadyOffset } from '@/lib/client/countdown';
 import { useDoorbell } from '@/lib/client/useDoorbell';
 import type { TableView } from '@/server/table';
@@ -109,6 +110,24 @@ export function PlayerPhone() {
 
   const table = view && 'table' in view ? view.table : null;
   const timer = useCountdown(table?.timer?.endsAt, offsetMs ?? 0);
+
+  // Online games: the chat is followed all game, so a new private message can light up the
+  // Chat button even while the chat is closed. What this phone has read is kept on the phone.
+  const onlineGame = table?.playMode === 'online' && table.status === 'in_progress';
+  const chat = useChatFeed(onlineGame ? `/api/games/${gameId}/chat` : null, pulse);
+  const seenKey = `cc_chat_seen_${gameId}`;
+  const [seen, setSeen] = useState<Record<string, string>>(() => storage.get<Record<string, string>>(seenKey) ?? {});
+  const markSeen = useCallback((channel: string, lastId: string) => {
+    setSeen(s => {
+      if (s[channel] === lastId) return s;
+      const next = { ...s, [channel]: lastId };
+      storage.set(seenKey, next);
+      return next;
+    });
+  }, [seenKey]);
+  const mySeatNumber = view && 'seatNumber' in view ? view.seatNumber : null;
+  const unread = useMemo(() => unreadChannels(chat.messages, seen, mySeatNumber), [chat.messages, seen, mySeatNumber]);
+  const newPrivate = [...unread].some(c => c !== 'town');
 
   async function reveal() {
     setBusy(true);
@@ -275,8 +294,9 @@ export function PlayerPhone() {
       return (
         <div className="flex h-[94dvh] flex-1 flex-col items-center gap-2 pb-[3dvh]">
           <SheetHeader phase={view.phase} title="Chat" timer={timer} />
-          <ChatPanel endpoint={`/api/games/${gameId}/chat`} seats={view.table.seats} mySeatNumber={view.seatNumber}
-            canWrite={isDay} closedNote="The town sleeps. The chat opens again at dawn." pulse={pulse} />
+          <ChatPanel endpoint={`/api/games/${gameId}/chat`} feed={chat} unread={unread} onSeen={markSeen}
+            seats={view.table.seats} mySeatNumber={view.seatNumber}
+            canWrite={isDay} closedNote="The town sleeps. The chat opens again at dawn." />
           <button type="button" className="min-h-11 px-4 text-mist underline-offset-4 hover:underline" onClick={() => setSheet(null)}>Back</button>
         </div>
       );
@@ -297,6 +317,7 @@ export function PlayerPhone() {
           onNotes={waiting ? () => setSheet('notes') : undefined}
           onNominations={waiting && online && view.phase?.startsWith('D') ? () => setSheet('nominations') : undefined}
           onChat={waiting && online ? () => setSheet('chat') : undefined}
+          chatAlert={newPrivate}
           busy={busy}
         />
         <ErrorText>{error}</ErrorText>

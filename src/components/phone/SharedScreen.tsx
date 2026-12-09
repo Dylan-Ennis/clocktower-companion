@@ -8,7 +8,7 @@ import { CHIP } from './TableSheet';
  * The one screen every phone shows between private moments. "Waiting" and "Tap to reveal"
  * share this exact layout, so a glance at someone's phone tells you nothing about their role.
  */
-export function SharedScreen({ name, onReveal, busy, life, phase, timer, onTable, onNotes, onNominations, onChat }: {
+export function SharedScreen({ name, onReveal, busy, life, phase, timer, onTable, onNotes, onNominations, onChat, chatAlert = false }: {
   name: string;
   /** "N2", "D3": public, so every phone shows the same. */
   phase?: string | null;
@@ -25,6 +25,8 @@ export function SharedScreen({ name, onReveal, busy, life, phase, timer, onTable
   onNominations?: () => void;
   /** Online games: the town square and private chats. */
   onChat?: () => void;
+  /** A private message waits: the Chat button lights up. */
+  chatAlert?: boolean;
 }) {
   return (
     <div className="flex flex-1 flex-col items-center justify-between pb-[6dvh] text-center">
@@ -56,7 +58,13 @@ export function SharedScreen({ name, onReveal, busy, life, phase, timer, onTable
           <div className="flex min-h-16 flex-wrap items-center justify-center gap-3">
             {onTable && <button type="button" className={CHIP} onClick={onTable}>Table</button>}
             {onNotes && <button type="button" className={CHIP} onClick={onNotes}>Notes</button>}
-            {onChat && <button type="button" className={CHIP} onClick={onChat}>Chat</button>}
+            {onChat && (
+              <button type="button" onClick={onChat} aria-label={chatAlert ? 'Chat, new private message' : 'Chat'}
+                className={chatAlert ? `${CHIP} relative !border-gold !bg-blood/80 shadow-[0_0_16px_rgba(212,175,55,0.85)]` : CHIP}>
+                Chat
+                {chatAlert && <span className="absolute -right-0.5 -top-0.5 h-3 w-3 rounded-full bg-gold" aria-hidden />}
+              </button>
+            )}
             {onNominations && <button type="button" className={CHIP} onClick={onNominations}>Nominations</button>}
           </div>
         ) : (

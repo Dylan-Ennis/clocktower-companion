@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useState, type FormEvent } from 'react';
+import { useBusy } from '@/lib/client/useBusy';
 import { Button, Card, ErrorText, Input, Label, Sigil, Title } from '@/components/ui';
 import { api, ApiError, IDENTITY_KEY, storage, type Identity } from '@/lib/client/api';
 
@@ -10,7 +11,16 @@ interface Room { gameId: string; groupId: string; groupName: string; open: boole
 interface PlayerSummary { id: string; displayName: string }
 type Step = 'code' | 'confirm' | 'name';
 
+/**
+ * Next.js keeps this page's state after you leave it. Each fresh visit (a "Join the next game"
+ * link, say) starts the steps from the top; Back still returns to where you were.
+ */
 export function JoinFlow() {
+  const { bfcacheId } = useRouter();
+  return <JoinSteps key={bfcacheId} />;
+}
+
+function JoinSteps() {
   const router = useRouter();
   const params = useSearchParams();
   const [step, setStep] = useState<Step>('code');
@@ -20,7 +30,7 @@ export function JoinFlow() {
   const [name, setName] = useState('');
   const [suggestions, setSuggestions] = useState<PlayerSummary[]>([]);
   const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useBusy();
 
   // Someone coming back on a new phone: their own name, once typed in full. Nobody else's is shown.
   useEffect(() => {

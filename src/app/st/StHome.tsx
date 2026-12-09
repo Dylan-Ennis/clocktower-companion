@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useState, type FormEvent } from 'react';
+import { useBusy } from '@/lib/client/useBusy';
 import { Button, Card, ErrorText, Input, Label, Select, Sigil, Title } from '@/components/ui';
 import { api, ApiError, storage } from '@/lib/client/api';
 import { MAX_PLAYERS, MIN_PLAYERS, OFFICIAL_MIN_PLAYERS } from '@/lib/rules/setup';
@@ -19,7 +20,13 @@ const ST_NAME_KEY = 'cc_st_name';
 /** "New game" from a finished game: same group, same room code. */
 interface After { gameId: string; players: number; roomCode: string }
 
+/** Each fresh visit (after "New game", say) starts clean; Back still returns to where you were. */
 export function StHome() {
+  const { bfcacheId } = useRouter();
+  return <StHomeScreen key={bfcacheId} />;
+}
+
+function StHomeScreen() {
   const router = useRouter();
   const params = useSearchParams();
   const afterId = params.get('after');
@@ -109,7 +116,7 @@ export function StHome() {
 function CreateGroup({ onCreated }: { onCreated: (g: GroupInfo, codes: { groupCode: string; adminCode: string }) => void }) {
   const [name, setName] = useState('');
   const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useBusy();
   async function submit(e: FormEvent) {
     e.preventDefault();
     setBusy(true);
@@ -141,7 +148,7 @@ function OpenGroup({ onOpened }: { onOpened: (g: GroupInfo) => void }) {
   const [code, setCode] = useState('');
   const [admin, setAdmin] = useState('');
   const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useBusy();
   async function submit(e: FormEvent) {
     e.preventDefault();
     setBusy(true);
@@ -215,7 +222,7 @@ function NewGame({ group, after, onCreated }: {
   const small = count < OFFICIAL_MIN_PLAYERS;
   const practice = wantsPractice || small;
   const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useBusy();
 
   useEffect(() => {
     api<{ players: PlayerSummary[] }>(`/api/groups/${group.groupCode}/players?q=`).then(r => setPlayers(r.players)).catch(() => {});

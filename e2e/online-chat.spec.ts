@@ -58,12 +58,29 @@ test('the town square and a private chat', async ({ browser }) => {
   await di.getByRole('button', { name: 'Talk with Ed' }).click();
   await di.getByLabel('Message', { exact: true }).fill('Claim the Chef');
   await di.getByRole('button', { name: 'Send' }).click();
-  await ed.getByRole('tab', { name: 'Di' }).click();
+  // Ed is told: Di's chat lights up until Ed opens it.
+  const diTab = ed.getByRole('tab', { name: 'Di, new message' });
+  await expect(diTab).toBeVisible();
+  await diTab.click();
   await expect(ed.getByRole('log')).toContainText('Di: Claim the Chef');
+  await expect(ed.getByRole('tab', { name: 'Di', exact: true })).toBeVisible();
   await expect(bo.getByRole('log')).toContainText('Di and Ed are talking privately.');
   await expect(stPage.getByRole('log')).toContainText('Di and Ed are talking privately.');
   for (const p of [ann, bo]) await expect(p.getByText('Claim the Chef')).toHaveCount(0);
   await expect(stPage.getByText('Claim the Chef')).toHaveCount(0);
+
+  // A player away from the chat sees the Chat button light up for a private message.
+  await bo.getByRole('button', { name: 'Back' }).click();
+  await expect(bo.getByRole('button', { name: 'Chat', exact: true })).toBeVisible();
+  const annApi = phones[0].request;
+  const conv = await (await annApi.post(`/api/games/${game.gameId}/chat/private`, { data: { seatNumbers: [2] } })).json();
+  expect((await annApi.post(`/api/games/${game.gameId}/chat`, { data: { conversationId: conv.conversationId, body: 'Are you really the Chef?' } })).ok()).toBe(true);
+  const lit = bo.getByRole('button', { name: 'Chat, new private message' });
+  await expect(lit).toBeVisible();
+  await lit.click();
+  await bo.getByRole('tab', { name: 'Ann, new message' }).click();
+  await bo.getByRole('button', { name: 'Back' }).click();
+  await expect(bo.getByRole('button', { name: 'Chat', exact: true })).toBeVisible();
 
   // At night players read but cannot write.
   await stApi('dusk');

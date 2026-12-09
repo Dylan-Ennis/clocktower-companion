@@ -10,7 +10,7 @@ import { clockOffset, steadyOffset } from '@/lib/client/countdown';
 import { useDoorbell } from '@/lib/client/useDoorbell';
 import { poolShortfall } from '@/lib/rules/pool';
 import { DayPanel } from './DayPanel';
-import { ChatPanel } from '@/components/chat/ChatPanel';
+import { ChatPanel, useChatFeed } from '@/components/chat/ChatPanel';
 import { DrawPool, useDrawPool } from './DrawPool';
 import { EndGamePanel } from './EndGamePanel';
 import { showsWhoSawRole } from './grimoire';
@@ -107,6 +107,8 @@ export function StGame() {
           <JoinHint roomCode={game.roomCode} />
         </div>
         <div className="text-right">
+          <Link href="/st" className="mb-2 inline-flex min-h-10 items-center rounded-full border border-gold/40 px-4 font-display text-sm tracking-wider text-gold hover:border-gold">Home</Link>
+          <br />
           <StatusChip status={game.status} phase={game.currentPhase} practice={game.isPractice} />
           <p className="mt-2 text-mist">{seats.length} / {game.playerCount} seated</p>
         </div>
@@ -161,8 +163,7 @@ export function StGame() {
             <Card>
               <h2 className="text-lg">Town square</h2>
               <p className="mb-2 text-sm text-mist">Everyone reads this. You never see what is said in private chats, only that they happen.</p>
-              <ChatPanel endpoint={`/api/games/${game.id}/st/chat`} seats={view.seats.map(s => ({ seatNumber: s.seatNumber, name: s.displayName }))}
-                mySeatNumber={null} canWrite closedNote="" pulse={view} compact />
+              <StChat view={view} />
             </Card>
           )}
           <Grimoire view={view} act={act} />
@@ -467,5 +468,15 @@ function Grimoire({ view, act }: { view: StView; act: (fn: () => Promise<unknown
         })}
       </ul>
     </Card>
+  );
+}
+
+/** The town square on the Storyteller's screen; fetched again whenever the grimoire refreshes. */
+function StChat({ view }: { view: StView }) {
+  const endpoint = `/api/games/${view.game.id}/st/chat`;
+  const feed = useChatFeed(endpoint, view);
+  return (
+    <ChatPanel endpoint={endpoint} feed={feed} seats={view.seats.map(s => ({ seatNumber: s.seatNumber, name: s.displayName }))}
+      mySeatNumber={null} canWrite closedNote="" compact />
   );
 }
