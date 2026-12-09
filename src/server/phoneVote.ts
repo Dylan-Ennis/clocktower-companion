@@ -91,13 +91,16 @@ export async function castVote(db: Db, seat: SeatRow, nominationId: string, yes:
   });
 }
 
-/** Closes today's vote if its last turn has ended. Cheap when there is nothing to do. */
+/**
+ * Closes today's vote if its last turn has ended. Cheap when there is nothing to do. Only while the
+ * game runs: a vote cut short by the end of the game stays as it was (started, never closed).
+ */
 export async function settleDueVote(db: Db, gameId: string, clock: Clock = {}): Promise<Rings> {
   const now = clock.now ?? new Date();
   if (!isUuid(gameId)) return { ring: [] };
   const { rows: [due] } = await db.query<{ id: string }>(
     `select n.id from nominations n join games g on g.id = n.game_id and g.current_phase = n.phase
-     where n.game_id = $1 and n.voting_started_at is not null and n.voting_closed_at is null limit 1`, [gameId]);
+     where n.game_id = $1 and g.status = 'in_progress' and n.voting_started_at is not null and n.voting_closed_at is null limit 1`, [gameId]);
   if (!due) return { ring: [] };
   return db.transaction(async tx => {
     const { game, phase, seats } = await lockDay(tx, gameId);
@@ -123,7 +126,7 @@ export async function openNominationId(db: Db, gameId: string): Promise<string |
   if (!isUuid(gameId)) return null;
   const { rows: [n] } = await db.query<{ id: string }>(
     `select n.id from nominations n join games g on g.id = n.game_id and g.current_phase = n.phase
-     where n.game_id = $1 and n.voting_started_at is not null and n.voting_closed_at is null limit 1`, [gameId]);
+     where n.game_id = $1 and g.status = 'in_progress' and n.voting_started_at is not null and n.voting_closed_at is null limit 1`, [gameId]);
   return n?.id ?? null;
 }
 

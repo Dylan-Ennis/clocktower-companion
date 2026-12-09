@@ -5,6 +5,8 @@ import type { StartedGame } from '@/server/nightTestKit';
 import { dayView, markDeath, setGhostVote, setVotes } from '@/server/day';
 import { castVote, nominateFromPhone, settleDueVote, startVote } from '@/server/phoneVote';
 import { tableView } from '@/server/table';
+import { endGame } from '@/server/endGame';
+import { stView } from '@/server/stView';
 import { VOTE_TURN_MS } from '@/lib/rules/voteClock';
 
 // DAY_GAME seats 1..11: washerwoman slayer virgin chef empath mayor soldier saint poisoner scarletwoman imp
@@ -155,5 +157,17 @@ describe('the table, online', () => {
     const db2 = await createTestDb();
     const inPerson = await toDay1(db2);
     expect((await tableView(db2, inPerson.gameId)).online).toBeNull();
+  });
+});
+
+describe('ending the game during a phone vote', () => {
+  it('leaves every screen working: nothing tries to close the vote afterwards', async () => {
+    await nominateAndStart();
+    await castVote(db, seat('poisoner'), (await noms())[0].id, true, { now: at(1000) });
+    await endGame(db, g.gameId, { winningTeam: 'good', winReason: 'other', notes: null });
+    const later = { now: at(VOTE_TURN_MS * 30) };
+    await expect(settleDueVote(db, g.gameId, later)).resolves.toEqual({ ring: [] });
+    await expect(stView(db, g.gameId)).resolves.toBeTruthy();
+    expect((await tableView(db, g.gameId, later)).online?.vote ?? null).toBeNull();
   });
 });
