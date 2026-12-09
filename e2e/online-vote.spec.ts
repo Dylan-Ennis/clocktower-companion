@@ -48,6 +48,8 @@ test('nominating and voting on the phone, in turn', async ({ browser }) => {
   // The Storyteller sees it and starts the vote.
   const stPage = await stContext.newPage();
   await stPage.goto(`/st/${game.gameId}`);
+  await expect(stPage.getByText('Players talk in the chat and vote on their phones. When the day ends, start the night.')).toBeVisible();
+  await expect(stPage.getByText(/Run the day at the table/)).toHaveCount(0);
   await stPage.getByRole('button', { name: 'Start the vote' }).click();
   await expect(stPage.getByRole('status')).toContainText('The phones are voting');
 

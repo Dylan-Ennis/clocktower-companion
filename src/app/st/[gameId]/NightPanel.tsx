@@ -63,7 +63,13 @@ export function NightPanel({ view, act }: { view: StView; act: Act }) {
             </p>
           )}
           {night.isNight && !night.promptsOpen && <p className="text-mist">When everyone has seen their role, send the night prompts.</p>}
-          {!night.isNight && <p className="text-mist">Run the day at the table. When it ends, start the night.</p>}
+          {!night.isNight && (
+            <p className="text-mist">
+              {view.game.playMode === 'online'
+                ? 'Players talk in the chat and vote on their phones. When the day ends, start the night.'
+                : 'Run the day at the table. When it ends, start the night.'}
+            </p>
+          )}
         </div>
         <div className="flex gap-2">
           {night.canDusk && (
