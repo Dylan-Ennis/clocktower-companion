@@ -6,11 +6,24 @@ export type TableSeatView = { seatNumber: number; name: string; dead: boolean; g
 /** What sits in the middle of the table: a small label, a large line and a small line. */
 export type TableCentre = { label?: string; main?: string; sub?: string };
 
+/** A phone vote drawn on the seats: who is on trial, whose turn it is, and the votes so far. */
+export type TableVoteMarks = { nominee: number; current: number | null; yes: number[]; no: number[] };
+type Mark = 'nominee' | 'current' | 'yes' | 'no' | 'waiting';
+function markOf(v: TableVoteMarks | undefined, seat: number): Mark | undefined {
+  if (!v) return undefined;
+  if (seat === v.current) return 'current';
+  if (v.yes.includes(seat)) return 'yes';
+  if (v.no.includes(seat)) return 'no';
+  if (seat === v.nominee) return 'nominee';
+  return 'waiting';
+}
+
 const GOLD = '#c9a227';
 const PARCHMENT = '#efe6d2';
 const MIST = '#a89f91';
 /** A little brighter than the app's blood red, so a dead player's name reads across a room. */
 const DEAD_RED = '#d4453a';
+const INK = '#0d0a0b';
 const BACKING = 'rgb(13 10 11 / 0.85)';
 
 const FRAME = {
@@ -38,8 +51,8 @@ const ghostOf = (s: TableSeatView) => (s.dead ? (s.ghostVoteUsed ? 'used' : 'rea
  * after the name while their ghost vote is still ready. It shows no character, ever: it only gets
  * what tableView() sends. `pill` gives the names a dark backing (for the bright day sky).
  */
-export function TableCircle({ seats, shape, pill, centre, className }: {
-  seats: TableSeatView[]; shape: 'wide' | 'tall'; pill: boolean; centre?: TableCentre; className?: string;
+export function TableCircle({ seats, shape, pill, centre, votes, className }: {
+  seats: TableSeatView[]; shape: 'wide' | 'tall'; pill: boolean; centre?: TableCentre; votes?: TableVoteMarks; className?: string;
 }) {
   const f = FRAME[shape];
   const { r, fs, maxChars } = sizing(shape, seats.length);
@@ -97,8 +110,18 @@ export function TableCircle({ seats, shape, pill, centre, className }: {
           const half = textWidth / 2 + 8;
           const nx = Math.min(f.w - half - 2, Math.max(half + 2, x));
           const hw = r * 0.85;
+          const mark = markOf(votes, s.seatNumber);
           return (
-            <g key={s.seatNumber} data-seat={s.seatNumber} data-dead={s.dead ? 'true' : 'false'} data-ghost={ghost}>
+            <g key={s.seatNumber} data-seat={s.seatNumber} data-dead={s.dead ? 'true' : 'false'} data-ghost={ghost} data-vote={mark}
+              opacity={mark === 'no' ? 0.55 : 1}>
+              {/* Whose turn: a glowing gold halo. On trial: a red ring. */}
+              {mark === 'current' && (
+                <circle cx={x} cy={y} r={r + 7} fill="none" stroke={GOLD} strokeWidth={4} className="motion-safe:animate-pulse"
+                  style={{ filter: `drop-shadow(0 0 6px ${GOLD})` }} />
+              )}
+              {(mark === 'nominee' || (votes && s.seatNumber === votes.nominee && mark !== 'current')) && (
+                <circle cx={x} cy={y} r={r + 6} fill="none" stroke={DEAD_RED} strokeWidth={3.5} />
+              )}
               {s.dead ? (
                 <>
                   <path d={`M${x - hw},${y + r} V${y - r * 0.2} A${hw},${hw} 0 0 1 ${x + hw},${y - r * 0.2} V${y + r} Z`}
@@ -107,9 +130,9 @@ export function TableCircle({ seats, shape, pill, centre, className }: {
                 </>
               ) : (
                 <>
-                  <circle cx={x} cy={y} r={r} fill={BACKING} stroke={GOLD} strokeWidth={2.5} />
+                  <circle cx={x} cy={y} r={r} fill={mark === 'yes' ? GOLD : BACKING} stroke={mark === 'no' ? MIST : GOLD} strokeWidth={2.5} />
                   {/* The body font: the display font's 1 reads as a capital I across a room. */}
-                  <text x={x} y={y + r * 0.36} textAnchor="middle" fill={GOLD}
+                  <text x={x} y={y + r * 0.36} textAnchor="middle" fill={mark === 'yes' ? INK : mark === 'no' ? MIST : GOLD}
                     style={{ fontFamily: 'var(--font-body)', fontWeight: 700, fontSize: r * 1.1, fontVariantNumeric: 'lining-nums' }}>
                     {s.seatNumber}
                   </text>
@@ -120,6 +143,9 @@ export function TableCircle({ seats, shape, pill, centre, className }: {
                 style={{ fontFamily: 'var(--font-body)', fontWeight: 700, fontSize: fs }}>
                 {name}
               </text>
+              {mark === 'yes' && s.dead && (
+                <circle cx={x} cy={y - r * 0.9} r={r * 0.35} fill={GOLD} />
+              )}
               {ghost === 'ready' && (
                 <g transform={`translate(${nx + textWidth / 2 - fs * 0.35},${nameY - fs * 0.32}) scale(${fs / 16})`}>
                   <path d="M-6,7 V-1 A6,6 0 0 1 6,-1 V7 L3,5 L0,7 L-3,5 Z" fill={PARCHMENT} />
@@ -137,6 +163,7 @@ export function TableCircle({ seats, shape, pill, centre, className }: {
         {seats.map(s => (
           <li key={s.seatNumber}>
             Seat {s.seatNumber}, {s.name}, {s.dead ? `dead, ghost vote ${s.ghostVoteUsed ? 'used' : 'ready'}` : 'alive'}
+            {votes && ({ nominee: ', nominated', current: ', voting now', yes: ', voted yes', no: ', voted no', waiting: '' } as const)[markOf(votes, s.seatNumber)!]}
           </li>
         ))}
       </ul>

@@ -54,7 +54,13 @@ test('nominating and voting on the phone, in turn', async ({ browser }) => {
   await expect(stPage.getByRole('status')).toContainText('The phones are voting');
 
   // Every phone shows the vote; only the voter whose turn it is gets the buttons. Ann is first.
-  for (const p of pages) await expect(p.getByText('Vote on Ed')).toBeVisible();
+  // Who is on trial is the biggest thing on screen, and the table shows whose turn it is and who's next.
+  for (const p of pages) await expect(p.getByRole('heading', { name: 'Vote on Ed' })).toBeVisible();
+  await expect(bo.getByText('Cy nominated')).toBeVisible();
+  await expect(bo.locator('[data-seat="5"][data-vote="nominee"]')).toBeVisible();
+  await expect(bo.locator('[data-seat="1"][data-vote="current"]')).toBeVisible();
+  await expect(bo.getByText('Ann is voting')).toBeVisible();
+  await expect(bo.getByText('Next: you')).toBeVisible();
   await expect(ann.getByText('Your turn')).toBeVisible();
   await expect(bo.getByRole('button', { name: 'Yes', exact: true })).toHaveCount(0);
   await ann.getByRole('button', { name: 'Yes', exact: true }).click();
@@ -65,7 +71,8 @@ test('nominating and voting on the phone, in turn', async ({ browser }) => {
   // Di lets the turn run out: it counts as no, and Ed is up.
   await expect(di.getByText('Your turn')).toBeVisible();
   await expect(ed.getByText('Your turn')).toBeVisible({ timeout: 20_000 });
-  await expect(ed.getByText('Di · no')).toBeVisible();
+  await expect(ed.locator('[data-seat="4"][data-vote="no"]')).toBeVisible();
+  await expect(ed.locator('[data-seat="1"][data-vote="yes"]')).toBeVisible();
   await ed.getByRole('button', { name: 'Yes', exact: true }).click();
 
   // The vote is over: 3 votes, enough with 5 alive, so Ed is on the block.

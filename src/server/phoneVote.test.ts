@@ -61,10 +61,18 @@ describe('voting on the phone', () => {
     expect(await errOf(castVote(db, seat('poisoner'), id, false, { now: at(1500) }))).toMatchObject({ message: "It isn't your turn" });
     await castVote(db, seat('scarletwoman'), id, false, { now: at(2000) });
     const t = await tableView(db, g.gameId, { now: at(2500) });
-    expect(t.online?.vote).toEqual({
+    expect(t.online?.vote).toMatchObject({
       nomineeSeatNumber: 8, currentSeatNumber: 11, turnEndsAt: at(2000 + VOTE_TURN_MS).toISOString(),
       settled: [{ seatNumber: 9, yes: true }, { seatNumber: 10, yes: false }],
     });
+  });
+
+  it('tells the phones who nominated and the whole voting order, nominee last', async () => {
+    await nominateAndStart();
+    const v = (await tableView(db, g.gameId, { now: at(500) })).online?.vote;
+    expect(v?.nominatorSeatNumber).toBe(seat('chef').seatNumber);
+    expect(v?.order.slice(0, 3)).toEqual([9, 10, 11]);
+    expect(v?.order[v.order.length - 1]).toBe(8);
   });
 
   it('closes when everyone has voted: the count, the block and every vote are saved', async () => {

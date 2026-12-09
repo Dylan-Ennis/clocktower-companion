@@ -32,6 +32,9 @@ export type OnlineTable = {
   nominations: { nominatorSeatNumber: number; nomineeSeatNumber: number; voteCount: number | null; onTheBlock: boolean }[];
   vote: {
     nomineeSeatNumber: number;
+    nominatorSeatNumber: number;
+    /** Everyone who votes, in turn: clockwise from the seat after the nominee, nominee last. */
+    order: number[];
     /** Whose turn it is; null once every turn is over (the vote closes on the next look). */
     currentSeatNumber: number | null;
     turnEndsAt: string | null;
@@ -109,6 +112,8 @@ async function onlineTable(db: Db, gameId: string, dayPhase: string | null, now:
     vote: open && openNom
       ? {
           nomineeSeatNumber: numberOfPlayer.get(openNom.nominee_id)!,
+          nominatorSeatNumber: numberOfPlayer.get(openNom.nominator_id)!,
+          order: (openNom.voting_order ?? []).map(id => numberOfSeat.get(id)!),
           currentSeatNumber: open.clock.currentSeatId ? numberOfSeat.get(open.clock.currentSeatId)! : null,
           turnEndsAt: open.clock.turnEndsAt === null ? null : new Date(open.clock.turnEndsAt).toISOString(),
           settled: open.clock.settled.map(v => ({ seatNumber: numberOfSeat.get(v.seatId)!, yes: v.yes })),

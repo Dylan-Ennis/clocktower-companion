@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { Button } from '@/components/ui';
 import { useCountdown } from '@/components/table/useCountdown';
 import type { TableView } from '@/server/table';
+import { TableCircle } from '@/components/table/TableCircle';
 import { SheetHeader } from './TableSheet';
 
 /**
@@ -15,31 +16,49 @@ import { SheetHeader } from './TableSheet';
 type Online = NonNullable<TableView['online']>;
 const nameOf = (table: TableView, seatNumber: number) => table.seats.find(s => s.seatNumber === seatNumber)?.name ?? `Seat ${seatNumber}`;
 
-/** Shown to everyone while a vote goes round. */
+/**
+ * Shown to everyone while a vote goes round: who is on trial in large letters, then the table with
+ * whose turn it is (a glowing seat), who is next, and the votes so far.
+ */
 export function VoteSheet({ table, vote, mySeatNumber, offsetMs, busy, onVote }: {
   table: TableView; vote: NonNullable<Online['vote']>; mySeatNumber: number; offsetMs: number; busy: boolean;
   onVote: (yes: boolean) => void;
 }) {
   const left = useCountdown(vote.turnEndsAt, offsetMs);
   const myTurn = vote.currentSeatNumber === mySeatNumber;
-  const yes = vote.settled.filter(v => v.yes).length;
+  const yes = vote.settled.filter(v => v.yes);
+  const no = vote.settled.filter(v => !v.yes);
+  const at = vote.currentSeatNumber === null ? -1 : vote.order.indexOf(vote.currentSeatNumber);
+  const next = at >= 0 ? vote.order[at + 1] ?? null : null;
+  const who = (n: number) => (n === mySeatNumber ? 'you' : nameOf(table, n));
+  const nominee = nameOf(table, vote.nomineeSeatNumber);
   return (
-    <div className="flex flex-1 flex-col items-center justify-between pb-[6dvh] text-center">
-      <SheetHeader phase={table.phase} title={`Vote on ${nameOf(table, vote.nomineeSeatNumber)}`} />
-      <div className="w-full rounded-2xl bg-ink/75 p-4">
-        <p className="font-body text-5xl font-bold text-parchment" aria-label="Votes so far">{yes}</p>
-        <p className="text-sm text-mist">yes so far</p>
-        <ul className="mx-auto mt-4 flex max-w-sm flex-wrap justify-center gap-2" aria-label="Votes">
-          {vote.settled.map(v => (
-            <li key={v.seatNumber} className={`rounded-full border px-3 py-1 text-sm ${v.yes ? 'border-gold bg-gold/20 text-parchment' : 'border-mist/30 text-mist'}`}>
-              {nameOf(table, v.seatNumber)} · {v.yes ? 'yes' : 'no'}
-            </li>
-          ))}
-        </ul>
-        <p className="mt-6 min-h-8 text-xl text-parchment">
-          {vote.currentSeatNumber === null ? 'Counting…' : myTurn ? 'Your turn' : `${nameOf(table, vote.currentSeatNumber)} is voting`}
-          {left && vote.currentSeatNumber !== null ? ` · ${left}` : ''}
+    <div className="flex flex-1 flex-col items-center justify-between gap-2 pb-[4dvh] text-center">
+      <div className="w-full">
+        <p className="sky-ink font-display text-sm uppercase tracking-[0.3em] text-gold">
+          {who(vote.nominatorSeatNumber) === 'you' ? 'You' : nameOf(table, vote.nominatorSeatNumber)} nominated
         </p>
+        <h1 className="mx-auto mt-1 w-fit rounded-2xl bg-ink/80 px-6 py-1 font-display text-parchment">
+          <span className="sr-only">Vote on </span>
+          <span className="text-5xl tracking-wide">{vote.nomineeSeatNumber === mySeatNumber ? `${nominee} (you)` : nominee}</span>
+        </h1>
+      </div>
+
+      <TableCircle
+        seats={table.seats}
+        shape="tall"
+        pill
+        votes={{ nominee: vote.nomineeSeatNumber, current: vote.currentSeatNumber, yes: yes.map(v => v.seatNumber), no: no.map(v => v.seatNumber) }}
+        centre={{ label: 'Yes', main: String(yes.length) }}
+        className="h-[calc(94dvh-22rem)] min-h-56 w-full"
+      />
+
+      <div className="w-full rounded-2xl bg-ink/80 px-4 py-2">
+        <p className="min-h-8 text-2xl text-parchment">
+          {vote.currentSeatNumber === null ? 'Counting…' : myTurn ? 'Your turn' : `${nameOf(table, vote.currentSeatNumber)} is voting`}
+          {left && vote.currentSeatNumber !== null && <span className="ml-2 tabular-nums text-gold">{left}</span>}
+        </p>
+        <p className="min-h-6 text-mist">{next !== null ? `Next: ${who(next)}` : vote.currentSeatNumber !== null ? 'Last to vote' : ''}</p>
       </div>
       <div className="grid w-full grid-cols-2 gap-3">
         {myTurn ? (
@@ -47,7 +66,7 @@ export function VoteSheet({ table, vote, mySeatNumber, offsetMs, busy, onVote }:
             <Button onClick={() => onVote(true)} disabled={busy} className="min-h-16 text-lg">Yes</Button>
             <Button variant="ghost" onClick={() => onVote(false)} disabled={busy} className="min-h-16 text-lg">No</Button>
           </>
-        ) : <div className="col-span-2 min-h-16" aria-hidden />}
+        ) : null}
       </div>
     </div>
   );
