@@ -13,7 +13,8 @@ export async function GET(_req: Request, ctx: { params: Promise<{ roomCode: stri
     const db = await getDb();
     const game = await gameByRoomCode(db, roomCode);
     if (!game) throw new AppError('NOT_FOUND', 'No game with that room code');
-    const { rows: [g] } = await db.query<{ name: string }>('select name from groups where id = $1', [game.groupId]);
-    return json({ gameId: game.id, groupId: game.groupId, groupName: g.name, open: game.status === 'lobby' });
+    const { rows: [g] } = await db.query<{ name: string; play_mode: string }>(
+      'select gr.name, ga.play_mode::text as play_mode from groups gr join games ga on ga.group_id = gr.id where ga.id = $1', [game.id]);
+    return json({ gameId: game.id, groupId: game.groupId, groupName: g.name, open: game.status === 'lobby', online: g.play_mode === 'online' });
   });
 }

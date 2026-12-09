@@ -8,7 +8,7 @@ import { CHIP } from './TableSheet';
  * The one screen every phone shows between private moments. "Waiting" and "Tap to reveal"
  * share this exact layout, so a glance at someone's phone tells you nothing about their role.
  */
-export function SharedScreen({ name, onReveal, busy, life, phase, timer, onTable, onNotes }: {
+export function SharedScreen({ name, onReveal, busy, life, phase, timer, onTable, onNotes, onNominations, onChat }: {
   name: string;
   /** "N2", "D3": public, so every phone shows the same. */
   phase?: string | null;
@@ -21,6 +21,10 @@ export function SharedScreen({ name, onReveal, busy, life, phase, timer, onTable
   /** Open the table and the notes. Only offered while waiting, never beside "Tap to reveal". */
   onTable?: () => void;
   onNotes?: () => void;
+  /** Online games, by day: every phone gets it, so it gives nothing away. */
+  onNominations?: () => void;
+  /** Online games: the town square and private chats. */
+  onChat?: () => void;
 }) {
   return (
     <div className="flex flex-1 flex-col items-center justify-between pb-[6dvh] text-center">
@@ -49,9 +53,11 @@ export function SharedScreen({ name, onReveal, busy, life, phase, timer, onTable
             Tap to reveal
           </Button>
         ) : onTable || onNotes ? (
-          <div className="flex min-h-16 items-center justify-center gap-3">
+          <div className="flex min-h-16 flex-wrap items-center justify-center gap-3">
             {onTable && <button type="button" className={CHIP} onClick={onTable}>Table</button>}
             {onNotes && <button type="button" className={CHIP} onClick={onNotes}>Notes</button>}
+            {onChat && <button type="button" className={CHIP} onClick={onChat}>Chat</button>}
+            {onNominations && <button type="button" className={CHIP} onClick={onNominations}>Nominations</button>}
           </div>
         ) : (
           <div className="min-h-16" aria-hidden />

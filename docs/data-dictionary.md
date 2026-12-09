@@ -61,6 +61,7 @@ One row per player per finished game, already joined. Enough for most win-rate q
 | `final_day`, `final_alive_count` | Day number and players alive at the end |
 | `is_practice` | Practice game: leave out of stats |
 | `logging_level` | `light` or `full`. **Only `full` games have a row per voter in `votes.csv`** |
+| `play_mode` | `in_person` (talking and voting out loud) or `online` (votes and chat on the phones; always `full`) |
 | `notes` | The Storyteller's note on the ending |
 | `day_timer_ends_at` | Last day timer's end time, if one was running |
 | `info_view_mode` | Always `view_once` |
@@ -160,11 +161,29 @@ caused by `source_player_id`.
 | `alive_count`, `threshold_needed` | Living players, and votes needed |
 | `on_the_block` | Had enough votes to be executed at the time |
 | `executed` | Was executed |
+| `voting_started_at`, `voting_closed_at`, `voting_order` | Online games: when the phone vote ran, and who voted in which order (seat ids, starting after the nominee) |
 
 ### `votes.csv`: one row per voter per nomination, **full-logging games only**
 
-`voter_id`, `voted_yes`, `was_ghost_vote`. In `light` games this file has no rows for that game;
-use `nominations.vote_count`.
+`voter_id`, `voted_yes`, `was_ghost_vote`, `voted_at`. In `light` games this file has no rows for
+that game; use `nominations.vote_count`. In online games `voted_at` is when the player tapped;
+it is empty for a turn that ran out (counted as no) and for votes the Storyteller entered.
+
+### `chat_messages.csv`: online games, every message
+
+| Column | Meaning |
+|---|---|
+| `game_id`, `phase`, `created_at` | Which game, day (or night, for the Storyteller), and when |
+| `sender_player_id` | Who wrote it; empty for the Storyteller and for notices |
+| `conversation_id` | Empty: the town square, read by everyone. Otherwise a private chat (see below) |
+| `kind` | `message`, or `private_notice` ("A and B are talking privately", posted the first time a private chat is used each day) |
+| `body` | What was written, as typed (up to 500 characters) |
+
+Private messages were readable only by their members during the game, the Storyteller included.
+
+### `conversations.csv`, `conversation_members.csv`: private chats
+
+One row per private chat, and one per member (2 or 3 players): `conversation_id`, `player_id`.
 
 ### `day_abilities.csv`
 
@@ -186,6 +205,10 @@ Lookups: player names, and each character's name, team and ability text.
 Seat tokens, codes and channel names. They are secrets, not game data.
 
 ## Caveats for analysis
+
+0. **Online and in-person games differ.** Online, players type instead of talk and vote in a
+   fixed order on a 10-second clock. Compare like with like (`games.play_mode`), or test whether
+   the mode itself changes outcomes.
 
 1. **Votes per person exist only for `full` games.** `light` is the default.
 2. **Experience is not recorded.** Games played so far in this group can be counted from

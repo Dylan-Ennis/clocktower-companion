@@ -6,7 +6,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { Button, Card, ErrorText, Input, Label, Sigil, Title } from '@/components/ui';
 import { api, ApiError, IDENTITY_KEY, storage, type Identity } from '@/lib/client/api';
 
-interface Room { gameId: string; groupId: string; groupName: string; open: boolean }
+interface Room { gameId: string; groupId: string; groupName: string; open: boolean; online?: boolean }
 interface PlayerSummary { id: string; displayName: string }
 type Step = 'code' | 'confirm' | 'name';
 
@@ -114,6 +114,7 @@ export function JoinFlow() {
           <Title sub={room?.groupName}>Welcome back</Title>
           <Card className="text-center">
             <p className="text-xl">Playing as <span className="font-display text-gold">{identity.displayName}</span>?</p>
+            {room?.online && <OnlineNote />}
             <ErrorText>{error}</ErrorText>
             <div className="mt-5 flex flex-col gap-3">
               <Button onClick={() => join({ playerId: identity.playerId })} disabled={busy}>Yes, that&apos;s me</Button>
@@ -145,6 +146,7 @@ export function JoinFlow() {
                 ))}
               </ul>
             )}
+            {room?.online && <OnlineNote />}
             <ErrorText>{error}</ErrorText>
             {name.trim() && !exact && (
               <Button className="mt-4" onClick={() => join({ newName: name })} disabled={busy}>
@@ -162,5 +164,14 @@ export function JoinFlow() {
         )}
       </div>
     </div>
+  );
+}
+
+/** Online games save every message, private ones too, for the group's stats once the game ends. */
+function OnlineNote() {
+  return (
+    <p className="mt-3 text-sm text-mist">
+      An online game: you vote and talk on your phone. Every message, private ones too, is saved and shared in the group&apos;s stats once the game ends.
+    </p>
   );
 }

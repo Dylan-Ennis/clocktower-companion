@@ -2,6 +2,8 @@ import { getDb } from '@/server/db';
 import { AppError } from '@/server/errors';
 import { handle, json } from '@/server/http';
 import { tableByRoomCode } from '@/server/table';
+import { ring } from '@/server/doorbell';
+import { settleDueVoteForRoom } from '@/server/phoneVote';
 
 /**
  * The table everyone may see, for a TV or shared screen: seats, names, who is dead, ghost votes and
@@ -12,7 +14,9 @@ import { tableByRoomCode } from '@/server/table';
 export async function GET(_req: Request, ctx: { params: Promise<{ roomCode: string }> }) {
   return handle(async () => {
     const { roomCode } = await ctx.params;
-    const table = await tableByRoomCode(await getDb(), roomCode);
+    const db = await getDb();
+    await ring((await settleDueVoteForRoom(db, roomCode)).ring);
+    const table = await tableByRoomCode(db, roomCode);
     if (!table) throw new AppError('NOT_FOUND', 'No game with that room code');
     return json(table);
   });

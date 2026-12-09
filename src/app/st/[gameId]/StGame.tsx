@@ -10,6 +10,7 @@ import { clockOffset, steadyOffset } from '@/lib/client/countdown';
 import { useDoorbell } from '@/lib/client/useDoorbell';
 import { poolShortfall } from '@/lib/rules/pool';
 import { DayPanel } from './DayPanel';
+import { ChatPanel } from '@/components/chat/ChatPanel';
 import { DrawPool, useDrawPool } from './DrawPool';
 import { EndGamePanel } from './EndGamePanel';
 import { showsWhoSawRole } from './grimoire';
@@ -156,6 +157,14 @@ export function StGame() {
           <EndGamePanel view={view} act={act} />
           {view.night && <NightPanel view={view} act={act} />}
           {view.day && <DayPanel view={view} act={act} offsetMs={offsetMs ?? 0} />}
+          {game.playMode === 'online' && game.status === 'in_progress' && (
+            <Card>
+              <h2 className="text-lg">Town square</h2>
+              <p className="mb-2 text-sm text-mist">Everyone reads this. You never see what is said in private chats, only that they happen.</p>
+              <ChatPanel endpoint={`/api/games/${game.id}/st/chat`} seats={view.seats.map(s => ({ seatNumber: s.seatNumber, name: s.displayName }))}
+                mySeatNumber={null} canWrite closedNote="" pulse={view} compact />
+            </Card>
+          )}
           <Grimoire view={view} act={act} />
         </>
       )}

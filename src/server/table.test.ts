@@ -82,7 +82,7 @@ describe('tableView', () => {
     const g = await toDay1(db);
     await toDay2(db, g, 'chef');
     const v = await tableView(db, g.gameId);
-    expect(Object.keys(v).sort()).toEqual(['now', 'phase', 'roomCode', 'seats', 'status', 'timer', 'winningTeam']);
+    expect(Object.keys(v).sort()).toEqual(['now', 'online', 'phase', 'playMode', 'roomCode', 'seats', 'status', 'timer', 'winningTeam']);
     for (const s of v.seats) expect(Object.keys(s).sort()).toEqual(['dead', 'ghostVoteUsed', 'name', 'seatNumber']);
     const text = JSON.stringify(v);
     const { rows } = await db.query<{ id: string; player_id: string; channel_key: string }>('select id, player_id, channel_key from seats where game_id = $1', [g.gameId]);

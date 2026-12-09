@@ -18,7 +18,7 @@ export interface StartedGame {
 
 export async function startedGame(
   db: Db, characters: string[],
-  opts: { drunkShown?: string; revealRoles?: boolean; groupId?: string; isPractice?: boolean; names?: string[] } = {},
+  opts: { drunkShown?: string; revealRoles?: boolean; groupId?: string; isPractice?: boolean; names?: string[]; playMode?: 'in_person' | 'online' } = {},
 ): Promise<StartedGame> {
   const groupId = opts.groupId ?? (await createGroup(db, 'Night group')).groupId;
   // Names already in the group (a second game) are reused as returning players.
@@ -26,7 +26,7 @@ export async function startedGame(
   const st = known.find(k => k.display_name === 'ST');
   const g = await createGame(db, {
     groupId, scriptId: 'trouble-brewing', playerCount: characters.length,
-    storyteller: st ? { playerId: st.id } : { newName: 'ST' }, isPractice: opts.isPractice ?? true,
+    storyteller: st ? { playerId: st.id } : { newName: 'ST' }, isPractice: opts.isPractice ?? true, playMode: opts.playMode,
   });
   for (let i = 0; i < characters.length; i++) {
     const name = opts.names?.[i] ?? `P${i + 1}`;

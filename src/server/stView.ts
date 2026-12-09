@@ -27,6 +27,7 @@ export interface StView {
     id: string; roomCode: string; status: string; playerCount: number; currentPhase: string | null; isPractice: boolean; scriptId: string; channelKey: string;
     /** The day timer's end (by day only), and the server's clock to count down against. */
     timer: { endsAt: string } | null; now: string;
+    playMode: 'in_person' | 'online';
   };
   seats: StSeat[];
   /** The live night (or day) controls; null until the game starts. */
@@ -45,10 +46,10 @@ export async function stView(db: Db, gameId: string): Promise<StView> {
   const { rows: [g] } = await db.query<{
     id: string; room_code: string; status: string; player_count: number; current_phase: string | null; is_practice: boolean; script_id: string;
     st_channel_key: string; winning_team: 'good' | 'evil' | null; win_reason: WinReason | null; notes: string | null;
-    day_timer_ends_at: Date | string | null; now: Date | string;
+    day_timer_ends_at: Date | string | null; now: Date | string; play_mode: 'in_person' | 'online';
   }>(
     `select id, room_code, status, player_count, current_phase, is_practice, script_id, st_channel_key, winning_team, win_reason::text as win_reason, notes,
-            day_timer_ends_at, now() as now
+            day_timer_ends_at, now() as now, play_mode::text as play_mode
      from games where id = $1`, [gameId]);
   if (!g) throw new AppError('NOT_FOUND', 'Game not found');
 
@@ -81,6 +82,7 @@ export async function stView(db: Db, gameId: string): Promise<StView> {
       timer: g.status === 'in_progress' && g.current_phase?.startsWith('D') && g.day_timer_ends_at
         ? { endsAt: new Date(g.day_timer_ends_at).toISOString() } : null,
       now: new Date(g.now).toISOString(),
+      playMode: g.play_mode,
     },
     night: g.status === 'in_progress' ? await nightView(db, gameId) : null,
     day: await dayView(db, gameId),

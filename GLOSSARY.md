@@ -27,3 +27,9 @@ Terms that came up while building this project, one line each.
 - **Edge case:** an unusual situation at the limits of the rules (the Poisoner dying mid-night) that ordinary use rarely hits but the code must still get right.
 - **Regression test:** a test written for a bug you fixed, so the bug cannot come back unnoticed.
 - **Backfill:** going back to correct or fill in old records after the way new ones are recorded has changed.
+- **Game mode:** a setting chosen once per game that changes how it runs (here: in person or online).
+- **Channel / DM:** a shared chat room (the town square) / a direct message only its members can read.
+- **Access control:** the rules, enforced on the server, for who may read or change what (only members read a private chat).
+- **Rate limit:** a cap on how often someone can do something (one message a second), so nobody can flood the chat.
+- **Lazy evaluation:** working something out only when it is needed (the vote closes on the next look after the last turn ends) instead of running a timer.
+- **Migration:** a script that changes the database's structure (new tables or columns), applied once, in order.

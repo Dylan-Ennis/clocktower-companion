@@ -3,7 +3,7 @@ import { getDb } from '@/server/db';
 import { AppError } from '@/server/errors';
 import { createGame } from '@/server/games';
 import { groupByCode } from '@/server/groups';
-import { bool, cookieNames, handle, int, json, obj, playerChoice, readJson, setAuthCookie, str } from '@/server/http';
+import { bool, cookieNames, handle, int, json, obj, oneOf, playerChoice, readJson, setAuthCookie, str } from '@/server/http';
 
 /** Create a game in a group. Needs the group's admin cookie; sets the ST cookie for the new game. */
 export async function POST(req: Request) {
@@ -17,6 +17,7 @@ export async function POST(req: Request) {
         storyteller: playerChoice(o.storyteller),
         isPractice: bool(o, 'isPractice'),
         previousGameId: o.previousGameId === undefined ? undefined : str(o, 'previousGameId', 40),
+        playMode: o.playMode === undefined ? undefined : oneOf(o, 'playMode', ['in_person', 'online'] as const),
       };
     });
     const db = await getDb();
@@ -24,7 +25,7 @@ export async function POST(req: Request) {
     if (!group) throw new AppError('NOT_FOUND', 'No group with that code');
     await requireGroupAdmin(db, req, group.id);
     if (input.scriptId !== 'trouble-brewing') throw new AppError('BAD_REQUEST', 'Only Trouble Brewing is available for now');
-    const g = await createGame(db, { groupId: group.id, scriptId: input.scriptId, playerCount: input.playerCount, storyteller: input.storyteller, isPractice: input.isPractice, previousGameId: input.previousGameId });
+    const g = await createGame(db, { groupId: group.id, scriptId: input.scriptId, playerCount: input.playerCount, storyteller: input.storyteller, isPractice: input.isPractice, previousGameId: input.previousGameId, playMode: input.playMode });
     // stCode is returned once so the ST can open the grimoire on a second device (secret link).
     return setAuthCookie(json({ gameId: g.gameId, roomCode: g.roomCode, stCode: g.stCode }, { status: 201 }), cookieNames.st(g.gameId), g.stCode);
   });

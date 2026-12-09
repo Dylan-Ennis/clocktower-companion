@@ -42,6 +42,10 @@ const TABLES: { table: string; where: string }[] = [
   { table: 'day_abilities', where: 'game_id = any($2)' },
   { table: 'suspicion_picks', where: 'game_id = any($2)' },
   { table: 'events', where: 'game_id = any($2)' },
+  // Chat, private chats included: only for games that have ended, like everything here.
+  { table: 'conversations', where: 'game_id = any($2)' },
+  { table: 'conversation_members', where: 'conversation_id in (select id from conversations where game_id = any($2))' },
+  { table: 'chat_messages', where: 'game_id = any($2)' },
   { table: 'characters', where: 'true' },
   { table: 'scripts', where: 'true' },
   { table: 'script_characters', where: 'true' },

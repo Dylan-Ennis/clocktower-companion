@@ -38,6 +38,9 @@ export function DayPanel({ view, act, offsetMs }: { view: StView; act: Act; offs
           <h2 className="text-lg">Day {day.phase.slice(1)}</h2>
           <p className="text-mist">{day.aliveCount} alive · Votes needed: {day.threshold}</p>
         </div>
+        {day.playMode === 'online' ? (
+          <p className="text-sm text-mist">Online · players vote on their phones</p>
+        ) : (
         <div role="group" aria-label="Logging level" className="flex overflow-hidden rounded-lg border border-gold/30 text-sm">
           {(['light', 'full'] as const).map(l => (
             <button key={l} aria-pressed={day.loggingLevel === l} onClick={() => act(() => post('logging', { level: l }))}
@@ -46,6 +49,7 @@ export function DayPanel({ view, act, offsetMs }: { view: StView; act: Act; offs
             </button>
           ))}
         </div>
+        )}
       </div>
 
       <DayTimer view={view} act={act} offsetMs={offsetMs} />
@@ -162,7 +166,18 @@ function NominationRow({ n, view, day, nameOf, act, post }: {
         </div>
       </div>
 
-      {day.loggingLevel === 'light' ? (
+      {n.phoneVote === 'not_started' && !n.executed && (
+        <div className="mt-2 flex flex-wrap items-center gap-3">
+          <Button block={false} disabled={day.nominations.some(x => x.phoneVote === 'open')}
+            onClick={() => act(() => post('vote-start', { nominationId: n.id }))}>
+            Start the vote
+          </Button>
+          <span className="text-sm text-mist">The phones vote in turn, 10 seconds each.</span>
+        </div>
+      )}
+      {n.phoneVote === 'open' ? (
+        <p className="mt-2 text-gold" role="status">The phones are voting… {n.yesSeatIds?.length ?? 0} yes so far · {n.threshold} needed</p>
+      ) : day.loggingLevel === 'light' ? (
         <div className="mt-2 flex items-center gap-3">
           <Button variant="ghost" block={false} className="font-body" aria-label="One vote less" disabled={n.executed || n.voteCount <= 0}
             onClick={() => act(() => post('votes', { nominationId: n.id, delta: -1 }))}>−</Button>

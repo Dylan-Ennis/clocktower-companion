@@ -1,0 +1,135 @@
+import type { Db } from '@/server/db';
+import { voteClock, voteOrder, type VoteClock } from '@/lib/rules/voteClock';
+import { addNomination, daySeats, everyone, lockDay, nominationsOn, nominationToday, recomputeBlock, seatOf, type DaySeatRow, type NomRow } from '@/server/day';
+import { AppError } from '@/server/errors';
+import { logEvent } from '@/server/events';
+import type { SeatRow } from '@/server/games';
+import { nightNumber, type NightGame, type Rings } from '@/server/night';
+import { isUuid } from '@/server/sql';
+import { normalizeCode } from '@/server/codes';
+
+/**
+ * Online games: nominating and voting from the phone. Voting goes around the circle, one turn
+ * each (see voteClock). Nothing runs on a timer: the vote is worked out from timestamps, and it
+ * is closed by the first tap or look after its last turn has ended.
+ */
+
+type Clock = { now?: Date };
+const ms = (v: Date | string) => new Date(v).getTime();
+
+function requireOnline(game: NightGame): void {
+  if (game.play_mode !== 'online') throw new AppError('INVALID_STATE', 'This is an in-person game: nominations and votes happen out loud');
+}
+
+/** The vote in progress today (started, not closed), if any. */
+const openVote = (noms: NomRow[]) => noms.find(n => n.voting_started_at && !n.voting_closed_at) ?? null;
+
+/** Where a started vote stands at `now`. */
+async function clockOf(tx: Db, n: NomRow, seats: DaySeatRow[], now: Date): Promise<VoteClock> {
+  const { rows } = await tx.query<{ voter_id: string; voted_yes: boolean; voted_at: Date | string }>(
+    'select voter_id, voted_yes, voted_at from votes where nomination_id = $1 and voted_at is not null', [n.id]);
+  const seatOfPlayer = new Map(seats.map(s => [s.playerId, s.seatId]));
+  const taps = rows.map(r => ({ seatId: seatOfPlayer.get(r.voter_id)!, yes: r.voted_yes, at: ms(r.voted_at) }));
+  return voteClock(n.voting_order ?? [], ms(n.voting_started_at!), taps, now.getTime());
+}
+
+/** Saves the missed turns as no, the count, and the block. */
+async function closeVote(tx: Db, gameId: string, phase: string, n: NomRow, clock: VoteClock, seats: DaySeatRow[], now: Date): Promise<void> {
+  for (const v of clock.settled.filter(v => v.at === null)) {
+    await tx.query('insert into votes (nomination_id, voter_id, voted_yes) values ($1, $2, false)', [n.id, seatOf(seats, v.seatId).playerId]);
+  }
+  const yes = clock.settled.filter(v => v.yes).length;
+  await tx.query('update nominations set vote_count = $2, voting_closed_at = $3 where id = $1', [n.id, yes, now]);
+  await recomputeBlock(tx, gameId, phase);
+  await logEvent(tx, { gameId, phase, actor: 'system', type: 'phone_vote_closed', payload: { nominationId: n.id, voteCount: yes } });
+}
+
+export async function nominateFromPhone(db: Db, seat: SeatRow, nomineeSeatId: string): Promise<Rings> {
+  const { rows: [g] } = await db.query<{ play_mode: string }>('select play_mode::text as play_mode from games where id = $1', [seat.gameId]);
+  if (g?.play_mode !== 'online') throw new AppError('INVALID_STATE', 'This is an in-person game: nominations happen out loud');
+  return addNomination(db, seat.gameId, seat.id, nomineeSeatId, { byPhone: true });
+}
+
+/** The Storyteller opens the vote on a nomination. One at a time. */
+export async function startVote(db: Db, gameId: string, nominationId: string, clock: Clock = {}): Promise<Rings> {
+  const now = clock.now ?? new Date();
+  return db.transaction(async tx => {
+    const { game, phase, seats } = await lockDay(tx, gameId);
+    requireOnline(game);
+    const n = await nominationToday(tx, gameId, phase, nominationId);
+    if (n.voting_started_at) throw new AppError('INVALID_STATE', 'This vote has already happened');
+    if (n.executed) throw new AppError('INVALID_STATE', 'This nomination has already been executed');
+    if (openVote(await nominationsOn(tx, gameId, phase))) throw new AppError('INVALID_STATE', 'Another vote is still going');
+    const nominee = seats.find(s => s.playerId === n.nominee_id)!;
+    const order = voteOrder(seats.map(s => ({ seatId: s.seatId, seatNumber: s.seatNumber, eligible: s.alive || !s.ghostVoteUsed })), nominee.seatId);
+    await tx.query('delete from votes where nomination_id = $1', [n.id]);
+    await tx.query('update nominations set voting_started_at = $2, voting_order = $3, vote_count = 0 where id = $1', [n.id, now, order]);
+    await logEvent(tx, { gameId, phase, actor: 'st', type: 'phone_vote_started', payload: { nominationId: n.id, order } });
+    return { ring: everyone(game, seats) };
+  });
+}
+
+/** A player's vote, on their turn only. A dead player's yes uses their ghost vote. */
+export async function castVote(db: Db, seat: SeatRow, nominationId: string, yes: boolean, clock: Clock = {}): Promise<Rings> {
+  const now = clock.now ?? new Date();
+  return db.transaction(async tx => {
+    const { game, phase, seats } = await lockDay(tx, seat.gameId);
+    requireOnline(game);
+    const n = await nominationToday(tx, seat.gameId, phase, nominationId);
+    if (!n.voting_started_at || n.voting_closed_at) throw new AppError('INVALID_STATE', 'This vote is not open');
+    const before = await clockOf(tx, n, seats, now);
+    if (before.currentSeatId !== seat.id) throw new AppError('BAD_REQUEST', "It isn't your turn");
+    const me = seatOf(seats, seat.id);
+    const ghost = yes && !me.alive;
+    await tx.query(
+      'insert into votes (nomination_id, voter_id, voted_yes, was_ghost_vote, voted_at) values ($1, $2, $3, $4, $5)',
+      [n.id, me.playerId, yes, ghost, now]);
+    if (ghost) await tx.query('update seats set ghost_vote_used = true where id = $1', [me.seatId]);
+    const after = await clockOf(tx, n, seats, now);
+    if (after.done) await closeVote(tx, seat.gameId, phase, n, after, seats, now);
+    return { ring: everyone(game, seats) };
+  });
+}
+
+/** Closes today's vote if its last turn has ended. Cheap when there is nothing to do. */
+export async function settleDueVote(db: Db, gameId: string, clock: Clock = {}): Promise<Rings> {
+  const now = clock.now ?? new Date();
+  if (!isUuid(gameId)) return { ring: [] };
+  const { rows: [due] } = await db.query<{ id: string }>(
+    `select n.id from nominations n join games g on g.id = n.game_id and g.current_phase = n.phase
+     where n.game_id = $1 and n.voting_started_at is not null and n.voting_closed_at is null limit 1`, [gameId]);
+  if (!due) return { ring: [] };
+  return db.transaction(async tx => {
+    const { game, phase, seats } = await lockDay(tx, gameId);
+    const n = openVote(await nominationsOn(tx, gameId, phase));
+    if (!n) return { ring: [] };
+    const c = await clockOf(tx, n, seats, now);
+    if (!c.done) return { ring: [] };
+    await closeVote(tx, gameId, phase, n, c, seats, now);
+    return { ring: everyone(game, seats) };
+  });
+}
+
+/** The vote in progress, for screens: worked out live, so it counts down without any writes. */
+export async function voteNow(db: Db, gameId: string, phase: string, now: Date): Promise<{ nominationId: string; clock: VoteClock; seats: DaySeatRow[] } | null> {
+  const n = openVote(await nominationsOn(db, gameId, phase));
+  if (!n) return null;
+  const seats = await daySeats(db, gameId, nightNumber(phase));
+  return { nominationId: n.id, clock: await clockOf(db, n, seats, now), seats };
+}
+
+/** The nomination being voted on right now, if any (phones vote on "the" vote, not by id). */
+export async function openNominationId(db: Db, gameId: string): Promise<string | null> {
+  if (!isUuid(gameId)) return null;
+  const { rows: [n] } = await db.query<{ id: string }>(
+    `select n.id from nominations n join games g on g.id = n.game_id and g.current_phase = n.phase
+     where n.game_id = $1 and n.voting_started_at is not null and n.voting_closed_at is null limit 1`, [gameId]);
+  return n?.id ?? null;
+}
+
+/** settleDueVote for the newest game with this room code (the table screen knows only the code). */
+export async function settleDueVoteForRoom(db: Db, roomCode: string): Promise<Rings> {
+  const { rows: [g] } = await db.query<{ id: string }>(
+    'select id from games where room_code = $1 order by created_at desc, id desc limit 1', [normalizeCode(roomCode)]);
+  return g ? settleDueVote(db, g.id) : { ring: [] };
+}

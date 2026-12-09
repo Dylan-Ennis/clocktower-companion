@@ -1,6 +1,8 @@
 import type { Db } from '@/server/db';
 import { normalizeCode } from '@/server/codes';
 import { AppError } from '@/server/errors';
+import { nominationsOn } from '@/server/day';
+import { voteNow } from '@/server/phoneVote';
 import { isUuid } from '@/server/sql';
 
 /**
@@ -21,6 +23,20 @@ export type TableView = {
   /** The server's clock, so a screen can count down even if its own clock is wrong. */
   now: string;
   winningTeam: 'good' | 'evil' | null;
+  playMode: 'in_person' | 'online';
+  /** Online games: today's nominations and the vote going round, by seat number. Null in person. */
+  online: OnlineTable | null;
+};
+
+export type OnlineTable = {
+  nominations: { nominatorSeatNumber: number; nomineeSeatNumber: number; voteCount: number | null; onTheBlock: boolean }[];
+  vote: {
+    nomineeSeatNumber: number;
+    /** Whose turn it is; null once every turn is over (the vote closes on the next look). */
+    currentSeatNumber: number | null;
+    turnEndsAt: string | null;
+    settled: { seatNumber: number; yes: boolean }[];
+  } | null;
 };
 
 /**
@@ -33,13 +49,14 @@ export function publiclyAlive(phase: string | null, isAlive: boolean, aliveAtDus
 
 const iso = (v: Date | string) => new Date(v).toISOString();
 
-export async function tableView(db: Db, gameId: string): Promise<TableView> {
+export async function tableView(db: Db, gameId: string, opts: { now?: Date } = {}): Promise<TableView> {
   if (!isUuid(gameId)) throw new AppError('NOT_FOUND', 'Game not found');
   const { rows: [g] } = await db.query<{
     room_code: string; status: TableView['status']; current_phase: string | null; winning_team: 'good' | 'evil' | null;
-    day_timer_ends_at: Date | string | null; now: Date | string;
+    day_timer_ends_at: Date | string | null; now: Date | string; play_mode: 'in_person' | 'online';
   }>(
-    `select room_code, status::text as status, current_phase, winning_team::text as winning_team, day_timer_ends_at, now() as now
+    `select room_code, status::text as status, current_phase, winning_team::text as winning_team, day_timer_ends_at, now() as now,
+            play_mode::text as play_mode
      from games where id = $1`, [gameId]);
   if (!g) throw new AppError('NOT_FOUND', 'Game not found');
 
@@ -67,6 +84,36 @@ export async function tableView(db: Db, gameId: string): Promise<TableView> {
     timer: byDay && g.day_timer_ends_at ? { endsAt: iso(g.day_timer_ends_at) } : null,
     now: iso(g.now),
     winningTeam: g.status === 'ended' ? g.winning_team : null,
+    playMode: g.play_mode,
+    online: g.play_mode === 'online' ? await onlineTable(db, gameId, byDay ? g.current_phase! : null, opts.now ?? new Date()) : null,
+  };
+}
+
+async function onlineTable(db: Db, gameId: string, dayPhase: string | null, now: Date): Promise<OnlineTable> {
+  if (!dayPhase) return { nominations: [], vote: null };
+  const { rows: seats } = await db.query<{ player_id: string; id: string; seat_number: number }>(
+    'select player_id, id, seat_number from seats where game_id = $1', [gameId]);
+  const numberOfPlayer = new Map(seats.map(s => [s.player_id, s.seat_number]));
+  const numberOfSeat = new Map(seats.map(s => [s.id, s.seat_number]));
+  const noms = await nominationsOn(db, gameId, dayPhase);
+  const open = await voteNow(db, gameId, dayPhase, now);
+  const openNom = open && noms.find(n => n.id === open.nominationId);
+  return {
+    nominations: noms.map(n => ({
+      nominatorSeatNumber: numberOfPlayer.get(n.nominator_id)!,
+      nomineeSeatNumber: numberOfPlayer.get(n.nominee_id)!,
+      // A count only once it is final: after the phones voted, or when the Storyteller entered one.
+      voteCount: n.voting_closed_at || (!n.voting_started_at && n.vote_count > 0) ? n.vote_count : null,
+      onTheBlock: n.on_the_block,
+    })),
+    vote: open && openNom
+      ? {
+          nomineeSeatNumber: numberOfPlayer.get(openNom.nominee_id)!,
+          currentSeatNumber: open.clock.currentSeatId ? numberOfSeat.get(open.clock.currentSeatId)! : null,
+          turnEndsAt: open.clock.turnEndsAt === null ? null : new Date(open.clock.turnEndsAt).toISOString(),
+          settled: open.clock.settled.map(v => ({ seatNumber: numberOfSeat.get(v.seatId)!, yes: v.yes })),
+        }
+      : null,
   };
 }
 

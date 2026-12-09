@@ -26,6 +26,8 @@ export const PLAYER_REFERENCES: readonly { table: string; column: string }[] = [
   { table: 'day_abilities', column: 'target_id' },
   { table: 'suspicion_picks', column: 'player_id' },
   { table: 'suspicion_picks', column: 'suspected_player_id' },
+  { table: 'conversation_members', column: 'player_id' },
+  { table: 'chat_messages', column: 'sender_player_id' },
 ];
 
 /** Games a player took part in: seated, or as the Storyteller. */

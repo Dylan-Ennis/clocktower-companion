@@ -18,6 +18,8 @@ export interface NominationView {
   /** Who voted yes, at the full logging level; null at the light level. */
   yesSeatIds: string[] | null;
   virgin: { triggers: boolean; registrationPossible: boolean; recorded: 'virgin_triggered' | 'no_effect' | null } | null;
+  /** Online games: where the phone vote on this nomination stands. Null in person. */
+  phoneVote: 'not_started' | 'open' | 'closed' | null;
 }
 
 export interface DayView {
@@ -25,6 +27,7 @@ export interface DayView {
   aliveCount: number;
   threshold: number;
   loggingLevel: 'light' | 'full';
+  playMode: 'in_person' | 'online';
   diedLastNightSeatIds: string[];
   nominations: NominationView[];
   deathsToday: { deathId: string; seatId: string; cause: string }[];
@@ -74,14 +77,17 @@ export function seatOf(seats: DaySeatRow[], seatId: string): DaySeatRow {
   return s;
 }
 
-interface NomRow {
+export interface NomRow {
   id: string; nominator_id: string; nominee_id: string; vote_count: number; alive_count: number; threshold_needed: number;
   on_the_block: boolean; executed: boolean;
+  /** A phone vote (online games): when it started and closed, and who votes in order (seat ids). */
+  voting_started_at: Date | string | null; voting_closed_at: Date | string | null; voting_order: string[] | null;
 }
 
 export async function nominationsOn(tx: Db, gameId: string, phase: string): Promise<NomRow[]> {
   const { rows } = await tx.query<NomRow>(
-    `select id, nominator_id, nominee_id, vote_count, alive_count, threshold_needed, on_the_block, executed
+    `select id, nominator_id, nominee_id, vote_count, alive_count, threshold_needed, on_the_block, executed,
+            voting_started_at, voting_closed_at, voting_order
      from nominations where game_id = $1 and phase = $2 order by created_at, id`,
     [gameId, phase]);
   return rows;
@@ -119,8 +125,8 @@ async function nominatedBefore(tx: Db, gameId: string, nomineePlayerId: string, 
 
 /** The ST's day log, or null outside the day. */
 export async function dayView(db: Db, gameId: string): Promise<DayView | null> {
-  const { rows: [game] } = await db.query<{ status: string; current_phase: string | null; logging_level: 'light' | 'full' }>(
-    'select status, current_phase, logging_level from games where id = $1', [gameId]);
+  const { rows: [game] } = await db.query<{ status: string; current_phase: string | null; logging_level: 'light' | 'full'; play_mode: 'in_person' | 'online' }>(
+    'select status, current_phase, logging_level, play_mode::text as play_mode from games where id = $1', [gameId]);
   if (!game || game.status !== 'in_progress' || !game.current_phase?.startsWith('D')) return null;
   const phase = game.current_phase;
   const day = nightNumber(phase);
@@ -151,6 +157,7 @@ export async function dayView(db: Db, gameId: string): Promise<DayView | null> {
       threshold: n.threshold_needed, aliveCount: n.alive_count, onTheBlock: n.on_the_block, executed: n.executed,
       yesSeatIds: game.logging_level === 'full' ? mine.filter(v => v.voted_yes).map(v => seatByPlayer.get(v.voter_id)!.seatId) : null,
       virgin,
+      phoneVote: game.play_mode !== 'online' ? null : n.voting_closed_at ? 'closed' : n.voting_started_at ? 'open' : 'not_started',
     });
   }
 
@@ -163,6 +170,7 @@ export async function dayView(db: Db, gameId: string): Promise<DayView | null> {
     aliveCount,
     threshold: voteThreshold(aliveCount),
     loggingLevel: game.logging_level,
+    playMode: game.play_mode,
     diedLastNightSeatIds: deaths.filter(d => d.phase === `N${day}`).map(d => seatByPlayer.get(d.player_id)!.seatId),
     nominations,
     deathsToday: deaths.filter(d => d.phase === phase).map(d => ({ deathId: d.id, seatId: seatByPlayer.get(d.player_id)!.seatId, cause: d.cause })),
@@ -177,7 +185,9 @@ export async function dayView(db: Db, gameId: string): Promise<DayView | null> {
 }
 
 /** A nomination: the threshold is fixed from the living players right now. */
-export async function addNomination(db: Db, gameId: string, nominatorSeatId: string, nomineeSeatId: string): Promise<Rings & { nominationId: string }> {
+export async function addNomination(
+  db: Db, gameId: string, nominatorSeatId: string, nomineeSeatId: string, opts: { byPhone?: boolean } = {},
+): Promise<Rings & { nominationId: string }> {
   return db.transaction(async tx => {
     const { game, phase, seats } = await lockDay(tx, gameId);
     const nominator = seatOf(seats, nominatorSeatId);
@@ -192,12 +202,15 @@ export async function addNomination(db: Db, gameId: string, nominatorSeatId: str
        values ($1, $2, $3, $4, 0, $5, $6) returning id`,
       [gameId, phase, nominator.playerId, nominee.playerId, alive, voteThreshold(alive)]);
     await recomputeBlock(tx, gameId, phase);
-    await logEvent(tx, { gameId, phase, actor: 'st', type: 'nomination', payload: { nominationId: n.id, nominatorSeatId, nomineeSeatId } });
-    return { ring: [game.st_channel_key], nominationId: n.id };
+    await logEvent(tx, {
+      gameId, phase, actor: opts.byPhone ? `seat:${nominatorSeatId}` : 'st', type: 'nomination', payload: { nominationId: n.id, nominatorSeatId, nomineeSeatId },
+    });
+    // Online, the whole table sees nominations.
+    return { ring: game.play_mode === 'online' ? everyone(game, seats) : [game.st_channel_key], nominationId: n.id };
   });
 }
 
-async function nominationToday(tx: Db, gameId: string, phase: string, nominationId: string): Promise<NomRow> {
+export async function nominationToday(tx: Db, gameId: string, phase: string, nominationId: string): Promise<NomRow> {
   const n = isUuid(nominationId) ? (await nominationsOn(tx, gameId, phase)).find(x => x.id === nominationId) : undefined;
   if (!n) throw new AppError('NOT_FOUND', 'Nomination not found');
   return n;
@@ -227,6 +240,7 @@ export async function setVotes(db: Db, gameId: string, nominationId: string, inp
     const { game, phase } = await lockDay(tx, gameId);
     const n = await nominationToday(tx, gameId, phase, nominationId);
     if (n.executed) throw new AppError('INVALID_STATE', 'This nomination has already been executed');
+    if (n.voting_started_at && !n.voting_closed_at) throw new AppError('INVALID_STATE', 'The phones are still voting on this one');
     // A yes that wasn't a ghost vote proves the voter was alive when they voted.
     const { rows: before } = await tx.query<{ voter_id: string; voted_yes: boolean; was_ghost_vote: boolean }>(
       'select voter_id, voted_yes, was_ghost_vote from votes where nomination_id = $1', [n.id]);
@@ -281,6 +295,8 @@ export async function setLoggingLevel(db: Db, gameId: string, level: 'light' | '
   return db.transaction(async tx => {
     const game = await lockNightGame(tx, gameId);
     if (game.status === 'ended') throw new AppError('INVALID_STATE', 'The game has ended');
+    const { rows: [m] } = await tx.query<{ play_mode: string }>('select play_mode::text as play_mode from games where id = $1', [gameId]);
+    if (m.play_mode === 'online' && level !== 'full') throw new AppError('INVALID_STATE', 'Online games record every vote');
     await tx.query('update games set logging_level = $2 where id = $1', [gameId, level]);
     await logEvent(tx, { gameId, phase: game.current_phase, actor: 'st', type: 'logging_level', payload: { level } });
     return { ring: [game.st_channel_key] };
@@ -324,7 +340,7 @@ async function scarletWomanTakeover(tx: Db, gameId: string, phase: string, seats
   await tx.query(`update seats set current_character_id = 'imp', current_alignment = 'evil' where id = $1`, [sw.seatId]);
 }
 
-const everyone = (game: NightGame, seats: DaySeatRow[]) => [...seats.map(s => s.channelKey), game.st_channel_key, game.table_channel_key];
+export const everyone = (game: NightGame, seats: DaySeatRow[]) => [...seats.map(s => s.channelKey), game.st_channel_key, game.table_channel_key];
 
 /** Executes the player on the block. One execution a day. */
 export async function execute(db: Db, gameId: string, nominationId: string, opts: { scarletWomanTakesOver: boolean }): Promise<Rings> {

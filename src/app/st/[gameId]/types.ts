@@ -35,6 +35,7 @@ export interface StView {
     id: string; roomCode: string; status: string; playerCount: number; currentPhase: string | null; isPractice: boolean; scriptId: string; channelKey: string;
     /** The day timer's end (by day only), and the server's clock to count down against. */
     timer: { endsAt: string } | null; now: string;
+    playMode: 'in_person' | 'online';
   };
   seats: StSeat[];
   night: NightView | null;

@@ -1,0 +1,151 @@
+import { createTestDb } from '@/server/testDb';
+import type { Db } from '@/server/db';
+import { DAY_GAME, toDay1 } from '@/server/dayTestKit';
+import type { StartedGame } from '@/server/nightTestKit';
+import { dayView, markDeath, setGhostVote, setVotes } from '@/server/day';
+import { castVote, nominateFromPhone, settleDueVote, startVote } from '@/server/phoneVote';
+import { tableView } from '@/server/table';
+import { VOTE_TURN_MS } from '@/lib/rules/voteClock';
+
+// DAY_GAME seats 1..11: washerwoman slayer virgin chef empath mayor soldier saint poisoner scarletwoman imp
+let db: Db;
+let g: StartedGame;
+const T0 = new Date('2026-12-08T20:00:00Z').getTime();
+const at = (ms: number) => new Date(T0 + ms);
+const errOf = (p: Promise<unknown>) => p.then(() => null, (e: { code?: string; message?: string }) => e);
+
+beforeEach(async () => {
+  db = await createTestDb();
+  g = await toDay1(db, DAY_GAME, { playMode: 'online' });
+});
+
+const seat = (c: string) => g.seatOf(c);
+const noms = async () => (await dayView(db, g.gameId))!.nominations;
+
+/** The chef (seat 4) nominates the saint (seat 8) and the vote starts at T0. Order: 9, 10, 11, 1..8. */
+async function nominateAndStart() {
+  await nominateFromPhone(db, seat('chef'), seat('saint').id);
+  const [n] = await noms();
+  await startVote(db, g.gameId, n.id, { now: at(0) });
+  return n.id;
+}
+const ORDER = ['poisoner', 'scarletwoman', 'imp', 'washerwoman', 'slayer', 'virgin', 'chef', 'empath', 'mayor', 'soldier', 'saint'];
+
+describe('nominating from the phone', () => {
+  it('a living player nominates; the nomination is theirs', async () => {
+    await nominateFromPhone(db, seat('chef'), seat('saint').id);
+    const [n] = await noms();
+    expect(n).toMatchObject({ nominatorSeatId: seat('chef').id, nomineeSeatId: seat('saint').id, voteCount: 0 });
+  });
+
+  it('follows the day rules: one nomination each, the dead cannot nominate', async () => {
+    await nominateFromPhone(db, seat('chef'), seat('saint').id);
+    expect(await errOf(nominateFromPhone(db, seat('chef'), seat('mayor').id))).toMatchObject({ code: 'BAD_REQUEST' });
+    expect(await errOf(nominateFromPhone(db, seat('empath'), seat('saint').id))).toMatchObject({ code: 'BAD_REQUEST' });
+    await markDeath(db, g.gameId, seat('empath').id);
+    expect(await errOf(nominateFromPhone(db, seat('empath'), seat('mayor').id))).toMatchObject({ code: 'BAD_REQUEST' });
+  });
+
+  it('is only for online games', async () => {
+    const db2 = await createTestDb();
+    const inPerson = await toDay1(db2);
+    expect(await errOf(nominateFromPhone(db2, inPerson.seatOf('chef'), inPerson.seatOf('saint').id))).toMatchObject({ code: 'INVALID_STATE' });
+  });
+});
+
+describe('voting on the phone', () => {
+  it('goes around the circle from the seat after the nominee, each in turn', async () => {
+    const id = await nominateAndStart();
+    expect(await errOf(castVote(db, seat('chef'), id, true, { now: at(1000) }))).toMatchObject({ code: 'BAD_REQUEST', message: "It isn't your turn" });
+    await castVote(db, seat('poisoner'), id, true, { now: at(1000) });
+    expect(await errOf(castVote(db, seat('poisoner'), id, false, { now: at(1500) }))).toMatchObject({ message: "It isn't your turn" });
+    await castVote(db, seat('scarletwoman'), id, false, { now: at(2000) });
+    const t = await tableView(db, g.gameId, { now: at(2500) });
+    expect(t.online?.vote).toEqual({
+      nomineeSeatNumber: 8, currentSeatNumber: 11, turnEndsAt: at(2000 + VOTE_TURN_MS).toISOString(),
+      settled: [{ seatNumber: 9, yes: true }, { seatNumber: 10, yes: false }],
+    });
+  });
+
+  it('closes when everyone has voted: the count, the block and every vote are saved', async () => {
+    const id = await nominateAndStart();
+    let ms = 0;
+    for (const c of ORDER) await castVote(db, seat(c), id, ['poisoner', 'imp', 'chef', 'empath', 'mayor', 'saint'].includes(c), { now: at(ms += 500) });
+    const [n] = await noms();
+    expect(n).toMatchObject({ voteCount: 6, threshold: 6, onTheBlock: true });
+    expect(n.yesSeatIds?.length).toBe(6);
+    const { rows } = await db.query<{ n: number }>('select count(*)::int as n from votes where nomination_id = $1 and voted_at is not null', [id]);
+    expect(rows[0].n).toBe(11);
+    expect((await tableView(db, g.gameId, { now: at(ms) })).online?.vote).toBeNull();
+  });
+
+  it('a turn that runs out counts as no, and the last one closes the vote on the next look', async () => {
+    const id = await nominateAndStart();
+    await castVote(db, seat('poisoner'), id, true, { now: at(1000) });
+    // Nobody else taps. Every turn has ended 11 turns later.
+    const late = at(1000 + 10 * VOTE_TURN_MS + 1);
+    expect((await noms())[0].voteCount).toBe(0);
+    await settleDueVote(db, g.gameId, { now: late });
+    const [n] = await noms();
+    expect(n.voteCount).toBe(1);
+    expect(n.yesSeatIds).toEqual([seat('poisoner').id]);
+    const { rows } = await db.query<{ n: number }>('select count(*)::int as n from votes where nomination_id = $1', [id]);
+    expect(rows[0].n).toBe(11);
+  });
+
+  it('a dead player votes with their ghost vote: yes uses it, no keeps it', async () => {
+    await markDeath(db, g.gameId, seat('washerwoman').id);
+    await markDeath(db, g.gameId, seat('slayer').id);
+    const id = await nominateAndStart();
+    let ms = 0;
+    for (const c of ORDER) await castVote(db, seat(c), id, c === 'washerwoman', { now: at(ms += 500) });
+    const { rows } = await db.query<{ id: string; ghost_vote_used: boolean }>('select id, ghost_vote_used from seats where game_id = $1', [g.gameId]);
+    const used = (c: string) => rows.find(r => r.id === seat(c).id)!.ghost_vote_used;
+    expect(used('washerwoman')).toBe(true);
+    expect(used('slayer')).toBe(false);
+  });
+
+  it('a dead player whose ghost vote is gone is skipped', async () => {
+    await markDeath(db, g.gameId, seat('washerwoman').id);
+    await setGhostVote(db, g.gameId, seat('washerwoman').id, true);
+    const id = await nominateAndStart();
+    await castVote(db, seat('poisoner'), id, true, { now: at(100) });
+    await castVote(db, seat('scarletwoman'), id, true, { now: at(200) });
+    await castVote(db, seat('imp'), id, true, { now: at(300) });
+    expect((await tableView(db, g.gameId, { now: at(400) })).online?.vote?.currentSeatNumber).toBe(2);
+  });
+
+  it('only one vote runs at a time, and only the Storyteller hand-enters votes once it is over', async () => {
+    const id = await nominateAndStart();
+    await nominateFromPhone(db, seat('empath'), seat('mayor').id);
+    const second = (await noms())[1].id;
+    expect(await errOf(startVote(db, g.gameId, second, { now: at(100) }))).toMatchObject({ code: 'INVALID_STATE' });
+    expect(await errOf(setVotes(db, g.gameId, id, { count: 3 }))).toMatchObject({ code: 'INVALID_STATE' });
+    expect(await errOf(startVote(db, g.gameId, id, { now: at(100) }))).toMatchObject({ code: 'INVALID_STATE' });
+    await settleDueVote(db, g.gameId, { now: at(20 * VOTE_TURN_MS) });
+    await setVotes(db, g.gameId, id, { count: 3 }); // a correction afterwards is fine
+    expect((await noms())[0].voteCount).toBe(3);
+  });
+
+  it('a vote cannot be cast after it has closed', async () => {
+    const id = await nominateAndStart();
+    await settleDueVote(db, g.gameId, { now: at(20 * VOTE_TURN_MS) });
+    expect(await errOf(castVote(db, seat('poisoner'), id, true, { now: at(20 * VOTE_TURN_MS + 1) }))).toMatchObject({ code: 'INVALID_STATE' });
+  });
+});
+
+describe('the table, online', () => {
+  it('shows the day\'s nominations to everyone', async () => {
+    await nominateFromPhone(db, seat('chef'), seat('saint').id);
+    expect((await tableView(db, g.gameId)).online).toEqual({
+      nominations: [{ nominatorSeatNumber: 4, nomineeSeatNumber: 8, voteCount: null, onTheBlock: false }],
+      vote: null,
+    });
+  });
+
+  it('is null in person', async () => {
+    const db2 = await createTestDb();
+    const inPerson = await toDay1(db2);
+    expect((await tableView(db2, inPerson.gameId)).online).toBeNull();
+  });
+});

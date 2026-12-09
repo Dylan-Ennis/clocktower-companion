@@ -7,6 +7,9 @@ import { PromptPicker, type PromptView } from '@/components/phone/PromptPicker';
 import { InfoCard, type InfoCardData } from '@/components/phone/InfoCard';
 import { RoleCard, type RevealCard } from '@/components/phone/RoleCard';
 import { NotesSheet } from '@/components/phone/NotesSheet';
+import { ChatPanel } from '@/components/chat/ChatPanel';
+import { SheetHeader } from '@/components/phone/TableSheet';
+import { mayNominate, NominationsSheet, VoteSheet } from '@/components/phone/OnlineDay';
 import { SharedScreen } from '@/components/phone/SharedScreen';
 import { TableSheet } from '@/components/phone/TableSheet';
 import { phaseKind } from '@/components/phone/phase';
@@ -38,7 +41,9 @@ export function PlayerPhone() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   // The table or the notes, opened from the waiting screen. Anything private arriving closes it.
-  const [sheet, setSheet] = useState<'table' | 'notes' | null>(null);
+  const [sheet, setSheet] = useState<'table' | 'notes' | 'nominations' | 'chat' | null>(null);
+  // Bumped on every answer (each poll or doorbell), so an open chat fetches straight away.
+  const [pulse, setPulse] = useState(0);
   // The gap to the server's clock, measured as each answer arrives (for the day timer).
   const [offsetMs, setOffsetMs] = useState<number | null>(null);
 
@@ -61,6 +66,7 @@ export function PlayerPhone() {
       const v = await api<PhoneView>(`/api/games/${gameId}/me`);
       if (mine !== latest.current) return;
       setView(v);
+      setPulse(p => p + 1);
       // The newest answer decides. This page keeps its state while the phone visits another page
       // (to join, say), so "not seated" must not outlive the answer that said so.
       setNotSeated(false);
@@ -151,6 +157,22 @@ export function PlayerPhone() {
     }
   }
 
+  // Online games: nominate and vote from the phone.
+  async function dayAction(path: 'nominate' | 'vote', body: Record<string, unknown>) {
+    setBusy(true);
+    setError('');
+    try {
+      await api(`/api/games/${gameId}/${path}`, { method: 'POST', body });
+      if (path === 'nominate') setSheet(null);
+      await refresh();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not send. Try again.');
+      await refresh();
+    } finally {
+      setBusy(false);
+    }
+  }
+
   // Forget the card completely once it has been shown.
   const done = useCallback(() => {
     setCard(null);
@@ -227,6 +249,38 @@ export function PlayerPhone() {
     }
 
     const waiting = view.screen === 'waiting';
+    const online = view.table.online;
+    // A vote going round takes over every waiting phone: it is public, and someone may be up.
+    if (waiting && online?.vote) {
+      return (
+        <>
+          <VoteSheet table={view.table} vote={online.vote} mySeatNumber={view.seatNumber} offsetMs={offsetMs ?? 0} busy={busy}
+            onVote={yes => dayAction('vote', { yes })} />
+          <ErrorText>{error}</ErrorText>
+        </>
+      );
+    }
+    if (waiting && online && sheet === 'nominations') {
+      return (
+        <>
+          <NominationsSheet table={view.table} online={online} mySeatNumber={view.seatNumber}
+            canNominate={mayNominate(view.table, view.seatNumber, view.life.dead)} busy={busy}
+            onNominate={n => dayAction('nominate', { nomineeSeatNumber: n })} onBack={() => setSheet(null)} />
+          <ErrorText>{error}</ErrorText>
+        </>
+      );
+    }
+    if (waiting && online && sheet === 'chat') {
+      const isDay = !!view.phase?.startsWith('D');
+      return (
+        <div className="flex h-[94dvh] flex-1 flex-col items-center gap-2 pb-[3dvh]">
+          <SheetHeader phase={view.phase} title="Chat" timer={timer} />
+          <ChatPanel endpoint={`/api/games/${gameId}/chat`} seats={view.table.seats} mySeatNumber={view.seatNumber}
+            canWrite={isDay} closedNote="The town sleeps. The chat opens again at dawn." pulse={pulse} />
+          <button type="button" className="min-h-11 px-4 text-mist underline-offset-4 hover:underline" onClick={() => setSheet(null)}>Back</button>
+        </div>
+      );
+    }
     if (waiting && sheet === 'table') return <TableSheet table={view.table} timer={timer} onBack={() => setSheet(null)} />;
     if (waiting && sheet === 'notes') {
       return <NotesSheet gameId={gameId} table={view.table} mySeatNumber={view.seatNumber} onBack={() => setSheet(null)} />;
@@ -241,6 +295,8 @@ export function PlayerPhone() {
           onReveal={view.screen === 'reveal_ready' ? reveal : view.screen === 'prompt_ready' ? showPrompt : undefined}
           onTable={waiting ? () => setSheet('table') : undefined}
           onNotes={waiting ? () => setSheet('notes') : undefined}
+          onNominations={waiting && online && view.phase?.startsWith('D') ? () => setSheet('nominations') : undefined}
+          onChat={waiting && online ? () => setSheet('chat') : undefined}
           busy={busy}
         />
         <ErrorText>{error}</ErrorText>

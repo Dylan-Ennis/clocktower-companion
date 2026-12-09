@@ -209,6 +209,8 @@ function NewGame({ group, after, onCreated }: {
   const [stName, setStName] = useState(() => storage.get<string>(ST_NAME_KEY) ?? '');
   const [players, setPlayers] = useState<PlayerSummary[]>([]);
   const [wantsPractice, setPractice] = useState(false);
+  // "New game" keeps the last game's mode unless the Storyteller picks one here.
+  const [playMode, setPlayMode] = useState<'in_person' | 'online' | null>(after ? null : 'in_person');
   // Under 5 players isn't an official game size: the server saves it as practice whatever is sent.
   const small = count < OFFICIAL_MIN_PLAYERS;
   const practice = wantsPractice || small;
@@ -230,7 +232,7 @@ function NewGame({ group, after, onCreated }: {
         method: 'POST',
         body: { groupCode: group.groupCode, scriptId: 'trouble-brewing', playerCount: count, isPractice: practice,
           storyteller: existing ? { playerId: existing.id } : { newName: stName },
-          ...(after ? { previousGameId: after.gameId } : {}) },
+          ...(after ? { previousGameId: after.gameId } : {}), ...(playMode ? { playMode } : {}) },
       });
       storage.set(ST_NAME_KEY, stName.trim());
       onCreated(r.gameId, r.roomCode, r.stCode);
@@ -260,6 +262,21 @@ function NewGame({ group, after, onCreated }: {
             <span className="flex-1 text-center font-display text-3xl">{count}</span>
             <Button type="button" variant="ghost" block={false} className="w-14 font-body text-2xl" disabled={count >= MAX_PLAYERS} onClick={() => setCount(c => Math.min(MAX_PLAYERS, c + 1))} aria-label="More players">+</Button>
           </div>
+        </div>
+        <div>
+          <Label>How you&apos;re playing</Label>
+          <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="How you're playing">
+            {([['in_person', 'In person'], ['online', 'Online']] as const).map(([value, label]) => (
+              <button key={value} type="button" role="radio" aria-checked={playMode === value} onClick={() => setPlayMode(value)}
+                className={`min-h-12 rounded-xl border text-lg ${playMode === value ? 'border-gold bg-gold/20 text-parchment' : 'border-gold/30 text-mist'}`}>
+                {label}
+              </button>
+            ))}
+          </div>
+          <p className="mt-1 text-sm text-mist">
+            {playMode === 'online' ? 'Everyone votes on their phone and talks in the app’s chat.'
+              : playMode === 'in_person' ? 'Talking and voting happen out loud.' : 'Same as the last game unless you pick one.'}
+          </p>
         </div>
         <div>
           <Label htmlFor="stname">Your name (Storyteller)</Label>

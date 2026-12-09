@@ -13,7 +13,9 @@ export async function auditGame(db: Db, gameId: string): Promise<string[]> {
     // Table and column names come from the fixed list, never from input.
     const scope = table === 'votes'
       ? `nomination_id in (select id from nominations where game_id = $1)`
-      : table === 'games' ? 'id = $1' : 'game_id = $1';
+      : table === 'conversation_members'
+        ? `conversation_id in (select id from conversations where game_id = $1)`
+        : table === 'games' ? 'id = $1' : 'game_id = $1';
     const { rows } = await db.query<{ player: string }>(
       `select distinct ${column} as player from ${table}
        where ${scope} and ${column} is not null
