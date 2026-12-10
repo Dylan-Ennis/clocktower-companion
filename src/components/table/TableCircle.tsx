@@ -1,4 +1,5 @@
 import { seatPositions, shortName } from './layout';
+import type { ReactNode } from 'react';
 
 /** One seat as the whole room may see it (TableSeat in src/server/table.ts). */
 export type TableSeatView = { seatNumber: number; name: string; dead: boolean; ghostVoteUsed: boolean };
@@ -51,8 +52,9 @@ const ghostOf = (s: TableSeatView) => (s.dead ? (s.ghostVoteUsed ? 'used' : 'rea
  * after the name while their ghost vote is still ready. It shows no character, ever: it only gets
  * what tableView() sends. `pill` gives the names a dark backing (for the bright day sky).
  */
-export function TableCircle({ seats, shape, pill, centre, votes, className }: {
+export function TableCircle({ seats, shape, pill, centre, votes, className, drawing }: {
   seats: TableSeatView[]; shape: 'wide' | 'tall'; pill: boolean; centre?: TableCentre; votes?: TableVoteMarks; className?: string;
+  drawing?: ReactNode;
 }) {
   const f = FRAME[shape];
   const { r, fs, maxChars } = sizing(shape, seats.length);
@@ -156,6 +158,7 @@ export function TableCircle({ seats, shape, pill, centre, votes, className }: {
             </g>
           );
         })}
+        {drawing}
       </svg>
 
       {/* The same facts in words, for anyone who can't see the picture. */}

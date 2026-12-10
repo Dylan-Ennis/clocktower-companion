@@ -20,6 +20,7 @@ import { Card, ErrorText, Sigil } from '@/components/ui';
 import { api, ApiError, storage } from '@/lib/client/api';
 import { clockOffset, steadyOffset } from '@/lib/client/countdown';
 import { useDoorbell } from '@/lib/client/useDoorbell';
+import { useDrawings } from '@/lib/client/useDrawings';
 import type { TableView } from '@/server/table';
 
 type Life = { dead: boolean; ghostVoteUsed: boolean };
@@ -35,6 +36,8 @@ const isInfoCard = (c: RevealCard | InfoCardData): c is InfoCardData => c.kind =
 
 export function PlayerPhone() {
   const { gameId } = useParams<{ gameId: string }>();
+  const drawings = useDrawings(gameId);
+  const observeDrawing = drawings.observe;
   const [view, setView] = useState<PhoneView | null>(null);
   const [card, setCard] = useState<RevealCard | InfoCardData | null>(null);
   const [prompt, setPrompt] = useState<PromptView | null>(null);
@@ -67,6 +70,7 @@ export function PlayerPhone() {
       const v = await api<PhoneView>(`/api/games/${gameId}/me`);
       if (mine !== latest.current) return;
       setView(v);
+      observeDrawing('phase' in v ? v.phase : null, 'table' in v ? v.table.seats : null, v.screen === 'ended');
       setPulse(p => p + 1);
       // The newest answer decides. This page keeps its state while the phone visits another page
       // (to join, say), so "not seated" must not outlive the answer that said so.
@@ -89,7 +93,7 @@ export function PlayerPhone() {
       if (err instanceof ApiError && (err.status === 403 || err.status === 404)) setNotSeated(true);
       else setError(err instanceof ApiError ? err.message : 'Connection trouble…');
     }
-  }, [gameId]);
+  }, [gameId, observeDrawing]);
 
   useEffect(() => {
     // The first fetch happens right away; then poll, and refetch whenever the phone wakes up.
@@ -248,6 +252,7 @@ export function PlayerPhone() {
           <div className="mb-[5dvh] flex flex-col items-center">
             <Sigil size={130} />
             <h1 className="mt-6 text-2xl">Game over</h1>
+            {drawings.warning && <p role="alert" className="text-blood-bright">Drawing storage is unavailable. Local cleanup could not be confirmed.</p>}
             <p className={`mt-3 font-display text-3xl tracking-wider ${good ? 'text-azure' : 'text-blood-bright'}`}>
               {good ? 'Good wins' : 'Evil wins'}
             </p>
@@ -301,7 +306,7 @@ export function PlayerPhone() {
         </div>
       );
     }
-    if (waiting && sheet === 'table') return <TableSheet table={view.table} timer={timer} onBack={() => setSheet(null)} />;
+    if (waiting && sheet === 'table') return <TableSheet table={view.table} timer={timer} onBack={() => setSheet(null)} book={drawings.book} onChange={drawings.change} warning={drawings.warning} />;
     if (waiting && sheet === 'notes') {
       return <NotesSheet gameId={gameId} table={view.table} mySeatNumber={view.seatNumber} onBack={() => setSheet(null)} />;
     }

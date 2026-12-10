@@ -1,7 +1,9 @@
 'use client';
 
-import { TableCircle, type TableSeatView } from '@/components/table/TableCircle';
-import { phaseKind, phaseLabel } from './phase';
+import { type TableSeatView } from '@/components/table/TableCircle';
+import { phaseLabel } from './phase';
+import { DrawingTable } from './DrawingTable';
+import type { DrawingBook, Stroke } from '@/lib/client/drawings';
 
 /** The small round buttons on the shared screen and its sheets (the grimoire's chip, on a dark backing). */
 export const CHIP = 'min-h-11 rounded-full border border-gold/40 bg-ink/70 px-5 text-base text-parchment/90 hover:border-gold hover:text-parchment';
@@ -20,25 +22,23 @@ export function SheetHeader({ phase, title, timer }: { phase: string | null; tit
 }
 
 /**
- * The table, on a phone: the same picture the TV shows, for when there is no TV. Public, so it is
- * the same on every phone and shows no character. Laid out like the shared screen: the phase (and
- * the timer) on top, "Back" where the two buttons were.
+ * Public table facts with this phone's private drawing overlay and read-only day history.
+ * Drawing data never goes to the shared screen or other players.
  */
-export function TableSheet({ table, timer, onBack }: {
+export function TableSheet({ table, timer, onBack, book, onChange, warning }: {
   table: { phase: string | null; seats: TableSeatView[] };
   /** The day timer as text, or null when none is running. */
   timer: string | null;
   onBack: () => void;
+  book: DrawingBook;
+  onChange: (day: string, strokes: Stroke[]) => void;
+  warning: string;
 }) {
   return (
-    <div className="flex flex-1 flex-col items-center justify-between pb-[6dvh]">
+    <div className="flex flex-1 flex-col items-center justify-between gap-2 pb-[6dvh]">
       <SheetHeader phase={table.phase} title="The table" timer={timer} />
-      <TableCircle
-        seats={table.seats}
-        shape="tall"
-        pill={phaseKind(table.phase) === 'day'}
-        className="h-[calc(94dvh-14rem)] min-h-56 w-full"
-      />
+      <DrawingTable book={book} phase={table.phase} seats={table.seats} onChange={onChange} />
+      {warning && <p role="alert" className="text-center text-blood-bright">{warning}</p>}
       <div className="flex min-h-16 w-full items-center justify-center">
         <button type="button" className={CHIP} onClick={onBack}>Back</button>
       </div>

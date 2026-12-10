@@ -63,6 +63,24 @@ src/app/        pages (player: /join, /play/[id]; Storyteller: /st, /st/[id]; sh
 supabase/       SQL migrations (schema + generated Trouble Brewing seed)
 ```
 
+## Private table drawings
+
+During the day, open **Table → Draw** to annotate your own table with a pen,
+four colors, two widths, stroke eraser, undo/redo, and Clear. Written Notes are
+separate. Drawings are private to this browser on this phone and autosave locally;
+they are never uploaded or shown on another player's phone or the shared screen.
+
+At dusk, the last observed table and drawing become a read-only daily reference.
+Use the Day selector to look back. The next day starts with a copy of your drawing.
+If the phone was asleep, the archived table uses its last observed public state;
+days it never saw are not invented. Nighttime drawing is disabled.
+
+Only one game's drawing data is retained, as compact strokes in IndexedDB rather
+than images. It is deleted when the phone observes the game ending or enters
+another game. A closed app cannot learn that a game ended until it opens again.
+Blocked or full storage displays a warning; drawing remains usable in memory.
+Clearing browser data removes drawings, and they cannot be recovered on a new phone.
+
 ## Add to your phone's home screen
 
 On iPhone or iPad, open the site in Safari, use Share → Add to Home Screen,

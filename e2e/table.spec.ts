@@ -217,7 +217,7 @@ test('the table, the timer and notes', async ({ browser }) => {
   await expect(cy.locator('[data-seat]')).toHaveCount(5);
   // As in the approved mockup: the phase and "The table" above the picture, "Back" under it.
   await expect(cy.getByRole('heading', { name: 'The table' })).toBeVisible();
-  await expect(cy.getByText('Day 2')).toBeVisible();
+  await expect(cy.locator('p').filter({ hasText: /^Day 2$/ })).toBeVisible();
   await isBelow(cy.locator('svg:has([data-seat])'), chip(cy, 'Back'));
   await isFramed(cy, "a phone's table");
   await expect(cy.locator('[data-seat="1"]')).toHaveAttribute('data-dead', 'true');
