@@ -1,0 +1,60 @@
+import type { CharacterModule } from './types';
+import { washerwoman } from './tb/washerwoman';
+import { librarian } from './tb/librarian';
+import { investigator } from './tb/investigator';
+import { chef } from './tb/chef';
+import { empath } from './tb/empath';
+import { fortuneteller } from './tb/fortuneteller';
+import { undertaker } from './tb/undertaker';
+import { monk } from './tb/monk';
+import { ravenkeeper } from './tb/ravenkeeper';
+import { virgin } from './tb/virgin';
+import { slayer } from './tb/slayer';
+import { soldier } from './tb/soldier';
+import { mayor } from './tb/mayor';
+import { butler } from './tb/butler';
+import { drunk } from './tb/drunk';
+import { recluse } from './tb/recluse';
+import { saint } from './tb/saint';
+import { poisoner } from './tb/poisoner';
+import { spy } from './tb/spy';
+import { scarletwoman } from './tb/scarletwoman';
+import { baron } from './tb/baron';
+import { imp } from './tb/imp';
+
+const MODULES: CharacterModule[] = [
+  washerwoman,
+  librarian,
+  investigator,
+  chef,
+  empath,
+  fortuneteller,
+  undertaker,
+  monk,
+  ravenkeeper,
+  virgin,
+  slayer,
+  soldier,
+  mayor,
+  butler,
+  drunk,
+  recluse,
+  saint,
+  poisoner,
+  spy,
+  scarletwoman,
+  baron,
+  imp,
+];
+
+const BY_ID = new Map<string, CharacterModule>(MODULES.map((m) => [m.id, m]));
+
+export function moduleFor(characterId: string): CharacterModule {
+  const found = BY_ID.get(characterId);
+  if (!found) throw new Error(`No ability module for character "${characterId}"`);
+  return found;
+}
+
+export function allModules(): CharacterModule[] {
+  return [...MODULES];
+}
