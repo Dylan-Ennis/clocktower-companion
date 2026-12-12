@@ -1,7 +1,12 @@
 /**
  * Who is poisoned tonight, whose ability works, and who is protected. Pure: built from the
- * dusk snapshot, tonight's submissions and the Storyteller's poison calls.
+ * dusk snapshot, tonight's submissions and the Storyteller's poison calls. The effects
+ * themselves come from each character's module.
  */
+import { getCharacter } from '@/lib/characters';
+import { isHealthy } from '@/lib/characters/abilities/health';
+import { moduleFor } from '@/lib/characters/abilities/registry';
+import type { ActiveEffect, CharacterModule, NightState, SeatState } from '@/lib/characters/abilities/types';
 
 export interface FactSeat {
   seatId: string;
@@ -32,41 +37,81 @@ export interface NightFacts {
   poisonerSeatId: string | null;
 }
 
+/** The character's module, or null for an id with none (so an odd action never throws). */
+function moduleOrNull(characterId: string): CharacterModule | null {
+  try { return moduleFor(characterId); } catch { return null; }
+}
+
 /**
+ * Where a character acts in the night. The night number isn't known here, so this uses the
+ * other-nights order, falling back to the first night's; actions with no order go last.
+ */
+function nightOrder(characterId: string): number {
+  try {
+    const c = getCharacter(characterId);
+    return c.otherNightOrder ?? c.firstNightOrder ?? Number.POSITIVE_INFINITY;
+  } catch {
+    return Number.POSITIVE_INFINITY;
+  }
+}
+
+const stPoison = (seatId: string): ActiveEffect =>
+  ({ seatId, effect: 'poisoned', sourceSeatId: null, sourceCharacterId: null, needsLiveSource: false });
+
+/**
+ * Walks tonight's dusk actions in night order. Each acting module with an automatic effect
+ * (`resolveAuto`) adds its effects, but only if its seat is healthy when it acts.
  * @param overrides the ST's poisoned call per seat: true poisons, false clears even the
  *   Poisoner's choice, null or missing follows the Poisoner.
  */
 export function nightFacts(seats: FactSeat[], actions: FactAction[], overrides: Record<string, boolean | null>): NightFacts {
-  const poisonedBy: NightFacts['poisonedBy'] = {};
-  for (const [seatId, poisoned] of Object.entries(overrides)) {
-    if (poisoned === true) poisonedBy[seatId] = 'storyteller';
-  }
-
-  // The Poisoner acts first; only the ST can stop them.
-  const poisonerAction = actions.find(a => a.actingAs === 'poisoner');
-  let poisonerSeatId: string | null = null;
-  if (poisonerAction && !poisonedBy[poisonerAction.seatId]) {
-    poisonerSeatId = poisonerAction.seatId;
-    const target = poisonerAction.targetSeatIds[0];
-    if (target) poisonedBy[target] = 'poisoner';
-  }
-  for (const [seatId, poisoned] of Object.entries(overrides)) {
-    if (poisoned === false) delete poisonedBy[seatId];
-  }
-
-  const worked: Record<string, boolean> = {};
-  for (const s of seats) worked[s.seatId] = !poisonedBy[s.seatId] && s.characterId !== 'drunk';
-
-  const targetIfWorked = (actingAs: string) => {
-    const a = actions.find(x => x.actingAs === actingAs);
-    return a && worked[a.seatId] ? (a.targetSeatIds[0] ?? null) : null;
+  const state: NightState = {
+    night: 0, // not known here; no automatic effect reads it
+    seats: seats.map((s): SeatState => ({
+      seatId: s.seatId,
+      seatNumber: s.seatNumber,
+      characterId: s.characterId,
+      shownCharacterId: s.actingAs !== s.characterId ? s.actingAs : null,
+      alignment: getCharacter(s.characterId).defaultAlignment,
+      aliveAtDusk: s.aliveAtDusk,
+    })),
+    effects: [],
   };
+  for (const [seatId, poisoned] of Object.entries(overrides)) {
+    if (poisoned === true) state.effects.push(stPoison(seatId));
+  }
+  const cleared = new Set(Object.entries(overrides).filter(([, poisoned]) => poisoned === false).map(([seatId]) => seatId));
+
+  let poisonerSeatId: string | null = null;
+  const acted = new Set<string>();
+  // Array sort is stable: actions at the same point keep their order.
+  const ordered = [...actions].sort((a, b) => nightOrder(a.actingAs) - nightOrder(b.actingAs));
+  for (const a of ordered) {
+    // One seat acts as each character; only the first action for it counts.
+    if (acted.has(a.actingAs)) continue;
+    acted.add(a.actingAs);
+    const resolveAuto = moduleOrNull(a.actingAs)?.resolveAuto;
+    const actor = state.seats.find(s => s.seatId === a.seatId);
+    if (!resolveAuto || !actor || !isHealthy(actor, state.effects)) continue;
+    const made = resolveAuto({ seatId: a.seatId, actingAs: a.actingAs, targetSeatIds: a.targetSeatIds }, state);
+    // The poison that ends with its source is the Poisoner's: they poisoned tonight, even if the ST clears the target.
+    poisonerSeatId ??= made.find(e => e.effect === 'poisoned' && e.needsLiveSource)?.sourceSeatId ?? null;
+    state.effects.push(...made.filter(e => !(e.effect === 'poisoned' && cleared.has(e.seatId))));
+  }
+
+  const poisonedBy: NightFacts['poisonedBy'] = {};
+  for (const e of state.effects) {
+    if (e.effect === 'poisoned') poisonedBy[e.seatId] = e.sourceSeatId === null ? 'storyteller' : 'poisoner';
+  }
+  const worked: Record<string, boolean> = {};
+  for (const s of state.seats) worked[s.seatId] = isHealthy(s, state.effects);
+  const targetOf = (effect: ActiveEffect['effect']) => state.effects.find(e => e.effect === effect)?.seatId ?? null;
 
   return {
     poisonedBy,
     worked,
-    protectedSeatId: targetIfWorked('monk'),
-    masterSeatId: targetIfWorked('butler'),
+    protectedSeatId: targetOf('protected'),
+    masterSeatId: targetOf('master'),
     poisonerSeatId,
   };
 }
@@ -82,6 +127,6 @@ export function standingWhenActed(
   facts: NightFacts, seat: { seatId: string; characterId: string }, afterDemon: boolean, poisonerGone: boolean,
 ): { poisonedBy: 'poisoner' | 'storyteller' | null; worked: boolean } {
   const by = facts.poisonedBy[seat.seatId] ?? null;
-  if (by === 'poisoner' && poisonerGone && afterDemon) return { poisonedBy: null, worked: seat.characterId !== 'drunk' };
+  if (by === 'poisoner' && poisonerGone && afterDemon) return { poisonedBy: null, worked: isHealthy(seat, []) };
   return { poisonedBy: by, worked: facts.worked[seat.seatId] ?? false };
 }

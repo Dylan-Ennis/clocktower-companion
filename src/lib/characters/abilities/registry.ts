@@ -1,3 +1,4 @@
+import { setRegistrationLookup } from '@/lib/rules/infoHelpers';
 import type { CharacterModule } from './types';
 import { washerwoman } from './tb/washerwoman';
 import { librarian } from './tb/librarian';
@@ -48,6 +49,9 @@ const MODULES: CharacterModule[] = [
 ];
 
 const BY_ID = new Map<string, CharacterModule>(MODULES.map((m) => [m.id, m]));
+
+// The info helpers can't import this file (the modules import them), so they get the lookup here.
+setRegistrationLookup((characterId) => BY_ID.get(characterId)?.registersAs);
 
 export function moduleFor(characterId: string): CharacterModule {
   const found = BY_ID.get(characterId);
