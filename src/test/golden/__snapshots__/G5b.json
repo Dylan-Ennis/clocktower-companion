@@ -1,0 +1,1199 @@
+{
+  "games": [
+    {
+      "storyteller_player_id": "ST",
+      "script_id": "trouble-brewing",
+      "player_count": 8,
+      "traveller_count": 0,
+      "townsfolk_count": 5,
+      "outsider_count": 1,
+      "minion_count": 1,
+      "demon_count": 1,
+      "info_view_mode": "view_once",
+      "logging_level": "light",
+      "current_phase": "D2",
+      "status": "ended",
+      "winning_team": "good",
+      "win_reason": "demon_executed",
+      "final_day": 2,
+      "final_alive_count": 6,
+      "is_practice": true,
+      "notes": null,
+      "play_mode": "in_person"
+    }
+  ],
+  "game_setup": [
+    {
+      "demon_bluff_1": "librarian",
+      "demon_bluff_2": "investigator",
+      "demon_bluff_3": "fortuneteller",
+      "red_herring_player_id": null,
+      "drunk_shown_character_id": "monk",
+      "baron_in_play": false,
+      "setup_notes": null
+    }
+  ],
+  "seats": [
+    {
+      "player_id": "P1",
+      "seat_number": 1,
+      "starting_character_id": "drunk",
+      "starting_alignment": "good",
+      "current_character_id": "drunk",
+      "current_alignment": "good",
+      "drunk_shown_character_id": "monk",
+      "final_character_id": "drunk",
+      "final_alignment": "good",
+      "is_traveller": false,
+      "is_alive": true,
+      "died_in_phase": null,
+      "death_cause": null,
+      "survived": true,
+      "ghost_vote_used": false,
+      "experience_note": null
+    },
+    {
+      "player_id": "P2",
+      "seat_number": 2,
+      "starting_character_id": "ravenkeeper",
+      "starting_alignment": "good",
+      "current_character_id": "ravenkeeper",
+      "current_alignment": "good",
+      "drunk_shown_character_id": null,
+      "final_character_id": "ravenkeeper",
+      "final_alignment": "good",
+      "is_traveller": false,
+      "is_alive": false,
+      "died_in_phase": "N2",
+      "death_cause": "demon_kill",
+      "survived": false,
+      "ghost_vote_used": false,
+      "experience_note": null
+    },
+    {
+      "player_id": "P3",
+      "seat_number": 3,
+      "starting_character_id": "washerwoman",
+      "starting_alignment": "good",
+      "current_character_id": "washerwoman",
+      "current_alignment": "good",
+      "drunk_shown_character_id": null,
+      "final_character_id": "washerwoman",
+      "final_alignment": "good",
+      "is_traveller": false,
+      "is_alive": true,
+      "died_in_phase": null,
+      "death_cause": null,
+      "survived": true,
+      "ghost_vote_used": false,
+      "experience_note": null
+    },
+    {
+      "player_id": "P4",
+      "seat_number": 4,
+      "starting_character_id": "chef",
+      "starting_alignment": "good",
+      "current_character_id": "chef",
+      "current_alignment": "good",
+      "drunk_shown_character_id": null,
+      "final_character_id": "chef",
+      "final_alignment": "good",
+      "is_traveller": false,
+      "is_alive": true,
+      "died_in_phase": null,
+      "death_cause": null,
+      "survived": true,
+      "ghost_vote_used": false,
+      "experience_note": null
+    },
+    {
+      "player_id": "P5",
+      "seat_number": 5,
+      "starting_character_id": "soldier",
+      "starting_alignment": "good",
+      "current_character_id": "soldier",
+      "current_alignment": "good",
+      "drunk_shown_character_id": null,
+      "final_character_id": "soldier",
+      "final_alignment": "good",
+      "is_traveller": false,
+      "is_alive": true,
+      "died_in_phase": null,
+      "death_cause": null,
+      "survived": true,
+      "ghost_vote_used": false,
+      "experience_note": null
+    },
+    {
+      "player_id": "P6",
+      "seat_number": 6,
+      "starting_character_id": "poisoner",
+      "starting_alignment": "evil",
+      "current_character_id": "poisoner",
+      "current_alignment": "evil",
+      "drunk_shown_character_id": null,
+      "final_character_id": "poisoner",
+      "final_alignment": "evil",
+      "is_traveller": false,
+      "is_alive": true,
+      "died_in_phase": null,
+      "death_cause": null,
+      "survived": true,
+      "ghost_vote_used": false,
+      "experience_note": null
+    },
+    {
+      "player_id": "P7",
+      "seat_number": 7,
+      "starting_character_id": "imp",
+      "starting_alignment": "evil",
+      "current_character_id": "imp",
+      "current_alignment": "evil",
+      "drunk_shown_character_id": null,
+      "final_character_id": "imp",
+      "final_alignment": "evil",
+      "is_traveller": false,
+      "is_alive": false,
+      "died_in_phase": "D2",
+      "death_cause": "execution",
+      "survived": false,
+      "ghost_vote_used": false,
+      "experience_note": null
+    },
+    {
+      "player_id": "P8",
+      "seat_number": 8,
+      "starting_character_id": "empath",
+      "starting_alignment": "good",
+      "current_character_id": "empath",
+      "current_alignment": "good",
+      "drunk_shown_character_id": null,
+      "final_character_id": "empath",
+      "final_alignment": "good",
+      "is_traveller": false,
+      "is_alive": true,
+      "died_in_phase": null,
+      "death_cause": null,
+      "survived": true,
+      "ghost_vote_used": false,
+      "experience_note": null
+    }
+  ],
+  "phases": [
+    {
+      "phase": "N1",
+      "alive_count_at_start": 8
+    },
+    {
+      "phase": "D1",
+      "alive_count_at_start": 8
+    },
+    {
+      "phase": "N2",
+      "alive_count_at_start": 8
+    },
+    {
+      "phase": "D2",
+      "alive_count_at_start": 7
+    }
+  ],
+  "night_prompts": [
+    {
+      "phase": "N1",
+      "seat_id": "S1",
+      "kind": "dusk",
+      "character_id": "drunk",
+      "acting_character_id": "monk",
+      "alive_at_dusk": true,
+      "title": "Pick the player you suspect most",
+      "header": null,
+      "choose_count": 1,
+      "allow_self": false,
+      "record_as": "suspicion",
+      "st_poisoned": null,
+      "preset": null
+    },
+    {
+      "phase": "N1",
+      "seat_id": "S2",
+      "kind": "dusk",
+      "character_id": "ravenkeeper",
+      "acting_character_id": "ravenkeeper",
+      "alive_at_dusk": true,
+      "title": "Pick the player you suspect most",
+      "header": null,
+      "choose_count": 1,
+      "allow_self": false,
+      "record_as": "suspicion",
+      "st_poisoned": null,
+      "preset": null
+    },
+    {
+      "phase": "N1",
+      "seat_id": "S3",
+      "kind": "dusk",
+      "character_id": "washerwoman",
+      "acting_character_id": "washerwoman",
+      "alive_at_dusk": true,
+      "title": "Pick the player you suspect most",
+      "header": null,
+      "choose_count": 1,
+      "allow_self": false,
+      "record_as": "suspicion",
+      "st_poisoned": null,
+      "preset": null
+    },
+    {
+      "phase": "N1",
+      "seat_id": "S4",
+      "kind": "dusk",
+      "character_id": "chef",
+      "acting_character_id": "chef",
+      "alive_at_dusk": true,
+      "title": "Pick the player you suspect most",
+      "header": null,
+      "choose_count": 1,
+      "allow_self": false,
+      "record_as": "suspicion",
+      "st_poisoned": null,
+      "preset": null
+    },
+    {
+      "phase": "N1",
+      "seat_id": "S5",
+      "kind": "dusk",
+      "character_id": "soldier",
+      "acting_character_id": "soldier",
+      "alive_at_dusk": true,
+      "title": "Pick the player you suspect most",
+      "header": null,
+      "choose_count": 1,
+      "allow_self": false,
+      "record_as": "suspicion",
+      "st_poisoned": null,
+      "preset": null
+    },
+    {
+      "phase": "N1",
+      "seat_id": "S6",
+      "kind": "dusk",
+      "character_id": "poisoner",
+      "acting_character_id": "poisoner",
+      "alive_at_dusk": true,
+      "title": "Choose a player to poison",
+      "header": null,
+      "choose_count": 1,
+      "allow_self": true,
+      "record_as": "night_action",
+      "st_poisoned": null,
+      "preset": null
+    },
+    {
+      "phase": "N1",
+      "seat_id": "S7",
+      "kind": "dusk",
+      "character_id": "imp",
+      "acting_character_id": "imp",
+      "alive_at_dusk": true,
+      "title": "Pick the player you suspect most",
+      "header": null,
+      "choose_count": 1,
+      "allow_self": false,
+      "record_as": "suspicion",
+      "st_poisoned": null,
+      "preset": null
+    },
+    {
+      "phase": "N1",
+      "seat_id": "S8",
+      "kind": "dusk",
+      "character_id": "empath",
+      "acting_character_id": "empath",
+      "alive_at_dusk": true,
+      "title": "Pick the player you suspect most",
+      "header": null,
+      "choose_count": 1,
+      "allow_self": false,
+      "record_as": "suspicion",
+      "st_poisoned": null,
+      "preset": null
+    },
+    {
+      "phase": "N2",
+      "seat_id": "S1",
+      "kind": "dusk",
+      "character_id": "drunk",
+      "acting_character_id": "monk",
+      "alive_at_dusk": true,
+      "title": "Choose a player to protect",
+      "header": null,
+      "choose_count": 1,
+      "allow_self": false,
+      "record_as": "night_action",
+      "st_poisoned": true,
+      "preset": null
+    },
+    {
+      "phase": "N2",
+      "seat_id": "S2",
+      "kind": "dusk",
+      "character_id": "ravenkeeper",
+      "acting_character_id": "ravenkeeper",
+      "alive_at_dusk": true,
+      "title": "Pick the player you suspect most",
+      "header": null,
+      "choose_count": 1,
+      "allow_self": false,
+      "record_as": "suspicion",
+      "st_poisoned": null,
+      "preset": {
+        "bySeat": {},
+        "default": "correct"
+      }
+    },
+    {
+      "phase": "N2",
+      "seat_id": "S2",
+      "kind": "triggered",
+      "character_id": "ravenkeeper",
+      "acting_character_id": "ravenkeeper",
+      "alive_at_dusk": true,
+      "title": "You died tonight. Choose a player to learn their character.",
+      "header": null,
+      "choose_count": 1,
+      "allow_self": true,
+      "record_as": "night_action",
+      "st_poisoned": null,
+      "preset": null
+    },
+    {
+      "phase": "N2",
+      "seat_id": "S3",
+      "kind": "dusk",
+      "character_id": "washerwoman",
+      "acting_character_id": "washerwoman",
+      "alive_at_dusk": true,
+      "title": "Pick the player you suspect most",
+      "header": null,
+      "choose_count": 1,
+      "allow_self": false,
+      "record_as": "suspicion",
+      "st_poisoned": null,
+      "preset": null
+    },
+    {
+      "phase": "N2",
+      "seat_id": "S4",
+      "kind": "dusk",
+      "character_id": "chef",
+      "acting_character_id": "chef",
+      "alive_at_dusk": true,
+      "title": "Pick the player you suspect most",
+      "header": null,
+      "choose_count": 1,
+      "allow_self": false,
+      "record_as": "suspicion",
+      "st_poisoned": null,
+      "preset": null
+    },
+    {
+      "phase": "N2",
+      "seat_id": "S5",
+      "kind": "dusk",
+      "character_id": "soldier",
+      "acting_character_id": "soldier",
+      "alive_at_dusk": true,
+      "title": "Pick the player you suspect most",
+      "header": null,
+      "choose_count": 1,
+      "allow_self": false,
+      "record_as": "suspicion",
+      "st_poisoned": null,
+      "preset": null
+    },
+    {
+      "phase": "N2",
+      "seat_id": "S6",
+      "kind": "dusk",
+      "character_id": "poisoner",
+      "acting_character_id": "poisoner",
+      "alive_at_dusk": true,
+      "title": "Choose a player to poison",
+      "header": null,
+      "choose_count": 1,
+      "allow_self": true,
+      "record_as": "night_action",
+      "st_poisoned": null,
+      "preset": null
+    },
+    {
+      "phase": "N2",
+      "seat_id": "S7",
+      "kind": "dusk",
+      "character_id": "imp",
+      "acting_character_id": "imp",
+      "alive_at_dusk": true,
+      "title": "Choose a player to kill",
+      "header": null,
+      "choose_count": 1,
+      "allow_self": true,
+      "record_as": "night_action",
+      "st_poisoned": null,
+      "preset": null
+    },
+    {
+      "phase": "N2",
+      "seat_id": "S8",
+      "kind": "dusk",
+      "character_id": "empath",
+      "acting_character_id": "empath",
+      "alive_at_dusk": true,
+      "title": "Pick the player you suspect most",
+      "header": null,
+      "choose_count": 1,
+      "allow_self": false,
+      "record_as": "suspicion",
+      "st_poisoned": null,
+      "preset": null
+    }
+  ],
+  "night_actions": [
+    {
+      "phase": "N2",
+      "player_id": "P1",
+      "character_id_used": "monk",
+      "target_1_id": "P2",
+      "target_2_id": null,
+      "was_poisoned": true,
+      "was_drunk": true,
+      "ability_worked": false,
+      "outcome": null
+    },
+    {
+      "phase": "N2",
+      "player_id": "P2",
+      "character_id_used": "ravenkeeper",
+      "target_1_id": "P7",
+      "target_2_id": null,
+      "was_poisoned": false,
+      "was_drunk": false,
+      "ability_worked": true,
+      "outcome": null
+    },
+    {
+      "phase": "N2",
+      "player_id": "P7",
+      "character_id_used": "imp",
+      "target_1_id": "P2",
+      "target_2_id": null,
+      "was_poisoned": false,
+      "was_drunk": false,
+      "ability_worked": true,
+      "outcome": "kill_succeeded"
+    }
+  ],
+  "status_effects": [
+    {
+      "phase": "N2",
+      "player_id": "P1",
+      "effect": "poisoned",
+      "source_player_id": null
+    }
+  ],
+  "info_given": [
+    {
+      "phase": "N1",
+      "player_id": "P1",
+      "info_type": "nothing",
+      "shown_player_1_id": null,
+      "shown_player_2_id": null,
+      "shown_character_id": null,
+      "shown_number": null,
+      "info_text": "Nothing new for you tonight.",
+      "info_is_true": "n_a",
+      "registered_as_note": null
+    },
+    {
+      "phase": "N1",
+      "player_id": "P1",
+      "info_type": "role",
+      "shown_player_1_id": null,
+      "shown_player_2_id": null,
+      "shown_character_id": "monk",
+      "shown_number": null,
+      "info_text": null,
+      "info_is_true": "false",
+      "registered_as_note": null
+    },
+    {
+      "phase": "N1",
+      "player_id": "P2",
+      "info_type": "nothing",
+      "shown_player_1_id": null,
+      "shown_player_2_id": null,
+      "shown_character_id": null,
+      "shown_number": null,
+      "info_text": "Nothing new for you tonight.",
+      "info_is_true": "n_a",
+      "registered_as_note": null
+    },
+    {
+      "phase": "N1",
+      "player_id": "P2",
+      "info_type": "role",
+      "shown_player_1_id": null,
+      "shown_player_2_id": null,
+      "shown_character_id": "ravenkeeper",
+      "shown_number": null,
+      "info_text": null,
+      "info_is_true": "true",
+      "registered_as_note": null
+    },
+    {
+      "phase": "N1",
+      "player_id": "P3",
+      "info_type": "role",
+      "shown_player_1_id": null,
+      "shown_player_2_id": null,
+      "shown_character_id": "washerwoman",
+      "shown_number": null,
+      "info_text": null,
+      "info_is_true": "true",
+      "registered_as_note": null
+    },
+    {
+      "phase": "N1",
+      "player_id": "P3",
+      "info_type": "two_players_one_character",
+      "shown_player_1_id": "P2",
+      "shown_player_2_id": "P4",
+      "shown_character_id": "ravenkeeper",
+      "shown_number": null,
+      "info_text": "One of P2 or P4 is the Ravenkeeper.",
+      "info_is_true": "true",
+      "registered_as_note": null
+    },
+    {
+      "phase": "N1",
+      "player_id": "P4",
+      "info_type": "number",
+      "shown_player_1_id": null,
+      "shown_player_2_id": null,
+      "shown_character_id": null,
+      "shown_number": 1,
+      "info_text": "There is 1 pair of evil players sitting next to each other.",
+      "info_is_true": "true",
+      "registered_as_note": null
+    },
+    {
+      "phase": "N1",
+      "player_id": "P4",
+      "info_type": "role",
+      "shown_player_1_id": null,
+      "shown_player_2_id": null,
+      "shown_character_id": "chef",
+      "shown_number": null,
+      "info_text": null,
+      "info_is_true": "true",
+      "registered_as_note": null
+    },
+    {
+      "phase": "N1",
+      "player_id": "P5",
+      "info_type": "nothing",
+      "shown_player_1_id": null,
+      "shown_player_2_id": null,
+      "shown_character_id": null,
+      "shown_number": null,
+      "info_text": "Nothing new for you tonight.",
+      "info_is_true": "n_a",
+      "registered_as_note": null
+    },
+    {
+      "phase": "N1",
+      "player_id": "P5",
+      "info_type": "role",
+      "shown_player_1_id": null,
+      "shown_player_2_id": null,
+      "shown_character_id": "soldier",
+      "shown_number": null,
+      "info_text": null,
+      "info_is_true": "true",
+      "registered_as_note": null
+    },
+    {
+      "phase": "N1",
+      "player_id": "P6",
+      "info_type": "minion_info",
+      "shown_player_1_id": "P7",
+      "shown_player_2_id": null,
+      "shown_character_id": null,
+      "shown_number": null,
+      "info_text": "Your Demon is P7.",
+      "info_is_true": "n_a",
+      "registered_as_note": null
+    },
+    {
+      "phase": "N1",
+      "player_id": "P6",
+      "info_type": "nothing",
+      "shown_player_1_id": null,
+      "shown_player_2_id": null,
+      "shown_character_id": null,
+      "shown_number": null,
+      "info_text": "Nothing new for you tonight.",
+      "info_is_true": "n_a",
+      "registered_as_note": null
+    },
+    {
+      "phase": "N1",
+      "player_id": "P6",
+      "info_type": "role",
+      "shown_player_1_id": null,
+      "shown_player_2_id": null,
+      "shown_character_id": "poisoner",
+      "shown_number": null,
+      "info_text": null,
+      "info_is_true": "true",
+      "registered_as_note": null
+    },
+    {
+      "phase": "N1",
+      "player_id": "P7",
+      "info_type": "demon_info",
+      "shown_player_1_id": null,
+      "shown_player_2_id": null,
+      "shown_character_id": null,
+      "shown_number": null,
+      "info_text": "Your Minions: P6. Three characters not in play: Librarian, Investigator, Fortune Teller.",
+      "info_is_true": "n_a",
+      "registered_as_note": null
+    },
+    {
+      "phase": "N1",
+      "player_id": "P7",
+      "info_type": "nothing",
+      "shown_player_1_id": null,
+      "shown_player_2_id": null,
+      "shown_character_id": null,
+      "shown_number": null,
+      "info_text": "Nothing new for you tonight.",
+      "info_is_true": "n_a",
+      "registered_as_note": null
+    },
+    {
+      "phase": "N1",
+      "player_id": "P7",
+      "info_type": "role",
+      "shown_player_1_id": null,
+      "shown_player_2_id": null,
+      "shown_character_id": "imp",
+      "shown_number": null,
+      "info_text": null,
+      "info_is_true": "true",
+      "registered_as_note": null
+    },
+    {
+      "phase": "N1",
+      "player_id": "P8",
+      "info_type": "number",
+      "shown_player_1_id": null,
+      "shown_player_2_id": null,
+      "shown_character_id": null,
+      "shown_number": 1,
+      "info_text": "1 of your living neighbours is evil.",
+      "info_is_true": "true",
+      "registered_as_note": null
+    },
+    {
+      "phase": "N1",
+      "player_id": "P8",
+      "info_type": "role",
+      "shown_player_1_id": null,
+      "shown_player_2_id": null,
+      "shown_character_id": "empath",
+      "shown_number": null,
+      "info_text": null,
+      "info_is_true": "true",
+      "registered_as_note": null
+    },
+    {
+      "phase": "N2",
+      "player_id": "P1",
+      "info_type": "nothing",
+      "shown_player_1_id": null,
+      "shown_player_2_id": null,
+      "shown_character_id": null,
+      "shown_number": null,
+      "info_text": "Nothing new for you tonight.",
+      "info_is_true": "n_a",
+      "registered_as_note": null
+    },
+    {
+      "phase": "N2",
+      "player_id": "P2",
+      "info_type": "character",
+      "shown_player_1_id": "P7",
+      "shown_player_2_id": null,
+      "shown_character_id": "imp",
+      "shown_number": null,
+      "info_text": "P7 is the Imp.",
+      "info_is_true": "true",
+      "registered_as_note": null
+    },
+    {
+      "phase": "N2",
+      "player_id": "P3",
+      "info_type": "nothing",
+      "shown_player_1_id": null,
+      "shown_player_2_id": null,
+      "shown_character_id": null,
+      "shown_number": null,
+      "info_text": "Nothing new for you tonight.",
+      "info_is_true": "n_a",
+      "registered_as_note": null
+    },
+    {
+      "phase": "N2",
+      "player_id": "P4",
+      "info_type": "nothing",
+      "shown_player_1_id": null,
+      "shown_player_2_id": null,
+      "shown_character_id": null,
+      "shown_number": null,
+      "info_text": "Nothing new for you tonight.",
+      "info_is_true": "n_a",
+      "registered_as_note": null
+    },
+    {
+      "phase": "N2",
+      "player_id": "P5",
+      "info_type": "nothing",
+      "shown_player_1_id": null,
+      "shown_player_2_id": null,
+      "shown_character_id": null,
+      "shown_number": null,
+      "info_text": "Nothing new for you tonight.",
+      "info_is_true": "n_a",
+      "registered_as_note": null
+    },
+    {
+      "phase": "N2",
+      "player_id": "P6",
+      "info_type": "nothing",
+      "shown_player_1_id": null,
+      "shown_player_2_id": null,
+      "shown_character_id": null,
+      "shown_number": null,
+      "info_text": "Nothing new for you tonight.",
+      "info_is_true": "n_a",
+      "registered_as_note": null
+    },
+    {
+      "phase": "N2",
+      "player_id": "P7",
+      "info_type": "nothing",
+      "shown_player_1_id": null,
+      "shown_player_2_id": null,
+      "shown_character_id": null,
+      "shown_number": null,
+      "info_text": "Nothing new for you tonight.",
+      "info_is_true": "n_a",
+      "registered_as_note": null
+    },
+    {
+      "phase": "N2",
+      "player_id": "P8",
+      "info_type": "number",
+      "shown_player_1_id": null,
+      "shown_player_2_id": null,
+      "shown_character_id": null,
+      "shown_number": 1,
+      "info_text": "1 of your living neighbours is evil.",
+      "info_is_true": "true",
+      "registered_as_note": null
+    }
+  ],
+  "role_changes": [],
+  "deaths": [
+    {
+      "phase": "N2",
+      "player_id": "P2",
+      "cause": "demon_kill",
+      "caused_by_player_id": "P7"
+    },
+    {
+      "phase": "D2",
+      "player_id": "P7",
+      "cause": "execution",
+      "caused_by_player_id": null
+    }
+  ],
+  "nominations": [
+    {
+      "phase": "D2",
+      "nominator_id": "P8",
+      "nominee_id": "P7",
+      "vote_count": 7,
+      "alive_count": 7,
+      "threshold_needed": 4,
+      "on_the_block": true,
+      "executed": true,
+      "voting_order": null
+    }
+  ],
+  "votes": [],
+  "day_abilities": [],
+  "suspicion_picks": [
+    {
+      "phase": "N2",
+      "player_id": "P2",
+      "suspected_player_id": "P6"
+    }
+  ],
+  "events": [
+    {
+      "phase": null,
+      "actor": "seat:S1",
+      "type": "seat_joined",
+      "payload": {
+        "playerId": "P1",
+        "seatNumber": 1
+      }
+    },
+    {
+      "phase": null,
+      "actor": "seat:S2",
+      "type": "seat_joined",
+      "payload": {
+        "playerId": "P2",
+        "seatNumber": 2
+      }
+    },
+    {
+      "phase": null,
+      "actor": "seat:S3",
+      "type": "seat_joined",
+      "payload": {
+        "playerId": "P3",
+        "seatNumber": 3
+      }
+    },
+    {
+      "phase": null,
+      "actor": "seat:S4",
+      "type": "seat_joined",
+      "payload": {
+        "playerId": "P4",
+        "seatNumber": 4
+      }
+    },
+    {
+      "phase": null,
+      "actor": "seat:S5",
+      "type": "seat_joined",
+      "payload": {
+        "playerId": "P5",
+        "seatNumber": 5
+      }
+    },
+    {
+      "phase": null,
+      "actor": "seat:S6",
+      "type": "seat_joined",
+      "payload": {
+        "playerId": "P6",
+        "seatNumber": 6
+      }
+    },
+    {
+      "phase": null,
+      "actor": "seat:S7",
+      "type": "seat_joined",
+      "payload": {
+        "playerId": "P7",
+        "seatNumber": 7
+      }
+    },
+    {
+      "phase": null,
+      "actor": "seat:S8",
+      "type": "seat_joined",
+      "payload": {
+        "playerId": "P8",
+        "seatNumber": 8
+      }
+    },
+    {
+      "phase": null,
+      "actor": "st",
+      "type": "game_created",
+      "payload": {
+        "isPractice": true,
+        "playMode": "in_person",
+        "playerCount": 8,
+        "scriptId": "trouble-brewing",
+        "storytellerPlayerId": "ST"
+      }
+    },
+    {
+      "phase": null,
+      "actor": "st",
+      "type": "setup_saved",
+      "payload": {
+        "assignments": [
+          {
+            "characterId": "drunk",
+            "seatId": "S1"
+          },
+          {
+            "characterId": "ravenkeeper",
+            "seatId": "S2"
+          },
+          {
+            "characterId": "washerwoman",
+            "seatId": "S3"
+          },
+          {
+            "characterId": "chef",
+            "seatId": "S4"
+          },
+          {
+            "characterId": "soldier",
+            "seatId": "S5"
+          },
+          {
+            "characterId": "poisoner",
+            "seatId": "S6"
+          },
+          {
+            "characterId": "imp",
+            "seatId": "S7"
+          },
+          {
+            "characterId": "empath",
+            "seatId": "S8"
+          }
+        ],
+        "bluffs": [
+          "librarian",
+          "investigator",
+          "fortuneteller"
+        ],
+        "drunkShownCharacterId": "monk",
+        "redHerringSeatId": null
+      }
+    },
+    {
+      "phase": "N1",
+      "actor": "st",
+      "type": "dawn",
+      "payload": {}
+    },
+    {
+      "phase": "N1",
+      "actor": "st",
+      "type": "game_started",
+      "payload": {}
+    },
+    {
+      "phase": "N1",
+      "actor": "st",
+      "type": "night_opened",
+      "payload": {}
+    },
+    {
+      "phase": "N1",
+      "actor": "system",
+      "type": "info_sent",
+      "payload": {
+        "auto": true,
+        "draft": {
+          "characterId": "ravenkeeper",
+          "playerSeatIds": [
+            "S2",
+            "S4"
+          ],
+          "type": "two_players_one_character"
+        },
+        "seatId": "S3"
+      }
+    },
+    {
+      "phase": "N1",
+      "actor": "system",
+      "type": "info_sent",
+      "payload": {
+        "auto": true,
+        "draft": {
+          "number": 1,
+          "type": "number"
+        },
+        "seatId": "S4"
+      }
+    },
+    {
+      "phase": "N1",
+      "actor": "system",
+      "type": "info_sent",
+      "payload": {
+        "auto": true,
+        "draft": {
+          "number": 1,
+          "type": "number"
+        },
+        "seatId": "S8"
+      }
+    },
+    {
+      "phase": "N2",
+      "actor": "seat:S1",
+      "type": "prompt_submitted",
+      "payload": {
+        "kind": "dusk",
+        "promptId": "PROMPT N2 S1 dusk",
+        "targetSeatIds": [
+          "S2"
+        ]
+      }
+    },
+    {
+      "phase": "N2",
+      "actor": "seat:S2",
+      "type": "prompt_submitted",
+      "payload": {
+        "kind": "dusk",
+        "promptId": "PROMPT N2 S2 dusk",
+        "targetSeatIds": [
+          "S6"
+        ]
+      }
+    },
+    {
+      "phase": "N2",
+      "actor": "seat:S2",
+      "type": "prompt_submitted",
+      "payload": {
+        "kind": "triggered",
+        "promptId": "PROMPT N2 S2 triggered",
+        "targetSeatIds": [
+          "S7"
+        ]
+      }
+    },
+    {
+      "phase": "N2",
+      "actor": "seat:S7",
+      "type": "prompt_submitted",
+      "payload": {
+        "kind": "dusk",
+        "promptId": "PROMPT N2 S7 dusk",
+        "targetSeatIds": [
+          "S2"
+        ]
+      }
+    },
+    {
+      "phase": "N2",
+      "actor": "st",
+      "type": "dawn",
+      "payload": {}
+    },
+    {
+      "phase": "N2",
+      "actor": "st",
+      "type": "kill_confirmed",
+      "payload": {
+        "diedSeatId": "S2",
+        "newImpSeatId": null,
+        "outcome": "kill_succeeded"
+      }
+    },
+    {
+      "phase": "N2",
+      "actor": "st",
+      "type": "night_opened",
+      "payload": {}
+    },
+    {
+      "phase": "N2",
+      "actor": "st",
+      "type": "poison_set",
+      "payload": {
+        "poisoned": true,
+        "seatId": "S1"
+      }
+    },
+    {
+      "phase": "N2",
+      "actor": "st",
+      "type": "raven_preset_set",
+      "payload": {
+        "preset": {
+          "bySeat": {},
+          "default": "correct"
+        },
+        "seatId": "S2"
+      }
+    },
+    {
+      "phase": "N2",
+      "actor": "st",
+      "type": "trigger_sent",
+      "payload": {
+        "seatId": "S2"
+      }
+    },
+    {
+      "phase": "N2",
+      "actor": "system",
+      "type": "info_sent",
+      "payload": {
+        "auto": true,
+        "draft": {
+          "number": 1,
+          "type": "number"
+        },
+        "seatId": "S8"
+      }
+    },
+    {
+      "phase": "D2",
+      "actor": "st",
+      "type": "execution",
+      "payload": {
+        "nominationId": "NOM D2 P8>P7",
+        "scarletWomanTakesOver": false
+      }
+    },
+    {
+      "phase": "D2",
+      "actor": "st",
+      "type": "game_ended",
+      "payload": {
+        "notes": null,
+        "winReason": "demon_executed",
+        "winningTeam": "good"
+      }
+    },
+    {
+      "phase": "D2",
+      "actor": "st",
+      "type": "nomination",
+      "payload": {
+        "nominationId": "NOM D2 P8>P7",
+        "nominatorSeatId": "S8",
+        "nomineeSeatId": "S7"
+      }
+    },
+    {
+      "phase": "D2",
+      "actor": "st",
+      "type": "votes",
+      "payload": {
+        "count": 7,
+        "nominationId": "NOM D2 P8>P7"
+      }
+    }
+  ]
+}
