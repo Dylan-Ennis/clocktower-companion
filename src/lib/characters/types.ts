@@ -1,4 +1,5 @@
 export type Team = 'townsfolk' | 'outsider' | 'minion' | 'demon' | 'traveller';
+export type Edition = 'tb' | 'bmr' | 'snv';
 export type Alignment = 'good' | 'evil';
 export type ActionType =
   | 'choose_one_player'
@@ -18,7 +19,7 @@ export interface Character {
   name: string;
   team: Team;
   defaultAlignment: Alignment;
-  edition: 'tb';
+  edition: Edition;
   firstNightOrder: number | null;
   otherNightOrder: number | null;
   actionType: ActionType;
@@ -39,9 +40,11 @@ export interface SpecialStep {
 }
 
 export interface ScriptData {
-  id: 'trouble-brewing';
+  id: string;
   name: string;
   isOfficial: boolean;
+  /** Release state of the app, not part of the script itself: false hides it until released. */
+  playable: boolean;
   characterIds: string[];
   firstNight: SpecialStep[];
   otherNights: SpecialStep[];
