@@ -34,6 +34,8 @@ describe('tableView', () => {
     for (const name of ['Ann', 'Ben', 'Cara']) await joinGame(db, { roomCode: game.roomCode, player: { newName: name } });
     const v = await tableView(db, game.gameId);
     expect(v).toMatchObject({ roomCode: game.roomCode, status: 'lobby', phase: null, timer: null, winningTeam: null });
+    // The phones' character sheet lists the game's script.
+    expect(v.scriptId).toBe('trouble-brewing');
     expect(v.seats).toEqual([
       { seatNumber: 1, name: 'Ann', dead: false, ghostVoteUsed: false },
       { seatNumber: 2, name: 'Ben', dead: false, ghostVoteUsed: false },
@@ -82,7 +84,7 @@ describe('tableView', () => {
     const g = await toDay1(db);
     await toDay2(db, g, 'chef');
     const v = await tableView(db, g.gameId);
-    expect(Object.keys(v).sort()).toEqual(['now', 'online', 'phase', 'playMode', 'roomCode', 'seats', 'status', 'timer', 'winningTeam']);
+    expect(Object.keys(v).sort()).toEqual(['now', 'online', 'phase', 'playMode', 'roomCode', 'scriptId', 'seats', 'status', 'timer', 'winningTeam']);
     for (const s of v.seats) expect(Object.keys(s).sort()).toEqual(['dead', 'ghostVoteUsed', 'name', 'seatNumber']);
     const text = JSON.stringify(v);
     const { rows } = await db.query<{ id: string; player_id: string; channel_key: string }>('select id, player_id, channel_key from seats where game_id = $1', [g.gameId]);

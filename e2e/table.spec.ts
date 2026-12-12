@@ -253,6 +253,18 @@ test('the table, the timer and notes', async ({ browser }) => {
   await expect(di.getByLabel('Other notes')).toHaveValue('');
   await chip(di, 'Back').click();
 
+  // ---------------------------------------------------------------- the character sheet
+  // Anyone can check what a character does: the whole script, grouped, with when each wakes.
+  await chip(di, 'Characters').click();
+  await expect(di.getByRole('heading', { name: 'Characters' })).toBeVisible();
+  for (const group of ['Townsfolk', 'Outsiders', 'Minions', 'Demon']) await expect(di.getByRole('heading', { name: group, exact: true })).toBeVisible();
+  const empath = di.getByRole('listitem').filter({ hasText: 'Empath' });
+  await expect(empath).toContainText('neighbours are evil');
+  await expect(empath).toContainText('First night and each night');
+  await expect(di.getByRole('listitem')).toHaveCount(22); // the whole script, not the bag
+  await chip(di, 'Back').click();
+  await expect(di.getByText('Waiting for the Storyteller…')).toBeVisible();
+
   // Dusk arrives while Notes is open (Review Focus 5): the phone goes straight to the shared card,
   // and the line just typed is still there afterwards.
   await cy.getByLabel('Note on Di').fill(LATE);

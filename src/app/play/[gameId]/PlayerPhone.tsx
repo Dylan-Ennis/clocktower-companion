@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PromptPicker, type PromptView } from '@/components/phone/PromptPicker';
 import { InfoCard, type InfoCardData } from '@/components/phone/InfoCard';
 import { RoleCard, type RevealCard } from '@/components/phone/RoleCard';
+import { CharacterSheet } from '@/components/phone/CharacterSheet';
 import { NotesSheet } from '@/components/phone/NotesSheet';
 import { ChatPanel, useChatFeed } from '@/components/chat/ChatPanel';
 import { unreadChannels } from '@/lib/client/chatUnread';
@@ -45,7 +46,7 @@ export function PlayerPhone() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   // The table or the notes, opened from the waiting screen. Anything private arriving closes it.
-  const [sheet, setSheet] = useState<'table' | 'notes' | 'nominations' | 'chat' | null>(null);
+  const [sheet, setSheet] = useState<'table' | 'notes' | 'characters' | 'nominations' | 'chat' | null>(null);
   // Bumped on every answer (each poll or doorbell), so an open chat fetches straight away.
   const [pulse, setPulse] = useState(0);
   // The gap to the server's clock, measured as each answer arrives (for the day timer).
@@ -307,6 +308,9 @@ export function PlayerPhone() {
       );
     }
     if (waiting && sheet === 'table') return <TableSheet table={view.table} timer={timer} onBack={() => setSheet(null)} book={drawings.book} onChange={drawings.change} warning={drawings.warning} />;
+    if (waiting && sheet === 'characters') {
+      return <CharacterSheet phase={view.phase} scriptId={view.table.scriptId} onBack={() => setSheet(null)} />;
+    }
     if (waiting && sheet === 'notes') {
       return <NotesSheet gameId={gameId} table={view.table} mySeatNumber={view.seatNumber} onBack={() => setSheet(null)} />;
     }
@@ -320,6 +324,7 @@ export function PlayerPhone() {
           onReveal={view.screen === 'reveal_ready' ? reveal : view.screen === 'prompt_ready' ? showPrompt : undefined}
           onTable={waiting ? () => setSheet('table') : undefined}
           onNotes={waiting ? () => setSheet('notes') : undefined}
+          onCharacters={waiting ? () => setSheet('characters') : undefined}
           onNominations={waiting && online && view.phase?.startsWith('D') ? () => setSheet('nominations') : undefined}
           onChat={waiting && online ? () => setSheet('chat') : undefined}
           chatAlert={newPrivate}

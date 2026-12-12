@@ -24,6 +24,8 @@ export type TableView = {
   now: string;
   winningTeam: 'good' | 'evil' | null;
   playMode: 'in_person' | 'online';
+  /** The game's script, for the phones' character sheet (the whole script, never the bag). */
+  scriptId: string;
   /** Online games: today's nominations and the vote going round, by seat number. Null in person. */
   online: OnlineTable | null;
 };
@@ -56,10 +58,10 @@ export async function tableView(db: Db, gameId: string, opts: { now?: Date } = {
   if (!isUuid(gameId)) throw new AppError('NOT_FOUND', 'Game not found');
   const { rows: [g] } = await db.query<{
     room_code: string; status: TableView['status']; current_phase: string | null; winning_team: 'good' | 'evil' | null;
-    day_timer_ends_at: Date | string | null; now: Date | string; play_mode: 'in_person' | 'online';
+    day_timer_ends_at: Date | string | null; now: Date | string; play_mode: 'in_person' | 'online'; script_id: string;
   }>(
     `select room_code, status::text as status, current_phase, winning_team::text as winning_team, day_timer_ends_at, now() as now,
-            play_mode::text as play_mode
+            play_mode::text as play_mode, script_id
      from games where id = $1`, [gameId]);
   if (!g) throw new AppError('NOT_FOUND', 'Game not found');
 
@@ -88,6 +90,7 @@ export async function tableView(db: Db, gameId: string, opts: { now?: Date } = {
     now: iso(g.now),
     winningTeam: g.status === 'ended' ? g.winning_team : null,
     playMode: g.play_mode,
+    scriptId: g.script_id,
     online: g.play_mode === 'online' ? await onlineTable(db, gameId, byDay ? g.current_phase! : null, opts.now ?? new Date()) : null,
   };
 }
