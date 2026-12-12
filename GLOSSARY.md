@@ -37,3 +37,9 @@ Terms that came up while building this project, one line each.
 - **Unread indicator / badge:** a mark (the gold dot and glow) that shows a chat has messages you haven't looked at; "read state" is the record of what each person has seen.
 - **Stale state:** a screen still showing an old situation (a button stuck "busy" from the last game) because the app kept the page's memory when you left it.
 - **Navigation:** moving between screens; a Home button gives a fixed way back to the start without a reload.
+- **Enum:** a database column that only accepts values from a fixed list (death causes, win reasons); adding a value is a migration.
+- **Module:** one file of code with a single job, here one per character; the rest of the app calls it instead of knowing the character itself.
+- **Hook:** a set question a module can answer ("what does your choice do tonight?"), which the engine asks at the right moment.
+- **Script-agnostic:** works for any script rather than knowing one script's characters by name.
+- **Golden master test:** record what the old code does on fixed inputs, then check the rewritten code gives exactly the same results.
+- **Feature flag:** a switch that keeps finished-but-unreleased work hidden in the live app until it is turned on.
