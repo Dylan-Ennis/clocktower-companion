@@ -19,6 +19,7 @@ export const PLAYER_REFERENCES: readonly { table: string; column: string }[] = [
   { table: 'role_changes', column: 'player_id' },
   { table: 'deaths', column: 'player_id' },
   { table: 'deaths', column: 'caused_by_player_id' },
+  { table: 'revivals', column: 'player_id' },
   { table: 'nominations', column: 'nominator_id' },
   { table: 'nominations', column: 'nominee_id' },
   { table: 'votes', column: 'voter_id' },

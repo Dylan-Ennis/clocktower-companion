@@ -55,6 +55,7 @@ describe('exportGroup (Review Focus 1)', () => {
       'night_actions.csv', 'night_prompts.csv', 'nominations.csv', 'phases.csv', 'players.csv', 'role_changes.csv', 'script_characters.csv', 'scripts.csv',
       'seats.csv', 'status_effects.csv', 'suspicion_picks.csv', 'votes.csv', 'README.txt', 'player_games.csv',
       'conversations.csv', 'conversation_members.csv', 'chat_messages.csv',
+      'game_characters.csv', 'revivals.csv',
     ].sort());
     expect(files['README.txt']).toMatch(/finished games/);
     expect(files['README.txt']).toMatch(/apostrophe/);
