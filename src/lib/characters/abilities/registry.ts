@@ -1,4 +1,5 @@
 import { setRegistrationLookup } from '@/lib/rules/infoHelpers';
+import { setDeathHooksLookup } from './deaths';
 import { setNeverWorksLookup } from './health';
 import type { CharacterModule } from './types';
 import { washerwoman } from './tb/washerwoman';
@@ -58,6 +59,7 @@ setNeverWorksLookup((characterId) => {
   if (!found) throw new Error(`No ability module for character "${characterId}"`);
   return !!found.neverWorks;
 });
+setDeathHooksLookup((characterId) => BY_ID.get(characterId));
 
 export function moduleFor(characterId: string): CharacterModule {
   const found = BY_ID.get(characterId);

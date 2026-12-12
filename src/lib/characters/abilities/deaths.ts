@@ -1,0 +1,56 @@
+/**
+ * Whether a planned death lands: who stops it, whether the Storyteller may move it to someone
+ * else, and who takes over when the Demon dies. Character modules may import this file: like
+ * health.ts it never imports the registry (the registry imports the modules), so the registry
+ * hands it the hook lookup instead.
+ */
+import type { CharacterModule, NightState, PlannedDeath, SeatState } from './types';
+
+type DeathHooks = Pick<CharacterModule, 'preventsDeath' | 'onDemonDeath'>;
+
+let hooksOf: ((characterId: string) => DeathHooks | undefined) | null = null;
+
+/** Called once by the ability registry, so the functions below can read each module's death hooks. */
+export function setDeathHooksLookup(lookup: (characterId: string) => DeathHooks | undefined): void {
+  hooksOf = lookup;
+}
+
+function hooks(characterId: string): DeathHooks | undefined {
+  if (!hooksOf) throw new Error('The ability registry has not been loaded');
+  return hooksOf(characterId);
+}
+
+/** Deaths the Demon causes, which a `protected` effect stops. */
+const DEMON_CAUSES: readonly PlannedDeath['cause'][] = ['demon_kill', 'starpass_self_kill'];
+
+function hookAnswers(death: PlannedDeath, state: NightState): { seat: SeatState; answer: 'prevented' | 'redirect_allowed' }[] {
+  const answers: { seat: SeatState; answer: 'prevented' | 'redirect_allowed' }[] = [];
+  for (const seat of state.seats) {
+    const answer = hooks(seat.characterId)?.preventsDeath?.(death, seat, state) ?? null;
+    if (answer) answers.push({ seat, answer });
+  }
+  return answers;
+}
+
+/**
+ * The character whose ability stops this death, or null if it lands. A `protected` effect on
+ * the dying seat (the Monk's) stops any death the Demon causes, the Demon's own included; then
+ * every seat's `preventsDeath` hook is asked (the Soldier stops a Demon kill on themself).
+ */
+export function deathBlockedBy(death: PlannedDeath, state: NightState): string | null {
+  if (DEMON_CAUSES.includes(death.cause)) {
+    const shield = state.effects.find(e => e.seatId === death.seatId && e.effect === 'protected');
+    if (shield) return shield.sourceCharacterId ?? 'storyteller';
+  }
+  return hookAnswers(death, state).find(a => a.answer === 'prevented')?.seat.characterId ?? null;
+}
+
+/** Whether the Storyteller may make someone else die instead (the Mayor). */
+export function deathRedirectAllowed(death: PlannedDeath, state: NightState): boolean {
+  return hookAnswers(death, state).some(a => a.answer === 'redirect_allowed');
+}
+
+/** Whether this seat takes over as the Demon when the Demon dies (the Scarlet Woman). */
+export function takesOverFromDemon(seat: SeatState, aliveBeforeDeath: number, healthy: boolean): boolean {
+  return !!hooks(seat.characterId)?.onDemonDeath?.(seat, aliveBeforeDeath, healthy);
+}

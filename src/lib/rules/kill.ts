@@ -1,5 +1,15 @@
+/**
+ * The Imp's kill, for the Storyteller's night screen. The rules live in the Imp module
+ * (`imp.resolve`) and the Soldier, Mayor and Scarlet Woman modules; these functions keep the
+ * shapes the server and its tests already use.
+ */
 import { getCharacter } from '@/lib/characters';
+import { moduleFor } from '@/lib/characters/abilities/registry';
+import { starpassTo } from '@/lib/characters/abilities/tb/imp';
+import type { ActiveEffect, NightState, SeatState } from '@/lib/characters/abilities/types';
 import type { FactSeat, NightFacts } from '@/lib/rules/nightFacts';
+
+export { deathBlockedBy } from '@/lib/characters/abilities/deaths';
 
 export type KillOutcome =
   | 'kill_succeeded'
@@ -22,38 +32,50 @@ export interface KillSuggestion {
   mayorTargeted: boolean;
 }
 
+const poisoned = (seatId: string): ActiveEffect =>
+  ({ seatId, effect: 'poisoned', sourceSeatId: null, sourceCharacterId: null, needsLiveSource: false });
+
+/**
+ * The night as the Imp module reads it, rebuilt from the dusk seats. A seat whose ability did
+ * not work gets a `poisoned` effect, so `isHealthy` gives the same answer; the night number and
+ * alignments are not read by the kill.
+ */
+function stateFrom(seats: FactSeat[], unhealthy: (seatId: string) => boolean, effects: ActiveEffect[] = []): NightState {
+  return {
+    night: 0,
+    seats: seats.map((s): SeatState => ({
+      seatId: s.seatId,
+      seatNumber: s.seatNumber,
+      characterId: s.characterId,
+      shownCharacterId: s.actingAs !== s.characterId ? s.actingAs : null,
+      alignment: getCharacter(s.characterId).defaultAlignment,
+      aliveAtDusk: s.aliveAtDusk,
+    })),
+    effects: [...seats.filter(s => unhealthy(s.seatId)).map(s => poisoned(s.seatId)), ...effects],
+  };
+}
+
 /**
  * Who becomes the Imp when the Imp kills themself: the Scarlet Woman if she was alive, her
  * ability works (not poisoned) and 5 or more players were alive at dusk, otherwise the first
  * living Minion by seat number.
  */
 export function starpassCandidate(seats: FactSeat[], impSeatId: string, worked: Record<string, boolean> = {}): string | null {
-  const alive = seats.filter(s => s.aliveAtDusk);
-  const minions = alive
-    .filter(s => s.seatId !== impSeatId && getCharacter(s.characterId).team === 'minion')
-    .sort((a, b) => a.seatNumber - b.seatNumber);
-  const scarletWoman = minions.find(s => s.characterId === 'scarletwoman' && worked[s.seatId] !== false);
-  if (scarletWoman && alive.length >= 5) return scarletWoman.seatId;
-  return minions[0]?.seatId ?? null;
+  return starpassTo(stateFrom(seats, id => worked[id] === false), impSeatId);
 }
 
 /** The pre-filled result of the Imp's kill. The ST confirms or changes it. */
 export function suggestKill(impSeatId: string, targetSeatId: string, seats: FactSeat[], facts: NightFacts): KillSuggestion {
-  const none = { diedSeatId: null, newImpSeatId: null, mayorTargeted: false };
-  if (!facts.worked[impSeatId]) return { outcome: 'poisoned_no_effect', ...none };
-  const target = seats.find(s => s.seatId === targetSeatId);
-  if (!target || !target.aliveAtDusk) return { outcome: 'recorded', ...none };
-  // The Monk's protection also stops an Imp who chooses themself.
-  if (facts.protectedSeatId === targetSeatId) return { outcome: 'blocked_by_monk', ...none };
-  if (targetSeatId === impSeatId) {
-    return { outcome: 'kill_succeeded', diedSeatId: impSeatId, newImpSeatId: starpassCandidate(seats, impSeatId, facts.worked), mayorTargeted: false };
-  }
-  const works = facts.worked[targetSeatId];
-  if (target.characterId === 'soldier' && works) return { outcome: 'blocked_by_soldier', ...none };
+  // NightFacts keeps only the Monk's target, not who protected it.
+  const shield: ActiveEffect[] = facts.protectedSeatId === null ? [] : [{
+    seatId: facts.protectedSeatId, effect: 'protected', sourceSeatId: null, sourceCharacterId: 'monk', needsLiveSource: false,
+  }];
+  const state = stateFrom(seats, id => !facts.worked[id], shield);
+  const r = moduleFor('imp').resolve!({ seatId: impSeatId, actingAs: 'imp', targetSeatIds: [targetSeatId] }, state);
   return {
-    outcome: 'kill_succeeded',
-    diedSeatId: targetSeatId,
-    newImpSeatId: null,
-    mayorTargeted: target.characterId === 'mayor' && works,
+    outcome: r.outcome as KillOutcome,
+    diedSeatId: r.deaths[0]?.seatId ?? null,
+    newImpSeatId: r.roleChanges[0]?.seatId ?? null,
+    mayorTargeted: r.choices.includes('death_redirect'),
   };
 }
