@@ -1,4 +1,5 @@
 import { setRegistrationLookup } from '@/lib/rules/infoHelpers';
+import { setNeverWorksLookup } from './health';
 import type { CharacterModule } from './types';
 import { washerwoman } from './tb/washerwoman';
 import { librarian } from './tb/librarian';
@@ -50,8 +51,13 @@ const MODULES: CharacterModule[] = [
 
 const BY_ID = new Map<string, CharacterModule>(MODULES.map((m) => [m.id, m]));
 
-// The info helpers can't import this file (the modules import them), so they get the lookup here.
+// Injected, not imported: modules may import these helpers, so importing this file there would make a module <-> registry cycle.
 setRegistrationLookup((characterId) => BY_ID.get(characterId)?.registersAs);
+setNeverWorksLookup((characterId) => {
+  const found = BY_ID.get(characterId);
+  if (!found) throw new Error(`No ability module for character "${characterId}"`);
+  return !!found.neverWorks;
+});
 
 export function moduleFor(characterId: string): CharacterModule {
   const found = BY_ID.get(characterId);

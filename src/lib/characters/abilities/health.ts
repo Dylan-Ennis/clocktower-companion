@@ -1,14 +1,21 @@
 /**
- * Whether a seat's ability works ("healthy"), and which effects still hold. Shared by every
- * character module's dispatcher. Character modules must not import this file: it reads the
- * registry, and the registry imports the modules.
+ * Whether a seat's ability works ("healthy"), and which effects still hold. Character modules
+ * may import this file: it never imports the registry (the registry imports the modules), so
+ * the registry hands it the `neverWorks` lookup instead.
  */
-import { moduleFor } from './registry';
 import type { ActiveEffect, SeatState } from './types';
+
+let neverWorksOf: ((characterId: string) => boolean) | null = null;
+
+/** Called once by the ability registry, so `isHealthy` can read each module's `neverWorks`. */
+export function setNeverWorksLookup(lookup: (characterId: string) => boolean): void {
+  neverWorksOf = lookup;
+}
 
 /** Not poisoned, not drunk, and not a character whose ability never works (the Drunk). */
 export function isHealthy(seat: Pick<SeatState, 'seatId' | 'characterId'>, effects: ActiveEffect[]): boolean {
-  if (moduleFor(seat.characterId).neverWorks) return false;
+  if (!neverWorksOf) throw new Error('The ability registry has not been loaded');
+  if (neverWorksOf(seat.characterId)) return false;
   return !effects.some(e => e.seatId === seat.seatId && (e.effect === 'poisoned' || e.effect === 'drunk'));
 }
 

@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { nightFacts, type FactSeat } from '@/lib/rules/nightFacts';
 import { isHealthy, liveEffects } from './health';
+import './registry'; // installs the lookups isHealthy reads
 import type { ActiveEffect, SeatState } from './types';
 
 const seat = (seatId: string, characterId: string, alignment: 'good' | 'evil' = 'good'): SeatState => ({
