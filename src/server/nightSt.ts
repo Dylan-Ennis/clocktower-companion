@@ -8,11 +8,12 @@ import { triggeredPromptFor } from '@/lib/rules/prompts';
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
 import {
-  actsAfterDemon, becameDemonToday, executedToday, loadFacts, loadSnapshot, lockNightGame, nightNumber, poisonerGone, requireNight,
-  type LoadedAction, type Rings, type SnapshotSeat,
+  actsAfterDemon, becameDemonToday, demonInPlay, executedToday, liveSourceGone, loadFacts, loadSnapshot, lockNightGame, nightNumber,
+  requireNight, resolvesStep, type LoadedAction, type Rings, type SnapshotSeat,
 } from '@/server/night';
 import { loadInfoGrimoire, sentInfoFor, type SentInfo } from '@/server/nightInfo';
 import { isUuid } from '@/server/sql';
+import { applyResolution, stepResults, undoStep } from '@/server/steps';
 
 export type TriggerState = 'not_triggered' | 'ready' | 'sent' | 'submitted';
 export interface Submission { targetSeatIds: string[]; at: string }
@@ -70,8 +71,6 @@ interface PromptState {
   seat_id: string; kind: 'dusk' | 'triggered'; record_as: string; submitted_at: string | null; closed_at: string | null; preset: RavenPreset | null;
 }
 
-const KILL_DEATHS = `('demon_kill', 'starpass_self_kill')`;
-
 async function promptStates(db: Db, gameId: string, phase: string): Promise<PromptState[]> {
   const { rows } = await db.query<PromptState>(
     `select seat_id, kind, record_as, submitted_at::text as submitted_at, closed_at::text as closed_at, preset
@@ -81,18 +80,20 @@ async function promptStates(db: Db, gameId: string, phase: string): Promise<Prom
   return rows;
 }
 
-async function confirmedKill(db: Db, gameId: string, phase: string, imp: LoadedAction | undefined, snapshot: SnapshotSeat[]): Promise<ConfirmedKill | null> {
-  if (!imp?.outcome) return null;
+async function confirmedKill(db: Db, gameId: string, phase: string, kill: LoadedAction | undefined, snapshot: SnapshotSeat[]): Promise<ConfirmedKill | null> {
+  if (!kill?.outcome) return null;
   const seatOf = new Map(snapshot.map(s => [s.playerId, s.seatId]));
-  const { rows: deaths } = await db.query<{ player_id: string }>(
-    `select player_id from deaths where game_id = $1 and phase = $2 and cause in ${KILL_DEATHS}`, [gameId, phase]);
-  const { rows: changes } = await db.query<{ player_id: string }>(
-    `select player_id from role_changes where game_id = $1 and phase = $2 and cause = 'starpass'`, [gameId, phase]);
+  const { diedPlayerIds: [died], changedPlayerIds: [changed] } = await stepResults(db, gameId, phase, kill.id);
   return {
-    outcome: imp.outcome as KillOutcome,
-    diedSeatId: deaths[0] ? (seatOf.get(deaths[0].player_id) ?? null) : null,
-    newImpSeatId: changes[0] ? (seatOf.get(changes[0].player_id) ?? null) : null,
+    outcome: kill.outcome as KillOutcome,
+    diedSeatId: died ? (seatOf.get(died) ?? null) : null,
+    newImpSeatId: changed ? (seatOf.get(changed) ?? null) : null,
   };
+}
+
+/** Tonight's kill: the first dusk action by a character whose module resolves a step (the Demon). */
+function killActionOf(actions: LoadedAction[]): LoadedAction | undefined {
+  return actions.find(a => a.kind === 'dusk' && resolvesStep(a.actingAs));
 }
 
 /** The Storyteller's live night: the checklist in official order, built from the dusk snapshot. */
@@ -112,13 +113,14 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
   const night = nightNumber(phase);
   const prompts = await promptStates(db, gameId, phase);
   const { facts, actions, overrides } = await loadFacts(db, gameId, phase, snapshot);
-  const gone = await poisonerGone(db, gameId, facts.poisonerSeatId);
+  const gone = await liveSourceGone(db, gameId, facts, snapshot);
+  const demon = demonInPlay(snapshot);
   const { rows: died } = await db.query<{ seat_id: string }>(
     `select s.id as seat_id from deaths d join seats s on s.game_id = d.game_id and s.player_id = d.player_id
      where d.game_id = $1 and d.phase = $2`, [gameId, phase]);
   const diedTonight = new Set(died.map(d => d.seat_id));
   const locked = prompts.some(p => p.kind === 'triggered');
-  const impAction = actions.find(a => a.actingAs === 'imp' && a.kind === 'dusk');
+  const impAction = killActionOf(actions);
   const confirmed = await confirmedKill(db, gameId, phase, impAction, snapshot);
 
   const checklist = buildNightChecklist({
@@ -162,7 +164,7 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
     const dusk = prompts.find(p => p.seat_id === step.seatId && p.kind === 'dusk');
     const realPrompt = dusk?.record_as === 'night_action';
     const own = actions.find(a => a.seatId === step.seatId && a.kind === 'dusk');
-    const isImpRow = step.actingAs === 'imp' && night > 1 && realPrompt;
+    const isImpRow = resolvesStep(step.actingAs) && night > 1 && realPrompt;
     let trigger: NightRowCharacter['trigger'] = null;
     if (getCharacter(step.actingAs).wake === 'triggered') {
       const tp = prompts.find(p => p.seat_id === step.seatId && p.kind === 'triggered');
@@ -176,7 +178,7 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
       actingAs: step.actingAs,
       isDrunk: step.isDrunk,
       hints: step.hints,
-      ...standingWhenActed(facts, step, actsAfterDemon(step.actingAs), gone),
+      ...standingWhenActed(facts, step, actsAfterDemon(step.actingAs, demon), gone),
       poisonOverride: overrides[step.seatId] ?? null,
       realPrompt,
       submission: realPrompt ? asSubmission(own) : null,
@@ -268,12 +270,12 @@ export async function reopenPrompt(db: Db, gameId: string, seatId: string, kind:
         [gameId, phase, seat.playerId]);
     }
     if (p.record_as === 'night_action') {
-      const { rows: [a] } = await tx.query<{ outcome: string | null }>(
-        'select outcome from night_actions where game_id = $1 and phase = $2 and player_id = $3', [gameId, phase, seat.playerId]);
+      const { rows: [a] } = await tx.query<{ id: string; outcome: string | null }>(
+        'select id, outcome from night_actions where game_id = $1 and phase = $2 and player_id = $3', [gameId, phase, seat.playerId]);
       if (a?.outcome) {
         // The Imp chooses again: the confirmed kill goes with the old choice.
         await requireKillUnlocked(tx, gameId, phase);
-        await undoKill(tx, gameId, phase);
+        await undoStep(tx, gameId, phase, a.id);
       }
       await tx.query('delete from night_actions where game_id = $1 and phase = $2 and player_id = $3 and character_id_used = $4',
         [gameId, phase, seat.playerId, p.acting_character_id]);
@@ -292,30 +294,6 @@ async function requireKillUnlocked(tx: Db, gameId: string, phase: string): Promi
   if (rows.length) throw new AppError('KILL_LOCKED', 'The kill is locked: a triggered prompt has already been sent');
 }
 
-/** Removes tonight's confirmed kill: the death, any starpass, and the Imp action's outcome. */
-async function undoKill(tx: Db, gameId: string, phase: string): Promise<void> {
-  const { rows: oldDeaths } = await tx.query<{ id: string; player_id: string }>(
-    `select id, player_id from deaths where game_id = $1 and phase = $2 and cause in ${KILL_DEATHS}`, [gameId, phase]);
-  for (const d of oldDeaths) {
-    await tx.query(
-      'update seats set is_alive = true, died_in_phase = null, death_cause = null where game_id = $1 and player_id = $2',
-      [gameId, d.player_id]);
-    await tx.query('delete from deaths where id = $1', [d.id]);
-  }
-  const { rows: oldChanges } = await tx.query<{ id: string; player_id: string; from_character_id: string; from_alignment: string }>(
-    `select id, player_id, from_character_id, from_alignment from role_changes where game_id = $1 and phase = $2 and cause = 'starpass'`,
-    [gameId, phase]);
-  for (const c of oldChanges) {
-    await tx.query(
-      'update seats set current_character_id = $3, current_alignment = $4 where game_id = $1 and player_id = $2',
-      [gameId, c.player_id, c.from_character_id, c.from_alignment]);
-    await tx.query('delete from role_changes where id = $1', [c.id]);
-  }
-  await tx.query(
-    `update night_actions set outcome = null, ability_worked = null where game_id = $1 and phase = $2 and character_id_used = 'imp'`,
-    [gameId, phase]);
-}
-
 /**
  * The ST confirms (or changes) the result of the Imp's kill. Any earlier confirmation from
  * tonight is undone first, so changing it never leaves a stray death or role change behind.
@@ -327,7 +305,7 @@ export async function confirmKill(db: Db, gameId: string, input: ConfirmedKill):
     if (nightNumber(phase) < 2) throw new AppError('INVALID_STATE', 'The Imp does not kill on the first night');
     const snapshot = await loadSnapshot(tx, gameId, phase);
     const { actions } = await loadFacts(tx, gameId, phase, snapshot);
-    const impAction = actions.find(a => a.actingAs === 'imp' && a.kind === 'dusk');
+    const impAction = killActionOf(actions);
     if (!impAction) throw new AppError('INVALID_STATE', 'Wait for the Imp to choose');
     await requireKillUnlocked(tx, gameId, phase);
 
@@ -360,7 +338,7 @@ export async function confirmKill(db: Db, gameId: string, input: ConfirmedKill):
     }
 
     // Undo tonight's earlier confirmation first.
-    await undoKill(tx, gameId, phase);
+    await undoStep(tx, gameId, phase, impAction.id);
 
     // Someone the Storyteller marked dead by hand tonight ("Mark dead" on the grimoire) can't die
     // again here: that would leave two deaths for one player. (Checked after the undo above, so
@@ -370,31 +348,18 @@ export async function confirmKill(db: Db, gameId: string, input: ConfirmedKill):
       if (now && !now.is_alive) bad('That player is already marked dead. Undo that death first, then confirm the kill.');
     }
 
-    // Apply the new one.
-    await tx.query(
-      `update night_actions set outcome = $4, ability_worked = $5
-       where game_id = $1 and phase = $2 and player_id = $3 and character_id_used = 'imp'`,
-      [gameId, phase, imp.playerId, outcome, outcome !== 'poisoned_no_effect'],
-    );
-    if (diedSeatId) {
-      const died = seatIn(snapshot, diedSeatId);
-      const cause = starpass ? 'starpass_self_kill' : 'demon_kill';
-      await tx.query(
-        'insert into deaths (game_id, phase, player_id, cause, caused_by_player_id) values ($1, $2, $3, $4, $5)',
-        [gameId, phase, died.playerId, cause, imp.playerId]);
-      await tx.query(
-        'update seats set is_alive = false, died_in_phase = $2, death_cause = $3 where id = $1',
-        [died.seatId, phase, cause]);
-    }
-    if (starpass && newImpSeatId) {
-      const { rows: [m] } = await tx.query<{ player_id: string; current_character_id: string; current_alignment: string }>(
-        'select player_id, current_character_id, current_alignment from seats where id = $1', [newImpSeatId]);
-      await tx.query(
-        `insert into role_changes (game_id, phase, player_id, from_character_id, to_character_id, from_alignment, to_alignment, cause)
-         values ($1, $2, $3, $4, 'imp', $5, 'evil', 'starpass')`,
-        [gameId, phase, m.player_id, m.current_character_id, m.current_alignment]);
-      await tx.query(`update seats set current_character_id = 'imp', current_alignment = 'evil' where id = $1`, [newImpSeatId]);
-    }
+    // Apply the new one: a step whose rows carry this action and the Demon as their source.
+    const demon = impAction.actingAs;
+    await applyResolution(tx, gameId, phase, impAction.id, {
+      outcome,
+      deaths: diedSeatId
+        ? [{ seatId: seatIn(snapshot, diedSeatId).seatId, cause: starpass ? 'starpass_self_kill' : 'demon_kill', sourceCharacterId: demon, sourceSeatId: imp.seatId }]
+        : [],
+      effects: [],
+      roleChanges: starpass && newImpSeatId ? [{ seatId: newImpSeatId, toCharacterId: demon, toAlignment: 'evil' }] : [],
+      revivals: [],
+      choices: [],
+    });
     await logEvent(tx, { gameId, phase, actor: 'st', type: 'kill_confirmed', payload: { outcome, diedSeatId, newImpSeatId } });
     return { ring: [game.st_channel_key] };
   });

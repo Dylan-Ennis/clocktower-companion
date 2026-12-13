@@ -4,6 +4,8 @@
  * health.ts it never imports the registry (the registry imports the modules), so the registry
  * hands it the hook lookup instead.
  */
+import { getCharacter } from '@/lib/characters';
+import { isHealthy } from './health';
 import type { CharacterModule, NightState, PlannedDeath, SeatState } from './types';
 
 type DeathHooks = Pick<CharacterModule, 'preventsDeath' | 'onDemonDeath'>;
@@ -53,4 +55,18 @@ export function deathRedirectAllowed(death: PlannedDeath, state: NightState): bo
 /** Whether this seat takes over as the Demon when the Demon dies (the Scarlet Woman). */
 export function takesOverFromDemon(seat: SeatState, aliveBeforeDeath: number, healthy: boolean): boolean {
   return !!hooks(seat.characterId)?.onDemonDeath?.(seat, aliveBeforeDeath, healthy);
+}
+
+/**
+ * Who becomes the Demon when this Demon kills themself: a living Minion whose ability takes over
+ * (the Scarlet Woman, alive, healthy and with 5 or more alive at dusk), otherwise the first living
+ * Minion by seat number. Null when no Minion is alive.
+ */
+export function starpassTo(state: NightState, demonSeatId: string): string | null {
+  const alive = state.seats.filter(s => s.aliveAtDusk);
+  const minions = alive
+    .filter(s => s.seatId !== demonSeatId && getCharacter(s.characterId).team === 'minion')
+    .sort((a, b) => a.seatNumber - b.seatNumber);
+  const takesOver = minions.find(s => takesOverFromDemon(s, alive.length, isHealthy(s, state.effects)));
+  return (takesOver ?? minions[0])?.seatId ?? null;
 }

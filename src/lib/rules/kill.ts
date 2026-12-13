@@ -1,12 +1,12 @@
 /**
- * The Imp's kill, for the Storyteller's night screen. The rules live in the Imp module
- * (`imp.resolve`) and the Soldier, Mayor and Scarlet Woman modules; these functions keep the
- * shapes the server and its tests already use.
+ * The Demon's kill, for the Storyteller's night screen. The rules live in the Demon's module
+ * (its `resolve`) and in the modules that stop, move or take over a death; these functions keep
+ * the shapes the server and its tests already use.
  */
 import { getCharacter } from '@/lib/characters';
+import { starpassTo } from '@/lib/characters/abilities/deaths';
 import { moduleFor } from '@/lib/characters/abilities/registry';
-import { starpassTo } from '@/lib/characters/abilities/tb/imp';
-import type { ActiveEffect, NightState, SeatState } from '@/lib/characters/abilities/types';
+import type { ActiveEffect, CharacterModule, NightState, SeatState } from '@/lib/characters/abilities/types';
 import type { FactSeat, NightFacts } from '@/lib/rules/nightFacts';
 
 export { deathBlockedBy } from '@/lib/characters/abilities/deaths';
@@ -64,14 +64,40 @@ export function starpassCandidate(seats: FactSeat[], impSeatId: string, worked: 
   return starpassTo(stateFrom(seats, id => worked[id] === false), impSeatId);
 }
 
-/** The pre-filled result of the Imp's kill. The ST confirms or changes it. */
+/** The character's module, or null for an id with none. */
+function moduleOrNull(characterId: string): CharacterModule | null {
+  try { return moduleFor(characterId); } catch { return null; }
+}
+
+/** Whether this character is a Demon whose module resolves a kill. */
+function killingDemon(characterId: string): boolean {
+  return getCharacter(characterId).team === 'demon' && !!moduleOrNull(characterId)?.resolve;
+}
+
+/**
+ * The protection on the protected seat, as the module that gave it makes it (so the blocker is
+ * named by its own `sourceCharacterId`). NightFacts keeps only the protected seat, so this asks
+ * each seat whose ability worked what its automatic effect on that seat would be.
+ */
+function protectionOn(seatId: string, seats: FactSeat[], facts: NightFacts, state: NightState): ActiveEffect {
+  for (const s of seats) {
+    if (!facts.worked[s.seatId]) continue;
+    const made = moduleOrNull(s.actingAs)?.resolveAuto?.({ seatId: s.seatId, actingAs: s.actingAs, targetSeatIds: [seatId] }, state) ?? [];
+    const shield = made.find(e => e.effect === 'protected' && e.seatId === seatId);
+    if (shield) return shield;
+  }
+  return { seatId, effect: 'protected', sourceSeatId: null, sourceCharacterId: null, needsLiveSource: false };
+}
+
+/** The pre-filled result of the Demon's kill. The ST confirms or changes it. */
 export function suggestKill(impSeatId: string, targetSeatId: string, seats: FactSeat[], facts: NightFacts): KillSuggestion {
-  // NightFacts keeps only the Monk's target, not who protected it.
-  const shield: ActiveEffect[] = facts.protectedSeatId === null ? [] : [{
-    seatId: facts.protectedSeatId, effect: 'protected', sourceSeatId: null, sourceCharacterId: 'monk', needsLiveSource: false,
-  }];
-  const state = stateFrom(seats, id => !facts.worked[id], shield);
-  const r = moduleFor('imp').resolve!({ seatId: impSeatId, actingAs: 'imp', targetSeatIds: [targetSeatId] }, state);
+  const killer = seats.find(s => s.seatId === impSeatId);
+  const demon = [killer, ...seats].find((s): s is FactSeat => !!s && killingDemon(s.characterId));
+  if (!demon) throw new Error('No Demon in play resolves a kill');
+  const unhealthy = (id: string) => !facts.worked[id];
+  const shield = facts.protectedSeatId === null ? [] : [protectionOn(facts.protectedSeatId, seats, facts, stateFrom(seats, unhealthy))];
+  const state = stateFrom(seats, unhealthy, shield);
+  const r = moduleFor(demon.characterId).resolve!({ seatId: impSeatId, actingAs: demon.characterId, targetSeatIds: [targetSeatId] }, state);
   return {
     outcome: r.outcome as KillOutcome,
     diedSeatId: r.deaths[0]?.seatId ?? null,

@@ -1,27 +1,12 @@
-import { getCharacter } from '@/lib/characters';
-import { deathBlockedBy, deathRedirectAllowed, takesOverFromDemon } from '../deaths';
+import { deathBlockedBy, deathRedirectAllowed, starpassTo } from '../deaths';
 import { isHealthy } from '../health';
-import type { CharacterModule, NightState, PlannedDeath, Resolution } from '../types';
+import type { CharacterModule, PlannedDeath, Resolution } from '../types';
 
 /** Outcomes the night_outcome type names after a character; any other blocker is plain 'blocked'. */
 const NAMED_BLOCKS = new Set(['blocked_by_monk', 'blocked_by_soldier']);
 
 const nothing = (outcome: string): Resolution =>
   ({ outcome, deaths: [], effects: [], roleChanges: [], revivals: [], choices: [] });
-
-/**
- * Who becomes the Demon when this Demon kills themself: a living Minion whose ability takes over
- * (the Scarlet Woman, alive, healthy and with 5 or more alive at dusk), otherwise the first living
- * Minion by seat number. Null when no Minion is alive.
- */
-export function starpassTo(state: NightState, demonSeatId: string): string | null {
-  const alive = state.seats.filter(s => s.aliveAtDusk);
-  const minions = alive
-    .filter(s => s.seatId !== demonSeatId && getCharacter(s.characterId).team === 'minion')
-    .sort((a, b) => a.seatNumber - b.seatNumber);
-  const takesOver = minions.find(s => takesOverFromDemon(s, alive.length, isHealthy(s, state.effects)));
-  return (takesOver ?? minions[0])?.seatId ?? null;
-}
 
 export const imp: CharacterModule = {
   id: 'imp',
