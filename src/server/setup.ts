@@ -32,14 +32,14 @@ const showsAnother = (characterId: string) => moduleFor(characterId).showsAs !==
 
 /**
  * The Outsider shift this setup used: the one of the in-play characters' shifts its counts match
- * (in Trouble Brewing the Baron's 2, or 0), else the first they can make.
+ * (in Trouble Brewing the Baron's 2, or 0), else null (unknown: e.g. a 3–4 player game's free mix).
  */
-function outsiderShiftOf(playerCount: number, characterIds: string[], counts: Record<'townsfolk' | 'outsider' | 'minion' | 'demon', number>): number {
+function outsiderShiftOf(playerCount: number, characterIds: string[], counts: Record<'townsfolk' | 'outsider' | 'minion' | 'demon', number>): number | null {
   const shifts = outsiderShiftsFor(characterIds);
   return shifts.find(s => {
     const want = distributionFor(playerCount, { outsiderShift: s });
     return want.townsfolk === counts.townsfolk && want.outsider === counts.outsider;
-  }) ?? shifts[0];
+  }) ?? null;
 }
 
 /**

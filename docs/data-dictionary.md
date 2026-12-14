@@ -75,7 +75,7 @@ One row per player per finished game, already joined. Enough for most win-rate q
 | `red_herring_player_id` | The Fortune Teller's red herring |
 | `drunk_shown_character_id` | The Townsfolk the Drunk thinks they are |
 | `baron_in_play` | True if the Baron was dealt |
-| `outsider_shift` | How many Outsiders the setup moved: 2 when the Baron was dealt, otherwise 0. Empty if not recorded |
+| `outsider_shift` | How many Outsiders the setup actually moved (in Trouble Brewing 2 with the Baron, otherwise 0); empty when unknown (older games of 3–4 players, or games with no shift that fits) |
 
 ### `seats.csv`: one row per player per game
 
@@ -119,7 +119,7 @@ Every seat gets one prompt at dusk, so nobody can tell who really woke.
 | `target_1_id`, `target_2_id` | Who they chose |
 | `was_poisoned`, `was_drunk` | Whether the app counted them as poisoned or drunk that night (see caveat 3) |
 | `ability_worked` | Whether the ability had its effect |
-| `blocked_by_character_id` | The character whose ability stopped this one, if one did |
+| `blocked_by_character_id` | The character whose ability stopped this one. Not written yet: Trouble Brewing rows carry the blocker in `outcome` (`blocked_by_monk` / `blocked_by_soldier`), and this column is empty for them |
 | `outcome` | For the Demon's kill: `kill_succeeded`, `blocked_by_monk`, `blocked_by_soldier`, `mayor_redirect`, `poisoned_no_effect`, and for more scripts `blocked` (another ability stopped it), `exorcised` (the Exorcist stopped it) and `no_action` (the character did nothing that night); otherwise `recorded` or `not_triggered` |
 
 ### `suspicion_picks.csv`: who players suspected
@@ -131,7 +131,7 @@ improve over a game. Covers only players without a night action that night.
 ### `status_effects.csv`
 
 `player_id` had `effect` (`poisoned`, `protected`, `drunk`, `master`, `red_herring`; for more scripts also `safe`, `appears_dead`, `grandchild`, `used`, `exorcised`) in `phase`,
-caused by `source_player_id`. `source_character_id` is the character whose ability caused it, `ends_phase` the phase it wore off (empty if it did not end on a set phase), and `step_action_id` the confirmed night step that wrote the row.
+caused by `source_player_id`. `source_character_id` is the character whose ability caused it (filled in for older games too: `poisoner`, `monk` and `butler` for a `poisoned`, `protected` or `master` row that names its `source_player_id`; empty when no character caused it, e.g. the Storyteller's own poisoning), `ends_phase` the phase it wore off (empty if it did not end on a set phase), and `step_action_id` the confirmed night step that wrote the row.
 
 ### `info_given.csv`: everything a phone was told
 
@@ -149,20 +149,20 @@ caused by `source_player_id`. `source_character_id` is the character whose abili
 
 `player_id` changed from `from_character_id` to `to_character_id` in `phase`; `cause` is
 `starpass`, `scarlet_woman`, `other` or, for more scripts, `ability` (a character's own ability changed them).
-`source_character_id` is the character whose ability caused the change, and `step_action_id` the confirmed night step that wrote the row.
+`source_character_id` is the character whose ability caused the change (filled in for older games too: `imp` for a `starpass`, `scarletwoman` for `scarlet_woman`; empty for `other`), and `step_action_id` the confirmed night step that wrote the row.
 
 ### `deaths.csv`
 
 `player_id` died in `phase` of `cause` (`demon_kill`, `execution`, `slayer_shot`,
 `starpass_self_kill`, `virgin_trigger`, `other`, or for more scripts `ability`); `caused_by_player_id` where known.
-`source_character_id` is the character whose ability killed them (`imp`, `slayer`, `virgin`; filled in for older games too), and `step_action_id` the confirmed night step that wrote the row.
+`source_character_id` is the character whose ability killed them (`imp`, `slayer`, `virgin`; filled in for older games too). It is empty for an execution or `other`, and for a Demon kill saved by day when there was not exactly one living Demon. `step_action_id` is the confirmed night step that wrote the row.
 
 ### `game_characters.csv`: which characters were in each game's pool
 
 | Column | Meaning |
 |---|---|
 | `game_id`, `character_id` | The game and one character of its script |
-| `in_pool` | True if the character was in the game's pool, false if left out, empty if not decided (older games: every character of the script) |
+| `in_pool` | True if the character was in the game's pool, false if left out; empty when no character was left out of the pool (and for older games) |
 
 ### `revivals.csv`: players brought back to life
 

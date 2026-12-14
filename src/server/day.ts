@@ -339,10 +339,13 @@ export async function setGhostVote(db: Db, gameId: string, seatId: string, used:
 
 // ---------------------------------------------------------------- deaths by day
 
-async function killSeat(tx: Db, gameId: string, phase: string, seat: DaySeatRow, cause: string, causedByPlayerId: string | null): Promise<void> {
+/** `sourceCharacterId`: the character whose ability caused the death (null for an execution or the ST's call). */
+async function killSeat(
+  tx: Db, gameId: string, phase: string, seat: DaySeatRow, cause: string, causedByPlayerId: string | null, sourceCharacterId: string | null,
+): Promise<void> {
   await tx.query(
-    'insert into deaths (game_id, phase, player_id, cause, caused_by_player_id) values ($1, $2, $3, $4, $5)',
-    [gameId, phase, seat.playerId, cause, causedByPlayerId]);
+    'insert into deaths (game_id, phase, player_id, cause, caused_by_player_id, source_character_id) values ($1, $2, $3, $4, $5, $6)',
+    [gameId, phase, seat.playerId, cause, causedByPlayerId, sourceCharacterId]);
   await tx.query('update seats set is_alive = false, died_in_phase = $2, death_cause = $3 where id = $1', [seat.seatId, phase, cause]);
 }
 
@@ -374,7 +377,7 @@ export async function execute(db: Db, gameId: string, nominationId: string, opts
     await tx.query('update nominations set executed = true where id = $1', [n.id]);
     if (nominee.alive) {
       const aliveBefore = seats.filter(s => s.alive).length;
-      await killSeat(tx, gameId, phase, nominee, 'execution', null);
+      await killSeat(tx, gameId, phase, nominee, 'execution', null, null);
       if (opts.scarletWomanTakesOver) await scarletWomanTakeover(tx, gameId, phase, seats, nominee, aliveBefore);
     } else if (opts.scarletWomanTakesOver) {
       throw new AppError('BAD_REQUEST', 'A dead player cannot die again');
@@ -405,7 +408,8 @@ export async function recordSlayerShot(
       [gameId, phase, shooter.playerId, target.playerId, input.hit ? 'slayer_hit' : 'slayer_miss', shotId]);
     if (input.hit && target.alive) {
       const aliveBefore = seats.filter(s => s.alive).length;
-      await killSeat(tx, gameId, phase, target, 'slayer_shot', shooter.playerId);
+      // Credited to the day shot that was taken: the shooter's own character when it has one.
+      await killSeat(tx, gameId, phase, target, 'slayer_shot', shooter.playerId, shotId);
       if (input.scarletWomanTakesOver) await scarletWomanTakeover(tx, gameId, phase, seats, target, aliveBefore);
     } else if (input.scarletWomanTakesOver) {
       throw new AppError('BAD_REQUEST', 'Nobody died, so the Scarlet Woman cannot take over');
@@ -432,7 +436,7 @@ export async function recordVirgin(db: Db, gameId: string, nominationId: string,
     await tx.query(
       `insert into day_abilities (game_id, phase, player_id, character_id, target_id, result) values ($1, $2, $3, $6, $4, $5)`,
       [gameId, phase, virgin.playerId, nominator.playerId, triggered ? 'virgin_triggered' : 'no_effect', virgin.characterId]);
-    if (triggered && nominator.alive) await killSeat(tx, gameId, phase, nominator, 'virgin_trigger', virgin.playerId);
+    if (triggered && nominator.alive) await killSeat(tx, gameId, phase, nominator, 'virgin_trigger', virgin.playerId, virgin.characterId);
     await logEvent(tx, { gameId, phase, actor: 'st', type: 'virgin', payload: { nominationId, triggered } });
     return { ring: everyone(game, seats) };
   });
@@ -489,8 +493,8 @@ export async function markDeath(
     const aliveBefore = seats.filter(s => s.alive).length;
     // Credited to the Demon only when it is clear who that is: exactly one other living Demon.
     const demons = seats.filter(s => s.alive && s.seatId !== seat.seatId && getCharacter(s.characterId).team === 'demon');
-    const killer = opts.demonKill && demons.length === 1 ? demons[0].playerId : null;
-    await killSeat(tx, gameId, game.current_phase, seat, opts.demonKill ? 'demon_kill' : 'other', killer);
+    const killer = opts.demonKill && demons.length === 1 ? demons[0] : null;
+    await killSeat(tx, gameId, game.current_phase, seat, opts.demonKill ? 'demon_kill' : 'other', killer?.playerId ?? null, killer?.characterId ?? null);
     if (opts.scarletWomanTakesOver) await scarletWomanTakeover(tx, gameId, game.current_phase, seats, seat, aliveBefore);
     await logEvent(tx, { gameId, phase: game.current_phase, actor: 'st', type: 'death', payload: { seatId, ...(opts.demonKill ? { demonKill: true } : {}) } });
     return { ring: everyone(game, seats) };
