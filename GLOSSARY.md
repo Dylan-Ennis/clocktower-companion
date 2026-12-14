@@ -43,3 +43,7 @@ Terms that came up while building this project, one line each.
 - **Script-agnostic:** works for any script rather than knowing one script's characters by name.
 - **Golden master test:** record what the old code does on fixed inputs, then check the rewritten code gives exactly the same results.
 - **Feature flag:** a switch that keeps finished-but-unreleased work hidden in the live app until it is turned on.
+- **Idempotent:** safe to run twice; the second run changes nothing (the back-fill only fills empty cells, so re-running it can't overwrite anything).
+- **Guard test:** a test that checks a rule about the code itself rather than what the app does (no rules or server file may name a character).
+- **Import cycle:** two files that each need the other to load first, so one of them sees the other half-built; the registry hands its lookups to the helper files instead of being imported by them.
+- **Data lineage / source column:** a column that records where a row came from (which character's ability caused this death), so later analysis can group by cause.
