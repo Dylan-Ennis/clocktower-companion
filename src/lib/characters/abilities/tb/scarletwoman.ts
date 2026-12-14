@@ -7,7 +7,6 @@ export const scarletwoman: CharacterModule = {
   /** Becomes the Demon that died, if 5 or more were alive just before, while she is alive and healthy. */
   onDemonDeath(holder, aliveBeforeDeath, healthy, deadDemon) {
     if (!holder.aliveAtDusk || !healthy || aliveBeforeDeath < 5) return null;
-    // Every caller in the app names the Demon that died; without one, Trouble Brewing's only Demon.
-    return { becomesCharacterId: deadDemon?.characterId ?? 'imp' };
+    return { becomesCharacterId: deadDemon.characterId };
   },
 };

@@ -121,11 +121,12 @@ describe('death hooks', () => {
 
   it('the Scarlet Woman takes over with 5 or more alive, if alive and healthy', () => {
     const sw = base.find(s => s.seatId === 'scarletwoman')!;
+    const imp = base.find(s => s.seatId === 'imp')!;
     const hook = moduleFor('scarletwoman').onDemonDeath!;
-    expect(hook(sw, 5, true)).toEqual({ becomesCharacterId: 'imp' });
-    expect(hook(sw, 4, true)).toBeNull();
-    expect(hook(sw, 5, false)).toBeNull();
-    expect(hook({ ...sw, aliveAtDusk: false }, 5, true)).toBeNull();
+    expect(hook(sw, 5, true, imp)).toEqual({ becomesCharacterId: 'imp' });
+    expect(hook(sw, 4, true, imp)).toBeNull();
+    expect(hook(sw, 5, false, imp)).toBeNull();
+    expect(hook({ ...sw, aliveAtDusk: false }, 5, true, imp)).toBeNull();
   });
 });
 

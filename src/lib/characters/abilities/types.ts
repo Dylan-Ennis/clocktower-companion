@@ -59,7 +59,7 @@ export interface CharacterModule {
   resolve?(action: ActionInput, state: NightState): Resolution;         // Imp
   preventsDeath?(death: PlannedDeath, holder: SeatState, state: NightState): 'prevented' | 'redirect_allowed' | null; // Soldier, Mayor
   info?: InfoHooks;
-  onDemonDeath?(holder: SeatState, aliveBeforeDeath: number, healthy: boolean, deadDemon?: SeatState): { becomesCharacterId: string } | null; // Scarlet Woman
+  onDemonDeath?(holder: SeatState, aliveBeforeDeath: number, healthy: boolean, deadDemon: SeatState): { becomesCharacterId: string } | null; // Scarlet Woman
   onNominated?(holder: SeatState, nominator: SeatState, healthy: boolean, nominatedBefore: boolean): { nominatorExecuted: boolean; registrationPossible: boolean } | null; // Virgin
   dayShot?(shooter: SeatState, target: SeatState, healthy: boolean, used: boolean): { hit: boolean; registrationPossible: boolean }; // Slayer
   loseIfExecuted?: boolean;              // Saint
