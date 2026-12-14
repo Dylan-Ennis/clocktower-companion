@@ -5,11 +5,11 @@ import { charactersForScript, scriptsList } from '@/lib/characters';
 /**
  * The rules and server code must know no character by name: each character's behaviour lives in
  * its own module under src/lib/characters/abilities. This reads every non-test .ts file in
- * src/lib/rules and src/server and fails on any quoted id of a character from a loaded script.
- * UI files are out of scope for release 1.
+ * src/lib/rules, src/server and the API routes (src/app/api) and fails on any quoted id of a
+ * character from a loaded script. UI files (.tsx) are out of scope for release 1.
  */
 
-const ROOTS = ['src/lib/rules', 'src/server'];
+const ROOTS = ['src/lib/rules', 'src/server', 'src/app/api'];
 
 /** Quoted ids that may stay: the file, a piece of the line that holds the id, and why. */
 const ALLOWED: { file: string; line: string; why: string }[] = [
