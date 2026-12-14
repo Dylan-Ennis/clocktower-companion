@@ -1,4 +1,4 @@
-import { distributionFor, MAX_PLAYERS, MIN_PLAYERS, OFFICIAL_MIN_PLAYERS } from '@/lib/rules/setup';
+import { distributionFor, MAX_PLAYERS, MIN_PLAYERS, OFFICIAL_MIN_PLAYERS, outsiderShiftsFor } from '@/lib/rules/setup';
 
 const table: Record<number, [number, number, number, number]> = {
   5: [3, 0, 1, 1], 6: [3, 1, 1, 1], 7: [5, 0, 1, 1], 8: [5, 1, 1, 1], 9: [5, 2, 1, 1], 10: [7, 0, 2, 1],
@@ -21,5 +21,18 @@ describe('distributionFor', () => {
     expect(distributionFor(3)).toEqual({ townsfolk: 2, outsider: 0, minion: 0, demon: 1 });
     expect(distributionFor(4)).toEqual({ townsfolk: 3, outsider: 0, minion: 0, demon: 1 });
     expect([MIN_PLAYERS, OFFICIAL_MIN_PLAYERS, MAX_PLAYERS]).toEqual([3, 5, 15]);
+  });
+});
+
+describe('outsider shifts come from the character modules', () => {
+  it('an Outsider shift of 2 is the Baron\'s counts', () => {
+    expect(distributionFor(7, { outsiderShift: 2 })).toEqual(distributionFor(7, { baronInPlay: true }));
+  });
+  it('a shift of 0 in a small game still gives Townsfolk and one Demon', () => {
+    expect(distributionFor(3, { outsiderShift: 0 })).toEqual({ townsfolk: 2, outsider: 0, minion: 0, demon: 1 });
+  });
+  it('outsiderShiftsFor sums the in-play modules\' shifts', () => {
+    expect(outsiderShiftsFor(['baron', 'imp'])).toEqual([2]);
+    expect(outsiderShiftsFor(['imp'])).toEqual([0]);
   });
 });

@@ -1,4 +1,6 @@
 import { getCharacter, getScript, type Character, type SpecialStepKind, type Trigger } from '@/lib/characters';
+import { moduleFor } from '@/lib/characters/abilities/registry';
+import type { SeatState, WakeContext } from '@/lib/characters/abilities/types';
 
 export interface NightSeat {
   seatId: string;
@@ -30,14 +32,23 @@ export type ChecklistStep =
       hints: string[];
     };
 
+/** Whether this seat's character believes they are another one (the Drunk). */
+const showsAnother = (seat: NightSeat) => moduleFor(seat.characterId).showsAs !== undefined;
+
 /** The character whose ability a seat uses at night (the Drunk uses their shown Townsfolk). */
 export function actingCharacterFor(seat: NightSeat): Character {
-  if (seat.characterId === 'drunk') {
-    if (!seat.drunkShownCharacterId) throw new Error(`Drunk seat ${seat.seatId} needs a shown character`);
+  if (showsAnother(seat)) {
+    if (!seat.drunkShownCharacterId) throw new Error(`${getCharacter(seat.characterId).name} seat ${seat.seatId} needs a shown character`);
     return getCharacter(seat.drunkShownCharacterId);
   }
   return getCharacter(seat.characterId);
 }
+
+/** The seat as the character modules read it (seat order stands in for the seat number; alignment is the character's own). */
+const asSeat = (seat: NightSeat, index: number): SeatState => ({
+  seatId: seat.seatId, seatNumber: index + 1, characterId: seat.characterId, shownCharacterId: seat.drunkShownCharacterId,
+  alignment: getCharacter(seat.characterId).defaultAlignment, aliveAtDusk: seat.aliveAtDusk,
+});
 
 /** The ST's checklist for one night, in official night order. */
 export function buildNightChecklist(ctx: NightContext): ChecklistStep[] {
@@ -58,28 +69,27 @@ export function buildNightChecklist(ctx: NightContext): ChecklistStep[] {
     seatId: seat.seatId,
     characterId: seat.characterId,
     actingAs: acting.id,
-    isDrunk: seat.characterId === 'drunk',
+    isDrunk: showsAnother(seat),
     trigger: acting.trigger,
     // The Drunk's row also reminds the ST that their ability never works.
-    hints: seat.characterId === 'drunk' ? [...acting.hints, ...getCharacter('drunk').hints] : acting.hints,
+    hints: showsAnother(seat) ? [...acting.hints, ...getCharacter(seat.characterId).hints] : acting.hints,
   });
+  /** Whether this character wakes for this seat tonight: it has a night order, and its module's `wakes` (if any) agrees. */
+  const wakes = (c: Character, wake: WakeContext) => orderOf(c) !== null && (moduleFor(c.id).wakes?.(wake) ?? true);
+  // A character that can make someone the Demon by day (the Scarlet Woman) wakes them that night under its own name.
+  const takesOver = firstNight ? [] : script.characterIds.map(getCharacter).filter(c => moduleFor(c.id).onDemonDeath);
 
-  for (const seat of ctx.seats) {
-    if (!seat.aliveAtDusk) continue;
+  ctx.seats.forEach((seat, index) => {
+    if (!seat.aliveAtDusk) return;
     const acting = actingCharacterFor(seat);
-
-    if (!firstNight && seat.seatId === ctx.becameDemonTodaySeatId) {
-      const scarletWoman = getCharacter('scarletwoman');
-      entries.push({ order: scarletWoman.otherNightOrder!, step: characterStep(seat, scarletWoman) });
+    const wake: WakeContext = {
+      night: ctx.night, seat: asSeat(seat, index), executedToday: ctx.executedToday, becameDemonTodaySeatId: ctx.becameDemonTodaySeatId,
+    };
+    if (seat.seatId === ctx.becameDemonTodaySeatId) {
+      for (const c of takesOver) if (c.id !== acting.id && wakes(c, wake)) entries.push({ order: orderOf(c)!, step: characterStep(seat, c) });
     }
-
-    const order = orderOf(acting);
-    if (order === null) continue;
-    // The Scarlet Woman only wakes on the night she became the Demon (handled above).
-    if (acting.id === 'scarletwoman') continue;
-    if (acting.id === 'undertaker' && !ctx.executedToday) continue;
-    entries.push({ order, step: characterStep(seat, acting) });
-  }
+    if (wakes(acting, wake)) entries.push({ order: orderOf(acting)!, step: characterStep(seat, acting) });
+  });
 
   // Array.prototype.sort is stable, so equal orders keep seat order.
   return entries.sort((a, b) => a.order - b.order).map(e => e.step);

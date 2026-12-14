@@ -1,6 +1,6 @@
 import { charactersForScript } from '@/lib/characters';
-import { poolFits, tickedByKind } from '@/lib/rules/pool';
-import { distributionFor } from '@/lib/rules/setup';
+import { fittingShift, fittingShifters, isShifter, othersFit, poolFits, tickedByKind } from '@/lib/rules/pool';
+import { distributionFor, outsiderShiftsFor } from '@/lib/rules/setup';
 
 /** Small deterministic PRNG (mulberry32) for reproducible draws in tests. */
 export function seededRng(seed: number): () => number {
@@ -23,11 +23,16 @@ function shuffle<T>(items: T[], rng: () => number): T[] {
   return out;
 }
 
+/** One item, at random; no draw from the generator when there is only one. */
+function pick<T>(items: readonly T[], rng: () => number): T {
+  return items.length === 1 ? items[0] : items[Math.floor(rng() * items.length)];
+}
+
 /**
  * "Draw from the bag": a random legal set of characters for the player count. The ST can override
- * any of it. With a `pool` (the characters the ST ticked), only those are drawn; the Baron is left
- * out, or put in, when the pool only fits one way. Throws when the pool can't fill the game
- * (poolShortfall says why).
+ * any of it. With a `pool` (the characters the ST ticked), only those are drawn; a Minion that
+ * changes the Outsider count (the Baron) is left out, or put in, when the pool only fits one way.
+ * Throws when the pool can't fill the game (poolShortfall says why).
  */
 export function drawBag(scriptId: string, playerCount: number, rng: () => number, pool?: readonly string[]): string[] {
   const characters = charactersForScript(scriptId);
@@ -39,15 +44,26 @@ export function drawBag(scriptId: string, playerCount: number, rng: () => number
   const demons = take('demon', base.demon);
   let minions = take('minion', base.minion);
   if (pool) {
-    const withBaron = poolFits(characters, playerCount, ticked, true);
+    const withShifter = poolFits(characters, playerCount, ticked, true);
     const without = poolFits(characters, playerCount, ticked, false);
-    if (!withBaron && !without) throw new RangeError('The chosen characters cannot fill this game');
-    const others = have.minion.filter(m => m !== 'baron');
-    if (minions.includes('baron') && !withBaron) minions = shuffle(others, rng).slice(0, base.minion);
-    else if (!minions.includes('baron') && !without) minions = ['baron', ...shuffle(others, rng).slice(0, base.minion - 1)];
+    if (!withShifter && !without) throw new RangeError('The chosen characters cannot fill this game');
+    const others = have.minion.filter(m => !isShifter(m));
+    const drawnShifters = minions.filter(isShifter);
+    // The drawn Minions fit when they hold no shifter and the pool fits without one, or hold one shifter the pool fits with.
+    const fits = drawnShifters.length === 0 ? without
+      : drawnShifters.length === 1 && fittingShift(have, playerCount, drawnShifters[0]) !== null;
+    if (!fits && without) minions = shuffle(others, rng).slice(0, base.minion);
+    else if (!fits) minions = [pick(fittingShifters(characters, playerCount, ticked), rng), ...shuffle(others, rng).slice(0, base.minion - 1)];
   }
-  const counts = distributionFor(playerCount, { baronInPlay: minions.includes('baron') });
+  const counts = distributionFor(playerCount, { outsiderShift: pick(shiftsThatFit(minions, have, playerCount), rng) });
   const outsiders = take('outsider', counts.outsider);
   const townsfolk = take('townsfolk', counts.townsfolk);
   return shuffle([...demons, ...minions, ...outsiders, ...townsfolk], rng);
+}
+
+/** The Outsider shifts these Minions can make that the ticked characters can fill (all of them, if none can). */
+function shiftsThatFit(minions: readonly string[], have: ReturnType<typeof tickedByKind>, playerCount: number): number[] {
+  const all = outsiderShiftsFor(minions);
+  const fit = all.filter(s => othersFit(have, distributionFor(playerCount, { outsiderShift: s })));
+  return fit.length > 0 ? fit : all;
 }

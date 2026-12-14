@@ -280,6 +280,8 @@ function SetupPanel({ view, act }: { view: StView; act: (fn: () => Promise<unkno
           drunkShownCharacterId: inPlay.has('drunk') ? drunkShown || null : null,
           bluffs: bluffs.filter(Boolean),
           redHerringSeatId: redHerring || null,
+          // The ticked characters, as the draw used them; none while the whole script is ticked.
+          pool: pool.narrowed ? pool.ticked : null,
         },
       });
       if (!(await confirm('Start the game? Every phone will show "Tap to reveal" for its role.', 'Start'))) return;

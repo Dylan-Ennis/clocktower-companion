@@ -4,6 +4,7 @@ import { createGame, joinGame, listSeats } from '@/server/games';
 import { saveSetup, startGame, resendRole } from '@/server/setup';
 import type { SetupInput } from '@/lib/rules/validateSetup';
 import type { Db } from '@/server/db';
+import { charactersForScript } from '@/lib/characters';
 
 let db: Db;
 let gameId: string;
@@ -99,5 +100,35 @@ describe('red herring without a Fortune Teller', () => {
     await saveSetup(db, gameId, { ...noFt, redHerringSeatId: seatIds[6] });
     const { rows: [gs] } = await db.query<{ red_herring_player_id: string | null }>('select red_herring_player_id from game_setup');
     expect(gs.red_herring_player_id).toBeNull();
+  });
+});
+
+describe('the pool and the Outsider shift', () => {
+  it('a pool writes one game_characters row per character of the script, and the Baron\'s shift', async () => {
+    const pool = ['washerwoman', 'fortuneteller', 'empath', 'monk', 'chef', 'drunk', 'saint', 'butler', 'baron', 'poisoner', 'imp'];
+    await saveSetup(db, gameId, { ...setupInput(), pool });
+    const { rows } = await db.query<{ character_id: string; in_pool: boolean | null }>(
+      'select character_id, in_pool from game_characters where game_id = $1 order by character_id', [gameId]);
+    const all = charactersForScript('trouble-brewing').map(c => c.id);
+    expect(rows.map(r => r.character_id)).toEqual([...all].sort());
+    for (const r of rows) expect(r.in_pool).toBe(pool.includes(r.character_id));
+    const { rows: [gs] } = await db.query<{ outsider_shift: number | null }>('select outsider_shift from game_setup');
+    expect(gs.outsider_shift).toBe(2);
+  });
+  it('without a pool the rows say nothing about it, and saving again updates them', async () => {
+    await saveSetup(db, gameId, { ...setupInput(), pool: ['imp'] });
+    await saveSetup(db, gameId, setupInput());
+    const { rows } = await db.query<{ in_pool: boolean | null }>('select in_pool from game_characters where game_id = $1', [gameId]);
+    expect(rows).toHaveLength(charactersForScript('trouble-brewing').length);
+    expect(rows.every(r => r.in_pool === null)).toBe(true);
+  });
+  it('no Baron: an Outsider shift of 0', async () => {
+    const noBaron = setupInput();
+    // 7 players without the Baron: 5 Townsfolk, 0 Outsiders, 1 Minion, 1 Demon.
+    noBaron.assignments = ['washerwoman', 'fortuneteller', 'empath', 'monk', 'investigator', 'poisoner', 'imp']
+      .map((characterId, i) => ({ seatId: seatIds[i], characterId }));
+    await saveSetup(db, gameId, { ...noBaron, drunkShownCharacterId: null });
+    const { rows: [gs] } = await db.query<{ outsider_shift: number | null; baron_in_play: boolean }>('select outsider_shift, baron_in_play from game_setup');
+    expect(gs).toEqual({ outsider_shift: 0, baron_in_play: false });
   });
 });
