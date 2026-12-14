@@ -160,6 +160,45 @@ describe('export across scripts (Task 11)', () => {
   });
 });
 
+describe('an old game exports as before (Review Focus 2)', () => {
+  it('player_games.csv shows an old-shaped game, and game_characters.csv has no rows for it', async () => {
+    const db = await createTestDb();
+    const { groupId } = await createGroup(db, 'Old group');
+    const one = async (sql: string, p: unknown[]) => (await db.query<{ id: string }>(sql, p)).rows[0].id;
+    const st = await one(`insert into players (group_id, display_name, name_key) values ($1, 'ST', 'st') returning id`, [groupId]);
+    const ids: string[] = [];
+    for (let i = 1; i <= 5; i++) ids.push(await one(`insert into players (group_id, display_name, name_key) values ($1, $2, $3) returning id`, [groupId, `O${i}`, `o${i}`]));
+    // Only the columns the old code wrote: every new column stays null.
+    const gameId = await one(
+      `insert into games (group_id, room_code, st_code_hash, script_id, player_count, storyteller_player_id, status, winning_team, win_reason, final_day, is_practice, ended_at)
+       values ($1, 'OLDG', 'h', 'trouble-brewing', 5, $2, 'ended', 'good', 'demon_executed', 3, false, now()) returning id`, [groupId, st]);
+    const dealt = ['chef', 'empath', 'monk', 'poisoner', 'imp'];
+    const sides = ['good', 'good', 'good', 'evil', 'evil'];
+    for (let i = 0; i < 5; i++) {
+      await db.query(
+        `insert into seats (game_id, player_id, seat_number, seat_token_hash, channel_key, starting_character_id, starting_alignment, final_character_id, final_alignment, survived)
+         values ($1, $2, $3, $4, $5, $6, $7, $6, $7, true)`,
+        [gameId, ids[i], i + 1, `th${i}`, `ck${i}`, dealt[i], sides[i]]);
+    }
+
+    const files = await exportGroup(db, groupId);
+    const [header, ...rows] = files['player_games.csv'].trimEnd().split('\r\n').map(l => l.split(','));
+    const cell = (r: string[], c: string) => r[header.indexOf(c)];
+    expect(rows).toHaveLength(5);
+    expect(rows.map(r => [cell(r, 'seat_number'), cell(r, 'starting_character'), cell(r, 'starting_team'), cell(r, 'final_alignment'), cell(r, 'won'), cell(r, 'survived')])).toEqual([
+      ['1', 'Chef', 'townsfolk', 'good', 'true', 'true'],
+      ['2', 'Empath', 'townsfolk', 'good', 'true', 'true'],
+      ['3', 'Monk', 'townsfolk', 'good', 'true', 'true'],
+      ['4', 'Poisoner', 'minion', 'evil', 'false', 'true'],
+      ['5', 'Imp', 'demon', 'evil', 'false', 'true'],
+    ]);
+    expect(rows.every(r => cell(r, 'script') === 'Trouble Brewing' && cell(r, 'game_number') === '1' && cell(r, 'player_count') === '5')).toBe(true);
+    expect(rows.map(r => cell(r, 'starting_edition'))).toEqual(['tb', 'tb', 'tb', 'tb', 'tb']);
+    expect(files['game_characters.csv'].trimEnd().split('\r\n')).toHaveLength(1);
+    expect(files['game_characters.csv']).not.toContain(gameId);
+  });
+});
+
 describe('export coverage (review)', () => {
   it('has a file for every table in the database', async () => {
     const db = await createTestDb();
