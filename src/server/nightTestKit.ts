@@ -18,14 +18,19 @@ export interface StartedGame {
 
 export async function startedGame(
   db: Db, characters: string[],
-  opts: { drunkShown?: string; revealRoles?: boolean; groupId?: string; isPractice?: boolean; names?: string[]; playMode?: 'in_person' | 'online' } = {},
+  opts: {
+    drunkShown?: string; revealRoles?: boolean; groupId?: string; isPractice?: boolean; names?: string[]; playMode?: 'in_person' | 'online';
+    /** Default 'trouble-brewing'. */
+    scriptId?: string;
+  } = {},
 ): Promise<StartedGame> {
   const groupId = opts.groupId ?? (await createGroup(db, 'Night group')).groupId;
   // Names already in the group (a second game) are reused as returning players.
   const { rows: known } = await db.query<{ id: string; display_name: string }>('select id, display_name from players where group_id = $1', [groupId]);
   const st = known.find(k => k.display_name === 'ST');
+  const scriptId = opts.scriptId ?? 'trouble-brewing';
   const g = await createGame(db, {
-    groupId, scriptId: 'trouble-brewing', playerCount: characters.length,
+    groupId, scriptId, playerCount: characters.length,
     storyteller: st ? { playerId: st.id } : { newName: 'ST' }, isPractice: opts.isPractice ?? true, playMode: opts.playMode,
   });
   for (let i = 0; i < characters.length; i++) {
@@ -35,7 +40,7 @@ export async function startedGame(
   }
   const before = await listSeats(db, g.gameId);
   const drunkShown = characters.includes('drunk') ? (opts.drunkShown ?? 'monk') : null;
-  const bluffs = charactersForScript('trouble-brewing')
+  const bluffs = charactersForScript(scriptId)
     .filter(c => c.team === 'townsfolk' && !characters.includes(c.id) && c.id !== drunkShown)
     .slice(0, 3)
     .map(c => c.id);

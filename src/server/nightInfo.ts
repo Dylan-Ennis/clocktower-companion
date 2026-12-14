@@ -4,6 +4,7 @@ import {
   checkInfo, infoKindFor, renderInfo, resolveRaven, suggestInfo, validDraft,
   type InfoContext, type InfoDraft, type InfoKind, type RavenPreset,
 } from '@/lib/rules/info';
+import { registers } from '@/lib/rules/infoHelpers';
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
 import { buildNightChecklist } from '@/lib/rules/nightChecklist';
@@ -24,6 +25,14 @@ export interface SentInfo {
 export type SendInput = { draft: InfoDraft; countsAsTrue?: boolean };
 
 const REGISTRATION_NOTE = 'Spy/Recluse registration';
+
+/**
+ * Whether this info answers a triggered wake (the Ravenkeeper's, on dying): the answer is the
+ * Storyteller's preset, shown the moment the player chooses, not info sent at dawn.
+ */
+export function answersOnTrigger(kind: InfoKind | null): boolean {
+  return kind !== null && getCharacter(kind).wake === 'triggered';
+}
 
 /** Everything the info rules need for one receiver tonight, built from the live grimoire. */
 export async function loadInfoContext(tx: Db, gameId: string, phase: string, receiverSeatId: string): Promise<InfoContext> {
@@ -89,7 +98,7 @@ export async function loadInfoGrimoire(tx: Db, gameId: string, phase: string): P
     seats,
     redHerringSeatId: setup?.red_herring_player_id ? (seatOfPlayer.get(setup.red_herring_player_id) ?? null) : null,
     executedSeatId: executed ? (seatOfPlayer.get(executed.player_id) ?? null) : null,
-    poisonedSeatIds: facts ? Object.keys(facts.poisonedBy).filter(id => !(gone && facts.poisonedBy[id] === 'poisoner')) : [],
+    poisonedSeatIds: facts ? Object.keys(facts.poisonedBy).filter(id => !(gone && facts.poisonedBy[id] !== 'storyteller')) : [],
     protectedSeatId: facts?.protectedSeatId ?? null,
     masterSeatId: facts?.masterSeatId ?? null,
     bluffs: setup ? [setup.demon_bluff_1, setup.demon_bluff_2, setup.demon_bluff_3].filter((b): b is string => !!b) : [],
@@ -178,7 +187,7 @@ export async function autoSendInfoAtDawn(tx: Db, gameId: string, phase: string, 
     if (step.kind !== 'character') continue;
     const kind = infoKindFor(step.actingAs);
     const seat = snapshot.find(s => s.seatId === step.seatId);
-    if (!kind || kind === 'ravenkeeper' || !seat || done.has(seat.playerId)) continue;
+    if (!kind || answersOnTrigger(kind) || !seat || done.has(seat.playerId)) continue;
     const ctx = contextFor(seat.seatId);
     const draft = suggestInfo(kind, ctx);
     if (!draft) continue;
@@ -203,7 +212,7 @@ async function diedTonight(tx: Db, gameId: string, phase: string): Promise<Set<s
 export async function dropInfoForTheDeadAtDawn(tx: Db, gameId: string, phase: string, snapshot: SnapshotSeat[]): Promise<void> {
   const dead = await diedTonight(tx, gameId, phase);
   for (const seat of snapshot) {
-    if (!dead.has(seat.playerId) || infoKindFor(seat.actingAs) === 'ravenkeeper') continue;
+    if (!dead.has(seat.playerId) || answersOnTrigger(infoKindFor(seat.actingAs))) continue;
     const { rows } = await tx.query(
       `delete from info_given where game_id = $1 and phase = $2 and player_id = $3 and released_at is null
          and info_type in ('two_players_one_character', 'number', 'character', 'grimoire') returning id`,
@@ -221,7 +230,7 @@ export async function sendInfo(db: Db, gameId: string, seatId: string, input: Se
     const seat = snapshot.find(s => s.seatId === seatId);
     if (!seat) throw new AppError(snapshot.length ? 'NOT_FOUND' : 'INVALID_STATE', snapshot.length ? 'Seat not found' : 'Send the night prompts (Dusk) first');
     const kind = infoKindFor(seat.actingAs);
-    if (!kind || kind === 'ravenkeeper') throw new AppError('INVALID_STATE', 'This player gets no info from you tonight');
+    if (!kind || answersOnTrigger(kind)) throw new AppError('INVALID_STATE', 'This player gets no info from you tonight');
     if (!(await wakesTonight(tx, gameId, phase, snapshot, seatId))) throw new AppError('INVALID_STATE', 'This player does not wake tonight');
     if ((await diedTonight(tx, gameId, phase)).has(seat.playerId)) throw new AppError('INVALID_STATE', 'This player died tonight, so they get no info.');
 
@@ -377,7 +386,7 @@ export async function setRavenPreset(db: Db, gameId: string, seatId: string, pre
     const phase = requireNight(game);
     const snapshot = await loadSnapshot(tx, gameId, phase);
     const seat = snapshot.find(s => s.seatId === seatId);
-    if (!seat || infoKindFor(seat.actingAs) !== 'ravenkeeper') throw new AppError('INVALID_STATE', 'Only the Ravenkeeper has a preset');
+    if (!seat || !answersOnTrigger(infoKindFor(seat.actingAs))) throw new AppError('INVALID_STATE', 'Only the Ravenkeeper has a preset');
     const known = (id: unknown) => {
       if (typeof id !== 'string') return false;
       try { getCharacter(id); return true; } catch { return false; }
@@ -399,19 +408,24 @@ export async function setRavenPreset(db: Db, gameId: string, seatId: string, pre
   });
 }
 
-/** Called inside the Ravenkeeper's submission: their answer, shown on their dawn card. */
-export async function answerRavenkeeper(tx: Db, gameId: string, phase: string, seatId: string, playerId: string, pickSeatId: string): Promise<void> {
+/**
+ * Called inside the Ravenkeeper's submission: their answer, shown on their dawn card.
+ * @param kind the info kind they act as (see answersOnTrigger)
+ */
+export async function answerRavenkeeper(
+  tx: Db, gameId: string, phase: string, seatId: string, playerId: string, pickSeatId: string, kind: InfoKind,
+): Promise<void> {
   const { rows: [dusk] } = await tx.query<{ preset: RavenPreset | null }>(
     `select preset from night_prompts where game_id = $1 and phase = $2 and seat_id = $3 and kind = 'dusk'`, [gameId, phase, seatId]);
   const ctx = await loadInfoContext(tx, gameId, phase, seatId);
   const shown = resolveRaven(dusk?.preset ?? null, pickSeatId, ctx.seats);
   const draft: InfoDraft = { type: 'character', characterId: shown, playerSeatId: pickSeatId };
-  const check = checkInfo('ravenkeeper', draft, ctx);
+  const check = checkInfo(kind, draft, ctx);
   const pick = ctx.seats.find(s => s.seatId === pickSeatId);
-  const registered = !!pick && (pick.characterId === 'spy' || pick.characterId === 'recluse') && shown !== pick.characterId;
+  const registered = !!pick && registers(pick) && shown !== pick.characterId;
   const { rows: [p] } = await tx.query<{ player_id: string }>('select player_id from seats where id = $1', [pickSeatId]);
   await writeInfo(tx, {
-    gameId, phase, playerId, infoType: 'character', text: renderInfo('ravenkeeper', draft, ctx), truth: check.truth,
+    gameId, phase, playerId, infoType: 'character', text: renderInfo(kind, draft, ctx), truth: check.truth,
     note: registered ? REGISTRATION_NOTE : null, shownPlayer1: p?.player_id ?? null, shownPlayer2: null,
     shownCharacter: shown, shownNumber: null, release: false,
   });

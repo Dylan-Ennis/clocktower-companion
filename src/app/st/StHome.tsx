@@ -6,6 +6,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { useBusy } from '@/lib/client/useBusy';
 import { Button, Card, ErrorText, Input, Label, Select, Sigil, Title } from '@/components/ui';
 import { api, ApiError, storage } from '@/lib/client/api';
+import { getScript, playableScriptIds } from '@/lib/characters';
 import { MAX_PLAYERS, MIN_PLAYERS, OFFICIAL_MIN_PLAYERS } from '@/lib/rules/setup';
 
 interface SavedGroup { groupCode: string; name: string }
@@ -209,18 +210,23 @@ function GroupDetails({ group, onLeave }: { group: GroupInfo; onLeave: () => voi
   );
 }
 
+// Scripts not released yet are listed only where NEXT_PUBLIC_ALLOW_UNRELEASED_SCRIPTS is 1 (set at build time).
+const SCRIPT_IDS = playableScriptIds(process.env.NEXT_PUBLIC_ALLOW_UNRELEASED_SCRIPTS === '1');
+
 function NewGame({ group, after, onCreated }: {
   group: GroupInfo; after: After | null; onCreated: (gameId: string, roomCode: string, stCode: string) => void;
 }) {
+  const [scriptId, setScriptId] = useState(SCRIPT_IDS[0] ?? '');
   const [count, setCount] = useState(after?.players ?? 7);
   const [stName, setStName] = useState(() => storage.get<string>(ST_NAME_KEY) ?? '');
   const [players, setPlayers] = useState<PlayerSummary[]>([]);
   const [wantsPractice, setPractice] = useState(false);
   // "New game" keeps the last game's mode unless the Storyteller picks one here.
   const [playMode, setPlayMode] = useState<'in_person' | 'online' | null>(after ? null : 'in_person');
-  // Under 5 players isn't an official game size: the server saves it as practice whatever is sent.
+  // Under 5 players isn't an official game size, nor is a script not released yet: the server saves either as practice whatever is sent.
   const small = count < OFFICIAL_MIN_PLAYERS;
-  const practice = wantsPractice || small;
+  const unreleased = !!scriptId && !getScript(scriptId).playable;
+  const practice = wantsPractice || small || unreleased;
   const [error, setError] = useState('');
   const [busy, setBusy] = useBusy();
 
@@ -237,7 +243,7 @@ function NewGame({ group, after, onCreated }: {
     try {
       const r = await api<{ gameId: string; roomCode: string; stCode: string }>('/api/games', {
         method: 'POST',
-        body: { groupCode: group.groupCode, scriptId: 'trouble-brewing', playerCount: count, isPractice: practice,
+        body: { groupCode: group.groupCode, scriptId, playerCount: count, isPractice: practice,
           storyteller: existing ? { playerId: existing.id } : { newName: stName },
           ...(after ? { previousGameId: after.gameId } : {}), ...(playMode ? { playMode } : {}) },
       });
@@ -258,8 +264,8 @@ function NewGame({ group, after, onCreated }: {
       <form onSubmit={submit} className="flex flex-col gap-4">
         <div>
           <Label htmlFor="script">Script</Label>
-          <Select id="script" value="trouble-brewing" onChange={() => {}}>
-            <option value="trouble-brewing">Trouble Brewing</option>
+          <Select id="script" value={scriptId} onChange={e => setScriptId(e.target.value)}>
+            {SCRIPT_IDS.map(id => <option key={id} value={id}>{getScript(id).name}</option>)}
           </Select>
         </div>
         <div>
@@ -292,10 +298,11 @@ function NewGame({ group, after, onCreated }: {
           {stName.trim() && <p className="mt-1 text-sm text-mist">{existing ? `Using ${existing.displayName} from this group.` : 'A new name will be added to the group.'}</p>}
         </div>
         <label className="flex min-h-12 items-center gap-3 text-lg">
-          <input type="checkbox" checked={practice} disabled={small} onChange={e => setPractice(e.target.checked)} className="h-5 w-5 accent-blood-bright" />
+          <input type="checkbox" checked={practice} disabled={small || unreleased} onChange={e => setPractice(e.target.checked)} className="h-5 w-5 accent-blood-bright" />
           Practice game (left out of stats)
         </label>
         {small && <p className="-mt-3 text-sm text-mist">Under 5 players isn&apos;t an official game size, so it&apos;s saved as practice.</p>}
+        {unreleased && !small && <p className="-mt-3 text-sm text-mist">This script isn&apos;t released yet, so the game is saved as practice.</p>}
         <ErrorText>{error}</ErrorText>
         <Button type="submit" disabled={!stName.trim() || busy}>Create game</Button>
       </form>

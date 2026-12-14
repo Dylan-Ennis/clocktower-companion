@@ -1,3 +1,4 @@
+import { playableScriptIds } from '@/lib/characters';
 import { requireGroupAdmin } from '@/server/auth';
 import { getDb } from '@/server/db';
 import { AppError } from '@/server/errors';
@@ -24,7 +25,10 @@ export async function POST(req: Request) {
     const group = await groupByCode(db, input.groupCode);
     if (!group) throw new AppError('NOT_FOUND', 'No group with that code');
     await requireGroupAdmin(db, req, group.id);
-    if (input.scriptId !== 'trouble-brewing') throw new AppError('BAD_REQUEST', 'Only Trouble Brewing is available for now');
+    // Scripts not released yet can be started only where ALLOW_UNRELEASED_SCRIPTS is 1 (and save as practice).
+    if (!playableScriptIds(process.env.ALLOW_UNRELEASED_SCRIPTS === '1').includes(input.scriptId)) {
+      throw new AppError('BAD_REQUEST', 'That script is not available yet');
+    }
     const g = await createGame(db, { groupId: group.id, scriptId: input.scriptId, playerCount: input.playerCount, storyteller: input.storyteller, isPractice: input.isPractice, previousGameId: input.previousGameId, playMode: input.playMode });
     // stCode is returned once so the ST can open the grimoire on a second device (secret link).
     return setAuthCookie(json({ gameId: g.gameId, roomCode: g.roomCode, stCode: g.stCode }, { status: 201 }), cookieNames.st(g.gameId), g.stCode);

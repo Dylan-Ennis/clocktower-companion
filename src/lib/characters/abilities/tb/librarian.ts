@@ -14,5 +14,13 @@ export const librarian: CharacterModule = {
     }),
     valid: (draft, ctx) => (draft.type === 'number' ? draft.number === 0 : validPair('outsider', draft, ctx)),
     render: (draft, ctx) => renderDraft(draft, ctx, { number: () => 'There are no Outsiders in play.' }),
+    // Only a Drunk acting as the Librarian can be an Outsider here. If they are the only one,
+    // the true answer would point at themselves, so whatever they are shown is false.
+    note: ctx => {
+      const outsiders = ctx.seats.filter(s => teamOf(s) === 'outsider');
+      return outsiders.length > 0 && outsiders.every(s => s.seatId === ctx.receiverSeatId)
+        ? 'The Drunk is the only Outsider: any answer gives them false info.'
+        : null;
+    },
   },
 };

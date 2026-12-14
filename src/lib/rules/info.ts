@@ -74,6 +74,11 @@ export function validDraft(kind: InfoKind, draft: InfoDraft, ctx: InfoContext): 
   return hooksFor(kind)?.valid(draft, ctx) ?? false;
 }
 
+/** A word for the Storyteller when no answer can be the truth, or null. */
+export function infoNote(kind: InfoKind, ctx: InfoContext): string | null {
+  return hooksFor(kind)?.note?.(ctx) ?? null;
+}
+
 /** The exact sentence the player reads. */
 export function renderInfo(kind: InfoKind | 'minion_info' | 'demon_info', draft: InfoDraft, ctx: InfoContext): string {
   if (kind === 'minion_info') {

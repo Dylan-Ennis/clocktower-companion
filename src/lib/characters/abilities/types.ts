@@ -43,6 +43,8 @@ export interface InfoHooks {
   check(draft: InfoDraft, ctx: InfoContext): { truth: 'true' | 'false' | 'n_a'; involvesRegistration: boolean };
   valid(draft: InfoDraft, ctx: InfoContext): boolean;
   render(draft: InfoDraft, ctx: InfoContext): string;
+  /** A word for the Storyteller when no answer can be the truth (default: none). */
+  note?(ctx: InfoContext): string | null;
 }
 
 export interface CharacterModule {

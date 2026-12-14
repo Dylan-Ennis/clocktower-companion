@@ -25,8 +25,11 @@ export interface FactAction {
 }
 
 export interface NightFacts {
-  /** Only poisoned seats appear. */
-  poisonedBy: Record<string, 'poisoner' | 'storyteller'>;
+  /**
+   * Only poisoned seats appear: the character whose ability poisoned the seat, or
+   * 'storyteller' for the Storyteller's own call.
+   */
+  poisonedBy: Record<string, string>;
   /** Every seat: not poisoned and not the Drunk. */
   worked: Record<string, boolean>;
   /** The Monk's target, only if the Monk's ability worked. */
@@ -101,7 +104,7 @@ export function nightFacts(seats: FactSeat[], actions: FactAction[], overrides: 
 
   const poisonedBy: NightFacts['poisonedBy'] = {};
   for (const e of state.effects) {
-    if (e.effect === 'poisoned') poisonedBy[e.seatId] = e.sourceSeatId === null ? 'storyteller' : 'poisoner';
+    if (e.effect === 'poisoned') poisonedBy[e.seatId] = e.sourceSeatId === null ? 'storyteller' : (e.sourceCharacterId ?? 'storyteller');
   }
   const worked: Record<string, boolean> = {};
   for (const s of state.seats) worked[s.seatId] = isHealthy(s, state.effects);
@@ -125,8 +128,9 @@ export function nightFacts(seats: FactSeat[], actions: FactAction[], overrides: 
  */
 export function standingWhenActed(
   facts: NightFacts, seat: { seatId: string; characterId: string }, afterDemon: boolean, poisonerGone: boolean,
-): { poisonedBy: 'poisoner' | 'storyteller' | null; worked: boolean } {
+): { poisonedBy: string | null; worked: boolean } {
   const by = facts.poisonedBy[seat.seatId] ?? null;
-  if (by === 'poisoner' && poisonerGone && afterDemon) return { poisonedBy: null, worked: isHealthy(seat, []) };
+  const byAbility = by !== null && by !== 'storyteller';
+  if (byAbility && poisonerGone && afterDemon) return { poisonedBy: null, worked: isHealthy(seat, []) };
   return { poisonedBy: by, worked: facts.worked[seat.seatId] ?? false };
 }

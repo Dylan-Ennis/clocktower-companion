@@ -1,7 +1,8 @@
 import type { Db } from '@/server/db';
 import { getCharacter, type SpecialStepKind } from '@/lib/characters';
 import { KILL_OUTCOMES, starpassCandidate, suggestKill, type KillOutcome, type KillSuggestion } from '@/lib/rules/kill';
-import { checkInfo, infoKindFor, suggestInfo, type InfoDraft, type InfoKind, type RavenPreset } from '@/lib/rules/info';
+import { moduleFor } from '@/lib/characters/abilities/registry';
+import { checkInfo, infoKindFor, infoNote, suggestInfo, type InfoDraft, type InfoKind, type RavenPreset } from '@/lib/rules/info';
 import { buildNightChecklist } from '@/lib/rules/nightChecklist';
 import { standingWhenActed } from '@/lib/rules/nightFacts';
 import { triggeredPromptFor } from '@/lib/rules/prompts';
@@ -11,7 +12,7 @@ import {
   actsAfterDemon, becameDemonToday, demonInPlay, executedToday, liveSourceGone, loadFacts, loadSnapshot, lockNightGame, nightNumber,
   requireNight, resolvesStep, type LoadedAction, type Rings, type SnapshotSeat,
 } from '@/server/night';
-import { loadInfoGrimoire, sentInfoFor, type SentInfo } from '@/server/nightInfo';
+import { answersOnTrigger, loadInfoGrimoire, sentInfoFor, type SentInfo } from '@/server/nightInfo';
 import { isUuid } from '@/server/sql';
 import { applyResolution, stepResults, undoStep } from '@/server/steps';
 
@@ -26,7 +27,8 @@ export interface NightRowCharacter {
   actingAs: string;
   isDrunk: boolean;
   hints: string[];
-  poisonedBy: 'poisoner' | 'storyteller' | null;
+  /** The character whose ability poisoned this seat, 'storyteller' for the ST's own call, or null. */
+  poisonedBy: string | null;
   poisonOverride: boolean | null;
   worked: boolean;
   /** False when this seat's dusk prompt was the decoy. */
@@ -47,7 +49,9 @@ export interface InfoPanel {
 }
 export interface RavenPanel {
   preset: RavenPreset | null;
+  /** The seat of an evil character that may register as good (the Spy). */
   spySeatId: string | null;
+  /** The seat of a good character that may register as evil (the Recluse). */
   recluseSeatId: string | null;
   answer: { pickSeatId: string; shownCharacterId: string; truth: string } | null;
 }
@@ -137,22 +141,22 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
   const asSubmission = (a: LoadedAction | undefined): Submission | null => (a ? { targetSeatIds: a.targetSeatIds, at: a.submittedAt } : null);
   const sentInfo = await sentInfoFor(db, gameId, phase);
   const allSent = [...sentInfo.values()].flat();
-  const realSeat = (characterId: string) => snapshot.find(s => s.characterId === characterId)?.seatId ?? null;
+  /** The first seat whose real character may register as the given side. */
+  const registersAsSeat = (alignment: 'good' | 'evil') =>
+    snapshot.find(s => moduleFor(s.characterId).registersAs?.alignment === alignment)?.seatId ?? null;
 
   const contextFor = await loadInfoGrimoire(db, gameId, phase);
   const infoPanel = (seatId: string, kind: InfoKind): InfoPanel => {
     const ctx = contextFor(seatId);
     const suggestion = suggestInfo(kind, ctx);
-    const mine = (sentInfo.get(seatId) ?? []).filter(i => (kind === 'spy' ? i.infoType === 'grimoire' : !['minion_info', 'demon_info'].includes(i.infoType)));
+    const seesGrimoire = getCharacter(kind).actionType === 'see_grimoire';
+    const mine = (sentInfo.get(seatId) ?? []).filter(i => (seesGrimoire ? i.infoType === 'grimoire' : !['minion_info', 'demon_info'].includes(i.infoType)));
     return {
       kind,
       suggestion,
       sent: mine[mine.length - 1] ?? null,
       registrationPossible: suggestion ? checkInfo(kind, suggestion, ctx).involvesRegistration : false,
-      note: kind === 'librarian' && ctx.seats.filter(s => getCharacter(s.characterId).team === 'outsider').every(s => s.seatId === seatId && s.characterId === 'drunk')
-        && ctx.seats.some(s => s.seatId === seatId && s.characterId === 'drunk')
-        ? 'The Drunk is the only Outsider: any answer gives them false info.'
-        : null,
+      note: infoNote(kind, ctx),
     };
   };
 
@@ -192,15 +196,15 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
       trigger,
       diedTonight: diedTonight.has(step.seatId),
       // The dead learn nothing: no box to fill in (dawn drops any answer saved before they died).
-      info: infoKind && infoKind !== 'ravenkeeper' && !diedTonight.has(step.seatId) ? infoPanel(step.seatId, infoKind) : null,
-      raven: infoKind === 'ravenkeeper'
+      info: infoKind && !answersOnTrigger(infoKind) && !diedTonight.has(step.seatId) ? infoPanel(step.seatId, infoKind) : null,
+      raven: answersOnTrigger(infoKind)
         ? (() => {
             const answer = (sentInfo.get(step.seatId) ?? []).find(i => i.infoType === 'character');
             const d = answer?.draft;
             return {
               preset: dusk?.preset ?? null,
-              spySeatId: realSeat('spy'),
-              recluseSeatId: realSeat('recluse'),
+              spySeatId: registersAsSeat('good'),
+              recluseSeatId: registersAsSeat('evil'),
               answer: answer && d?.type === 'character'
                 ? { pickSeatId: d.playerSeatId ?? '', shownCharacterId: d.characterId, truth: answer.truth }
                 : null,

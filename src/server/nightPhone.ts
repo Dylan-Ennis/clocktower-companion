@@ -4,7 +4,7 @@ import { logEvent } from '@/server/events';
 import type { SeatRow } from '@/server/games';
 import { infoKindFor } from '@/lib/rules/info';
 import { loadSnapshot, lockNightGame, type Rings } from '@/server/night';
-import { answerRavenkeeper } from '@/server/nightInfo';
+import { answerRavenkeeper, answersOnTrigger } from '@/server/nightInfo';
 import { isUuid } from '@/server/sql';
 
 /**
@@ -100,8 +100,9 @@ export async function submitPrompt(db: Db, seat: SeatRow, input: { promptId: str
         [seat.gameId, p.phase, seat.playerId, p.acting_character_id, t1, t2 ?? null],
       );
       // The one exception to "all info at dawn": the Ravenkeeper's preset answer shows at once.
-      if (p.kind === 'triggered' && infoKindFor(p.acting_character_id) === 'ravenkeeper') {
-        await answerRavenkeeper(tx, seat.gameId, p.phase, seat.id, seat.playerId, targets[0]);
+      const kind = infoKindFor(p.acting_character_id);
+      if (p.kind === 'triggered' && kind && answersOnTrigger(kind)) {
+        await answerRavenkeeper(tx, seat.gameId, p.phase, seat.id, seat.playerId, targets[0], kind);
       }
     } else {
       await tx.query(

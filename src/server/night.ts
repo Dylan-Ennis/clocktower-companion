@@ -367,7 +367,8 @@ export async function dawn(db: Db, gameId: string): Promise<Rings> {
       await tx.query(
         `update night_actions set was_poisoned = $4, was_drunk = $5, ability_worked = coalesce(ability_worked, $6)
          where game_id = $1 and phase = $2 and player_id = $3`,
-        [gameId, phase, seat.playerId, Boolean(stood.poisonedBy), seat.characterId === 'drunk', stood.worked],
+        // was_drunk: the seat's own character never works (the Drunk).
+        [gameId, phase, seat.playerId, Boolean(stood.poisonedBy), !!moduleOrNull(seat.characterId)?.neverWorks, stood.worked],
       );
     }
 

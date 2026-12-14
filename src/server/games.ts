@@ -78,12 +78,13 @@ export async function createGame(
     playMode?: PlayMode;
   },
 ): Promise<{ gameId: string; roomCode: string; stCode: string }> {
-  getScript(input.scriptId); // throws for unknown scripts
+  const script = getScript(input.scriptId); // throws for unknown scripts
   if (!Number.isInteger(input.playerCount) || input.playerCount < MIN_PLAYERS || input.playerCount > MAX_PLAYERS) {
     throw new AppError('BAD_REQUEST', `Player count must be ${MIN_PLAYERS} to ${MAX_PLAYERS}`);
   }
-  // Under 5 players isn't an official game size, so it never counts towards the group's stats.
-  const isPractice = input.isPractice || input.playerCount < OFFICIAL_MIN_PLAYERS;
+  // Under 5 players isn't an official game size, and a script not released yet isn't settled:
+  // neither ever counts towards the group's stats.
+  const isPractice = input.isPractice || input.playerCount < OFFICIAL_MIN_PLAYERS || !script.playable;
   let reuse: string | null = null;
   let playMode: PlayMode = input.playMode ?? 'in_person';
   if (input.previousGameId !== undefined) {

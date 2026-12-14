@@ -1,11 +1,14 @@
 import type { Db } from '@/server/db';
-import { getCharacter } from '@/lib/characters';
+import { charactersForScript, getCharacter } from '@/lib/characters';
 import { moduleFor } from '@/lib/characters/abilities/registry';
 import { demonSuccessor, onTheBlock, virginTrigger, voteThreshold, type DaySeat } from '@/lib/rules/day';
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
 import { lockNightGame, nightNumber, poisonedOnDay, type NightGame, type Rings } from '@/server/night';
 import { isUuid } from '@/server/sql';
+
+/** A nomination of a player whose ability reacts to it (the Virgin): what should happen and what was recorded. */
+export interface VirginView { triggers: boolean; registrationPossible: boolean; recorded: 'virgin_triggered' | 'no_effect' | null }
 
 export interface NominationView {
   id: string;
@@ -18,7 +21,7 @@ export interface NominationView {
   executed: boolean;
   /** Who voted yes, at the full logging level; null at the light level. */
   yesSeatIds: string[] | null;
-  virgin: { triggers: boolean; registrationPossible: boolean; recorded: 'virgin_triggered' | 'no_effect' | null } | null;
+  virgin: VirginView | null;
   /** Online games: where the phone vote on this nomination stands. Null in person. */
   phoneVote: 'not_started' | 'open' | 'closed' | null;
 }
@@ -117,6 +120,15 @@ export async function executionDoneOn(tx: Db, gameId: string, phase: string): Pr
 /** Whether a recorded day ability is a day shot (the Slayer's). */
 const isDayShot = (characterId: string) => !!moduleFor(characterId).dayShot;
 
+/**
+ * The game's characters whose module has this day hook: `dayShot` (the Slayer) or `onNominated`
+ * (the Virgin). Their day_abilities rows are recorded under these character ids.
+ */
+async function dayAbilityIds(tx: Db, gameId: string, hook: 'dayShot' | 'onNominated'): Promise<string[]> {
+  const { rows: [g] } = await tx.query<{ script_id: string }>('select script_id from games where id = $1', [gameId]);
+  return charactersForScript(g.script_id).map(c => c.id).filter(id => !!moduleFor(id)[hook]);
+}
+
 /** Whether a nomination of this player happened before the given one, at any point in the game. */
 async function nominatedBefore(tx: Db, gameId: string, nomineePlayerId: string, nominationId: string): Promise<boolean> {
   const { rows } = await tx.query(
@@ -149,7 +161,7 @@ export async function dayView(db: Db, gameId: string): Promise<DayView | null> {
   for (const n of noms) {
     const nominator = seatByPlayer.get(n.nominator_id)!;
     const nominee = seatByPlayer.get(n.nominee_id)!;
-    let virgin: NominationView['virgin'] = null;
+    let virgin: VirginView | null = null;
     if (moduleFor(nominee.characterId).onNominated) {
       const before = await nominatedBefore(db, gameId, n.nominee_id, n.id);
       const rec = abilities.find(a => a.character_id === nominee.characterId && a.phase === phase && a.player_id === n.nominee_id && a.target_id === n.nominator_id);
@@ -381,12 +393,16 @@ export async function recordSlayerShot(
     const shooter = seatOf(seats, input.shooterSeatId);
     const target = seatOf(seats, input.targetSeatId);
     if (!shooter.alive) throw new AppError('BAD_REQUEST', 'Dead players cannot use abilities');
+    // A recorded shot is the script's day shot, whoever takes it (anyone may claim to be the Slayer).
+    const shotIds = await dayAbilityIds(tx, gameId, 'dayShot');
+    const shotId = shotIds.includes(shooter.characterId) ? shooter.characterId : shotIds[0];
+    if (!shotId) throw new AppError('BAD_REQUEST', 'Nobody in this script has a day shot');
     const { rows: shotBefore } = await tx.query(
-      `select 1 from day_abilities where game_id = $1 and character_id = 'slayer' and player_id = $2`, [gameId, shooter.playerId]);
+      `select 1 from day_abilities where game_id = $1 and character_id = any($3::text[]) and player_id = $2`, [gameId, shooter.playerId, shotIds]);
     if (shotBefore.length) throw new AppError('BAD_REQUEST', 'They have already used their shot');
     await tx.query(
-      `insert into day_abilities (game_id, phase, player_id, character_id, target_id, result) values ($1, $2, $3, 'slayer', $4, $5)`,
-      [gameId, phase, shooter.playerId, target.playerId, input.hit ? 'slayer_hit' : 'slayer_miss']);
+      `insert into day_abilities (game_id, phase, player_id, character_id, target_id, result) values ($1, $2, $3, $6, $4, $5)`,
+      [gameId, phase, shooter.playerId, target.playerId, input.hit ? 'slayer_hit' : 'slayer_miss', shotId]);
     if (input.hit && target.alive) {
       const aliveBefore = seats.filter(s => s.alive).length;
       await killSeat(tx, gameId, phase, target, 'slayer_shot', shooter.playerId);
@@ -426,10 +442,11 @@ export async function recordVirgin(db: Db, gameId: string, nominationId: string,
 export async function undoSlayerShot(db: Db, gameId: string, abilityId: string): Promise<Rings> {
   return db.transaction(async tx => {
     const { game, phase, seats } = await lockDay(tx, gameId);
+    const shotIds = await dayAbilityIds(tx, gameId, 'dayShot');
     const { rows: [shot] } = isUuid(abilityId)
       ? await tx.query<{ id: string; target_id: string | null; result: string }>(
           `select id, target_id, result::text as result from day_abilities
-           where id = $1 and game_id = $2 and phase = $3 and character_id = 'slayer'`, [abilityId, gameId, phase])
+           where id = $1 and game_id = $2 and phase = $3 and character_id = any($4::text[])`, [abilityId, gameId, phase, shotIds])
       : { rows: [] as { id: string; target_id: string | null; result: string }[] };
     if (!shot) throw new AppError('NOT_FOUND', 'Shot not found');
     const { rows: [death] } = await tx.query<DeathRow>(
@@ -536,10 +553,10 @@ async function revertDeath(tx: Db, gameId: string, phase: string, d: DeathRow): 
     if (d.cause === 'execution') {
       await tx.query('update nominations set executed = false where game_id = $1 and phase = $2 and nominee_id = $3', [gameId, phase, d.player_id]);
     } else if (d.cause === 'slayer_shot' || d.cause === 'virgin_trigger') {
-      const ability = d.cause === 'slayer_shot' ? 'slayer' : 'virgin';
+      const abilities = await dayAbilityIds(tx, gameId, d.cause === 'slayer_shot' ? 'dayShot' : 'onNominated');
       await tx.query(
-        'delete from day_abilities where game_id = $1 and phase = $2 and character_id = $3 and target_id = $4',
-        [gameId, phase, ability, d.player_id]);
+        'delete from day_abilities where game_id = $1 and phase = $2 and character_id = any($3::text[]) and target_id = $4',
+        [gameId, phase, abilities, d.player_id]);
     }
     if (getCharacter(seat.current_character_id).team === 'demon') {
       const { rows: changes } = await tx.query<{ id: string; player_id: string; from_character_id: string }>(
