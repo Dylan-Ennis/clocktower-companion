@@ -36,6 +36,7 @@ One row per player per finished game, already joined. Enough for most win-rate q
 | `player_alias` | "Player 3": the same person in every game, for sharing without names |
 | `seat_number` | Their seat, clockwise from 1 |
 | `starting_character`, `starting_team`, `starting_alignment` | What they were dealt |
+| `starting_edition` | The edition of the character they were dealt (`tb`, `bmr` or `snv`); empty if nothing was dealt. Use it to compare scripts |
 | `final_character`, `final_alignment` | What they ended as (differs after a starpass or the Scarlet Woman) |
 | `won` | True if their final alignment is the winning team |
 | `survived` | True if alive at the end |

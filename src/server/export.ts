@@ -82,7 +82,7 @@ export async function exportGroup(db: Db, groupId: string): Promise<Record<strin
 
 const PLAYER_GAMES_COLUMNS = [
   'game_number', 'game_id', 'ended_at', 'script', 'player_count', 'is_practice', 'winning_team', 'win_reason', 'final_day',
-  'player', 'player_alias', 'seat_number', 'starting_character', 'starting_team', 'starting_alignment',
+  'player', 'player_alias', 'seat_number', 'starting_character', 'starting_team', 'starting_alignment', 'starting_edition',
   'final_character', 'final_alignment', 'won', 'survived', 'died_in_phase', 'death_cause',
 ];
 
@@ -107,7 +107,7 @@ async function playerGamesCsv(db: Db, groupId: string): Promise<string> {
      select e.game_number, e.id as game_id, e.ended_at, sc.name as script, e.player_count, e.is_practice,
             e.winning_team, e.win_reason, e.final_day,
             p.display_name as player, a.alias as player_alias, s.seat_number,
-            c0.name as starting_character, c0.team as starting_team, s.starting_alignment,
+            c0.name as starting_character, c0.team as starting_team, s.starting_alignment, c0.edition as starting_edition,
             cf.name as final_character, s.final_alignment,
             (s.final_alignment::text = e.winning_team::text) as won, s.survived, s.died_in_phase, s.death_cause
      from seats s
@@ -131,7 +131,10 @@ const EXPORT_README = [
   '',
   'player_games.csv is the easy one to start with (for Tableau, Excel or Python): one row per player',
   'per finished game, already joined: the game (numbered in the order games ended), the player, their',
-  'starting and final character, team and alignment, and whether they won and survived.',
+  'starting and final character, team and alignment, the edition of the starting character',
+  '(starting_edition: tb, bmr or snv, empty if none was dealt), and whether they won and survived.',
+  'game_characters.csv lists which characters were in each game\'s pool, and revivals.csv who was',
+  'brought back to life; source_character_id columns say whose ability caused a row.',
   'player_alias ("Player 3") is the same person in every game: use it instead of player to share',
   'results without real names.',
   '',
