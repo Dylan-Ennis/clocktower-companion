@@ -2,9 +2,10 @@ import type { CharacterModule } from '../types';
 
 export const scarletwoman: CharacterModule = {
   id: 'scarletwoman',
-  /** Takes over as the Demon if it dies with 5 or more alive, while she is alive and healthy. */
-  onDemonDeath(holder, aliveBeforeDeath, healthy) {
-    // Trouble Brewing's only Demon is the Imp.
-    return holder.aliveAtDusk && healthy && aliveBeforeDeath >= 5 ? { becomesCharacterId: 'imp' } : null;
+  /** Becomes the Demon that died, if 5 or more were alive just before, while she is alive and healthy. */
+  onDemonDeath(holder, aliveBeforeDeath, healthy, deadDemon) {
+    if (!holder.aliveAtDusk || !healthy || aliveBeforeDeath < 5) return null;
+    // Every caller in the app names the Demon that died; without one, Trouble Brewing's only Demon.
+    return { becomesCharacterId: deadDemon?.characterId ?? 'imp' };
   },
 };

@@ -52,9 +52,12 @@ export function deathRedirectAllowed(death: PlannedDeath, state: NightState): bo
   return hookAnswers(death, state).some(a => a.answer === 'redirect_allowed');
 }
 
-/** Whether this seat takes over as the Demon when the Demon dies (the Scarlet Woman). */
-export function takesOverFromDemon(seat: SeatState, aliveBeforeDeath: number, healthy: boolean): boolean {
-  return !!hooks(seat.characterId)?.onDemonDeath?.(seat, aliveBeforeDeath, healthy);
+/**
+ * The character this seat becomes when the Demon dies (the Scarlet Woman becomes that Demon),
+ * or null when it does not take over.
+ */
+export function takesOverFromDemon(seat: SeatState, deadDemon: SeatState, aliveBeforeDeath: number, healthy: boolean): string | null {
+  return hooks(seat.characterId)?.onDemonDeath?.(seat, aliveBeforeDeath, healthy, deadDemon)?.becomesCharacterId ?? null;
 }
 
 /**
@@ -64,9 +67,10 @@ export function takesOverFromDemon(seat: SeatState, aliveBeforeDeath: number, he
  */
 export function starpassTo(state: NightState, demonSeatId: string): string | null {
   const alive = state.seats.filter(s => s.aliveAtDusk);
+  const demon = state.seats.find(s => s.seatId === demonSeatId);
   const minions = alive
     .filter(s => s.seatId !== demonSeatId && getCharacter(s.characterId).team === 'minion')
     .sort((a, b) => a.seatNumber - b.seatNumber);
-  const takesOver = minions.find(s => takesOverFromDemon(s, alive.length, isHealthy(s, state.effects)));
+  const takesOver = demon && minions.find(s => takesOverFromDemon(s, demon, alive.length, isHealthy(s, state.effects)) !== null);
   return (takesOver ?? minions[0])?.seatId ?? null;
 }

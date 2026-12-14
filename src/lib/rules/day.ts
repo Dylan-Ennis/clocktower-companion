@@ -3,6 +3,10 @@
  * the Scarlet Woman and the end of the game. Pure. The Storyteller confirms every result.
  */
 import { getCharacter } from '@/lib/characters';
+import { takesOverFromDemon } from '@/lib/characters/abilities/deaths';
+import { isHealthy } from '@/lib/characters/abilities/health';
+import { moduleFor } from '@/lib/characters/abilities/registry';
+import type { ActiveEffect, SeatState } from '@/lib/characters/abilities/types';
 
 export interface DaySeat {
   seatId: string;
@@ -43,8 +47,18 @@ export const OUTCOMES: readonly { team: 'good' | 'evil'; reason: WinReason }[] =
 export interface WinSuggestion { team: 'good' | 'evil'; reason: WinReason }
 
 const team = (s: DaySeat) => getCharacter(s.characterId).team;
-/** Not poisoned and not the Drunk. */
-const healthy = (s: DaySeat) => !s.poisoned && s.characterId !== 'drunk';
+
+/** A day seat as the character modules read it ("alive at dusk" is alive now). */
+const asSeat = (s: DaySeat): SeatState => ({
+  seatId: s.seatId, seatNumber: s.seatNumber, characterId: s.characterId, shownCharacterId: null,
+  alignment: getCharacter(s.characterId).defaultAlignment, aliveAtDusk: s.alive,
+});
+/** Today's poison as an effect, so `isHealthy` reads it. */
+const effectsOf = (s: DaySeat): ActiveEffect[] => (s.poisoned
+  ? [{ seatId: s.seatId, effect: 'poisoned', sourceSeatId: null, sourceCharacterId: null, needsLiveSource: false }]
+  : []);
+/** Not poisoned, and not a character whose ability never works (the Drunk). */
+const healthy = (s: DaySeat) => isHealthy(s, effectsOf(s));
 
 /** Votes needed to put someone on the block: half the living players, rounded up. */
 export function voteThreshold(aliveCount: number): number {
@@ -60,42 +74,53 @@ export function onTheBlock(noms: { id: string; voteCount: number; threshold: num
   return leaders.length === 1 ? leaders[0].id : null;
 }
 
+const hasDayShot = (characterId: string | null) => characterId !== null && !!moduleFor(characterId).dayShot;
+
 /**
- * Who can take the Slayer shot today: the living Slayer (or the Drunk who thinks they're the
- * Slayer) whose shot is unused. Null when there is none, so there is nothing to record.
+ * Who can take a day shot today (the Slayer's): a living player whose real character has one, or
+ * who thinks they have one (the Drunk shown as the Slayer), with the shot unused. Null when there
+ * is none, so there is nothing to record.
  */
 export function slayerShooter(
   seats: { id: string; characterId: string | null; isAlive: boolean; drunkShownCharacterId: string | null }[],
   usedSeatIds: string[],
 ): string | null {
   const s = seats.find(x => x.isAlive && !usedSeatIds.includes(x.id)
-    && (x.characterId === 'slayer' || (x.characterId === 'drunk' && x.drunkShownCharacterId === 'slayer')));
+    && (hasDayShot(x.characterId) || hasDayShot(x.drunkShownCharacterId)));
   return s?.id ?? null;
 }
 
-/** A public Slayer shot: only a healthy, unused, real Slayer hits, and only the Demon. */
+/** A public day shot: the shooter's real character decides (the Slayer hits only the Demon, if healthy and unused). */
 export function slayerShot(shooter: DaySeat, target: DaySeat, slayerUsed: boolean): { hit: boolean; registrationPossible: boolean } {
-  const works = shooter.characterId === 'slayer' && healthy(shooter) && !slayerUsed;
-  return {
-    hit: works && team(target) === 'demon',
-    registrationPossible: works && target.characterId === 'recluse',
-  };
+  const shot = moduleFor(shooter.characterId).dayShot?.(asSeat(shooter), asSeat(target), healthy(shooter), slayerUsed);
+  return shot ?? { hit: false, registrationPossible: false };
 }
 
-/** The Virgin's first nomination: a Townsfolk nominator is executed, if the Virgin is healthy. */
+/** A nomination of a character with a nomination ability (the Virgin): whether the nominator is executed. */
 export function virginTrigger(virgin: DaySeat, nominator: DaySeat, virginNominatedBefore: boolean): { triggers: boolean; registrationPossible: boolean } {
-  const works = virgin.characterId === 'virgin' && healthy(virgin) && !virginNominatedBefore;
-  return {
-    triggers: works && team(nominator) === 'townsfolk',
-    registrationPossible: works && nominator.characterId === 'spy',
-  };
+  const r = moduleFor(virgin.characterId).onNominated?.(asSeat(virgin), asSeat(nominator), healthy(virgin), virginNominatedBefore) ?? null;
+  return { triggers: r?.nominatorExecuted ?? false, registrationPossible: r?.registrationPossible ?? false };
 }
 
-/** The Scarlet Woman becomes the Imp if the Demon dies with 5 or more alive just before, and she is alive and healthy. */
+/**
+ * Who takes over when the Demon dies by day, and the character they become: the first seat whose
+ * ability says so (the Scarlet Woman, alive and healthy with 5 or more alive just before, becomes
+ * the Demon that died). Null when nobody does.
+ */
+export function demonSuccessor(seats: DaySeat[], deadDemonSeatId: string, aliveBeforeDeath: number): { seatId: string; becomesCharacterId: string } | null {
+  const demon = seats.find(s => s.seatId === deadDemonSeatId);
+  if (!demon) return null;
+  for (const s of seats) {
+    if (s.seatId === deadDemonSeatId) continue;
+    const becomesCharacterId = takesOverFromDemon(asSeat(s), asSeat(demon), aliveBeforeDeath, healthy(s));
+    if (becomesCharacterId) return { seatId: s.seatId, becomesCharacterId };
+  }
+  return null;
+}
+
+/** The seat that takes over from the Demon dying now (the Scarlet Woman's), or null. */
 export function scarletWomanTakes(seats: DaySeat[], deadDemonSeatId: string, aliveBeforeDeath: number): string | null {
-  if (aliveBeforeDeath < 5) return null;
-  const sw = seats.find(s => s.characterId === 'scarletwoman' && s.seatId !== deadDemonSeatId);
-  return sw && sw.alive && healthy(sw) ? sw.seatId : null;
+  return demonSuccessor(seats, deadDemonSeatId, aliveBeforeDeath)?.seatId ?? null;
 }
 
 /** Whether the game looks over. Never ends it: the Storyteller confirms. */
@@ -124,7 +149,7 @@ export function suggestWin(input: {
       : last === 'execution' || last === 'virgin_trigger' ? 'final_two_by_execution' : 'final_two';
     return { win: { team: 'evil', reason }, mayorHint: false };
   }
-  const mayor = alive.find(s => s.characterId === 'mayor');
+  const mayor = alive.find(s => moduleFor(s.characterId).finalThreeWin);
   const mayorHint = input.isDay && alive.length === 3 && !input.executedToday && !!mayor && healthy(mayor);
   return { win: null, mayorHint };
 }

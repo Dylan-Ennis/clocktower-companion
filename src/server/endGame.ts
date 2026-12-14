@@ -1,5 +1,6 @@
 import type { Db } from '@/server/db';
 import { getCharacter } from '@/lib/characters';
+import { moduleFor } from '@/lib/characters/abilities/registry';
 import { suggestWin, type WinReason, type WinSuggestion } from '@/lib/rules/day';
 import { daySeats, executionDoneOn } from '@/server/day';
 import { AppError } from '@/server/errors';
@@ -28,15 +29,16 @@ export async function winSuggestion(db: Db, gameId: string): Promise<{ win: WinS
     .sort((a, b) => phaseRank(b.phase) - phaseRank(a.phase) || new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
   const demonDeaths = newestFirst.filter(d => demonPlayers.has(d.player_id));
 
-  const saint = seats.find(s => s.characterId === 'saint');
-  const saintExecuted = isDay && saint && deaths.some(d => d.player_id === saint.playerId && d.phase === phase && d.cause === 'execution');
+  // A character whose team loses if they are executed (the Saint), executed today.
+  const saint = isDay ? seats.find(s => moduleFor(s.characterId).loseIfExecuted
+    && deaths.some(d => d.player_id === s.playerId && d.phase === phase && d.cause === 'execution')) : undefined;
 
   return suggestWin({
     seats,
     isDay,
     demonDeathCause: demonDeaths[0]?.cause ?? null,
     lastDeathCause: newestFirst[0]?.cause ?? null,
-    saintExecutedToday: saintExecuted ? { poisoned: saint.poisoned } : null,
+    saintExecutedToday: saint ? { poisoned: saint.poisoned } : null,
     executedToday: isDay ? await executionDoneOn(db, gameId, phase) : false,
   });
 }

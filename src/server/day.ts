@@ -1,6 +1,7 @@
 import type { Db } from '@/server/db';
 import { getCharacter } from '@/lib/characters';
-import { onTheBlock, scarletWomanTakes, virginTrigger, voteThreshold, type DaySeat } from '@/lib/rules/day';
+import { moduleFor } from '@/lib/characters/abilities/registry';
+import { demonSuccessor, onTheBlock, virginTrigger, voteThreshold, type DaySeat } from '@/lib/rules/day';
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
 import { lockNightGame, nightNumber, poisonedOnDay, type NightGame, type Rings } from '@/server/night';
@@ -113,6 +114,9 @@ export async function executionDoneOn(tx: Db, gameId: string, phase: string): Pr
   return rows.length > 0;
 }
 
+/** Whether a recorded day ability is a day shot (the Slayer's). */
+const isDayShot = (characterId: string) => !!moduleFor(characterId).dayShot;
+
 /** Whether a nomination of this player happened before the given one, at any point in the game. */
 async function nominatedBefore(tx: Db, gameId: string, nomineePlayerId: string, nominationId: string): Promise<boolean> {
   const { rows } = await tx.query(
@@ -146,9 +150,9 @@ export async function dayView(db: Db, gameId: string): Promise<DayView | null> {
     const nominator = seatByPlayer.get(n.nominator_id)!;
     const nominee = seatByPlayer.get(n.nominee_id)!;
     let virgin: NominationView['virgin'] = null;
-    if (nominee.characterId === 'virgin') {
+    if (moduleFor(nominee.characterId).onNominated) {
       const before = await nominatedBefore(db, gameId, n.nominee_id, n.id);
-      const rec = abilities.find(a => a.character_id === 'virgin' && a.phase === phase && a.player_id === n.nominee_id && a.target_id === n.nominator_id);
+      const rec = abilities.find(a => a.character_id === nominee.characterId && a.phase === phase && a.player_id === n.nominee_id && a.target_id === n.nominator_id);
       virgin = { ...virginTrigger(nominee, nominator, before), recorded: (rec?.result as 'virgin_triggered' | 'no_effect') ?? null };
     }
     const mine = votes.filter(v => v.nomination_id === n.id);
@@ -176,8 +180,8 @@ export async function dayView(db: Db, gameId: string): Promise<DayView | null> {
     deathsToday: deaths.filter(d => d.phase === phase).map(d => ({ deathId: d.id, seatId: seatByPlayer.get(d.player_id)!.seatId, cause: d.cause })),
     executionDone: await executionDoneOn(db, gameId, phase),
     poisonedSeatIds: seats.filter(s => s.poisoned).map(s => s.seatId),
-    slayerUsedSeatIds: abilities.filter(a => a.character_id === 'slayer').map(a => seatByPlayer.get(a.player_id)!.seatId),
-    shotsToday: abilities.filter(a => a.character_id === 'slayer' && a.phase === phase).map(a => ({
+    slayerUsedSeatIds: abilities.filter(a => isDayShot(a.character_id)).map(a => seatByPlayer.get(a.player_id)!.seatId),
+    shotsToday: abilities.filter(a => isDayShot(a.character_id) && a.phase === phase).map(a => ({
       abilityId: a.id, shooterSeatId: seatByPlayer.get(a.player_id)!.seatId,
       targetSeatId: seatByPlayer.get(a.target_id ?? '')?.seatId ?? '', hit: a.result === 'slayer_hit',
     })),
@@ -277,12 +281,16 @@ export async function setVotes(db: Db, gameId: string, nominationId: string, inp
 
 export async function deleteNomination(db: Db, gameId: string, nominationId: string): Promise<Rings> {
   return db.transaction(async tx => {
-    const { game, phase } = await lockDay(tx, gameId);
+    const { game, phase, seats } = await lockDay(tx, gameId);
     const n = await nominationToday(tx, gameId, phase, nominationId);
     if (n.executed || (await virginDeath(tx, gameId, phase, n.nominator_id))) throw new AppError('INVALID_STATE', 'Undo the execution first');
-    await tx.query(
-      `delete from day_abilities where game_id = $1 and phase = $2 and character_id = 'virgin' and player_id = $3 and target_id = $4`,
-      [gameId, phase, n.nominee_id, n.nominator_id]);
+    // The nominee's recorded nomination ability (the Virgin's), if they have one.
+    const nominee = seats.find(s => s.playerId === n.nominee_id)!;
+    if (moduleFor(nominee.characterId).onNominated) {
+      await tx.query(
+        'delete from day_abilities where game_id = $1 and phase = $2 and character_id = $5 and player_id = $3 and target_id = $4',
+        [gameId, phase, n.nominee_id, n.nominator_id, nominee.characterId]);
+    }
     await clearVotes(tx, n.id);
     await tx.query('delete from nominations where id = $1', [n.id]);
     await recomputeBlock(tx, gameId, phase);
@@ -326,18 +334,19 @@ async function killSeat(tx: Db, gameId: string, phase: string, seat: DaySeatRow,
   await tx.query('update seats set is_alive = false, died_in_phase = $2, death_cause = $3 where id = $1', [seat.seatId, phase, cause]);
 }
 
-/** The Scarlet Woman becomes the Imp, if the ST asked and the rules allow it. */
+/** The Scarlet Woman becomes the Demon that died, if the ST asked and the rules allow it. */
 async function scarletWomanTakeover(tx: Db, gameId: string, phase: string, seats: DaySeatRow[], deadDemon: DaySeatRow, aliveBefore: number): Promise<void> {
-  const swSeatId = scarletWomanTakes(seats, deadDemon.seatId, aliveBefore);
-  const sw = seats.find(s => s.seatId === swSeatId);
-  if (!sw || getCharacter(deadDemon.characterId).team !== 'demon') {
+  const next = demonSuccessor(seats, deadDemon.seatId, aliveBefore);
+  const sw = seats.find(s => s.seatId === next?.seatId);
+  if (!next || !sw || getCharacter(deadDemon.characterId).team !== 'demon') {
     throw new AppError('BAD_REQUEST', 'The Scarlet Woman can only take over from the Demon with 5 or more alive');
   }
+  // The row is credited to the ability that took over (the Scarlet Woman's own character).
   await tx.query(
-    `insert into role_changes (game_id, phase, player_id, from_character_id, to_character_id, from_alignment, to_alignment, cause)
-     values ($1, $2, $3, 'scarletwoman', 'imp', 'evil', 'evil', 'scarlet_woman')`,
-    [gameId, phase, sw.playerId]);
-  await tx.query(`update seats set current_character_id = 'imp', current_alignment = 'evil' where id = $1`, [sw.seatId]);
+    `insert into role_changes (game_id, phase, player_id, from_character_id, to_character_id, from_alignment, to_alignment, cause, source_character_id)
+     values ($1, $2, $3, $4, $5, 'evil', 'evil', 'scarlet_woman', $4)`,
+    [gameId, phase, sw.playerId, sw.characterId, next.becomesCharacterId]);
+  await tx.query(`update seats set current_character_id = $2, current_alignment = 'evil' where id = $1`, [sw.seatId, next.becomesCharacterId]);
 }
 
 export const everyone = (game: NightGame, seats: DaySeatRow[]) => [...seats.map(s => s.channelKey), game.st_channel_key, game.table_channel_key];
@@ -397,16 +406,16 @@ export async function recordVirgin(db: Db, gameId: string, nominationId: string,
     const n = await nominationToday(tx, gameId, phase, nominationId);
     const virgin = seats.find(s => s.playerId === n.nominee_id)!;
     const nominator = seats.find(s => s.playerId === n.nominator_id)!;
-    if (virgin.characterId !== 'virgin') throw new AppError('BAD_REQUEST', 'That nominee is not the Virgin');
+    if (!moduleFor(virgin.characterId).onNominated) throw new AppError('BAD_REQUEST', 'That nominee is not the Virgin');
     // A result can be changed until a death hangs off it (undo that death first).
     if (await virginDeath(tx, gameId, phase, nominator.playerId)) throw new AppError('INVALID_STATE', 'Undo the death first');
     await tx.query(
-      `delete from day_abilities where game_id = $1 and character_id = 'virgin' and player_id = $2 and target_id = $3 and phase = $4`,
-      [gameId, virgin.playerId, nominator.playerId, phase]);
+      `delete from day_abilities where game_id = $1 and character_id = $5 and player_id = $2 and target_id = $3 and phase = $4`,
+      [gameId, virgin.playerId, nominator.playerId, phase, virgin.characterId]);
     if (triggered && (await executionDoneOn(tx, gameId, phase))) throw new AppError('INVALID_STATE', 'There has already been an execution today');
     await tx.query(
-      `insert into day_abilities (game_id, phase, player_id, character_id, target_id, result) values ($1, $2, $3, 'virgin', $4, $5)`,
-      [gameId, phase, virgin.playerId, nominator.playerId, triggered ? 'virgin_triggered' : 'no_effect']);
+      `insert into day_abilities (game_id, phase, player_id, character_id, target_id, result) values ($1, $2, $3, $6, $4, $5)`,
+      [gameId, phase, virgin.playerId, nominator.playerId, triggered ? 'virgin_triggered' : 'no_effect', virgin.characterId]);
     if (triggered && nominator.alive) await killSeat(tx, gameId, phase, nominator, 'virgin_trigger', virgin.playerId);
     await logEvent(tx, { gameId, phase, actor: 'st', type: 'virgin', payload: { nominationId, triggered } });
     return { ring: everyone(game, seats) };
@@ -533,15 +542,15 @@ async function revertDeath(tx: Db, gameId: string, phase: string, d: DeathRow): 
         [gameId, phase, ability, d.player_id]);
     }
     if (getCharacter(seat.current_character_id).team === 'demon') {
-      const { rows: changes } = await tx.query<{ id: string; player_id: string }>(
-        `select id, player_id from role_changes where game_id = $1 and phase = $2 and cause = 'scarlet_woman'`, [gameId, phase]);
+      const { rows: changes } = await tx.query<{ id: string; player_id: string; from_character_id: string }>(
+        `select id, player_id, from_character_id from role_changes where game_id = $1 and phase = $2 and cause = 'scarlet_woman'`, [gameId, phase]);
       for (const c of changes) {
         // Bringing back the Scarlet Woman herself (the new Imp) leaves her takeover in place:
         // only the death of the Demon she replaced undoes it.
         if (c.player_id === d.player_id) continue;
         await tx.query(
-          `update seats set current_character_id = 'scarletwoman', current_alignment = 'evil' where game_id = $1 and player_id = $2`,
-          [gameId, c.player_id]);
+          `update seats set current_character_id = $3, current_alignment = 'evil' where game_id = $1 and player_id = $2`,
+          [gameId, c.player_id, c.from_character_id]);
         await tx.query('delete from role_changes where id = $1', [c.id]);
       }
     }

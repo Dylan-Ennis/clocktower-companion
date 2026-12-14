@@ -28,6 +28,12 @@ export function registers(s: InfoSeat | undefined): boolean {
   return !!s && !!registrationOf(s.characterId);
 }
 
+/** Whether this character could register as one of the given team (the Recluse as a Demon, the Spy as a Townsfolk). */
+export function mayRegisterAs(characterId: string, team: Team): boolean {
+  if (!registrationOf) throw new Error('The ability registry has not been loaded');
+  return !!registrationOf(characterId)?.teams.includes(team);
+}
+
 // ---------------------------------------------------------------- seats and characters
 
 export const charOf = (id: string) => {
