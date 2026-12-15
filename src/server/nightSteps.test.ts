@@ -362,6 +362,37 @@ describe('Trouble Brewing keeps its kill box', () => {
     expect(await dayView(db, g.gameId)).not.toBeNull();
   });
 
+  it('Review Focus 2: a night whose kill the old code confirmed goes to dawn untouched', async () => {
+    await submit('poisoner', 'chef');
+    await submit('imp', 'imp');
+    // What the old confirmKill wrote: no step, no source and no prefill_key.
+    const run = (sql: string, ...params: string[]) => db.query(sql, [g.gameId, ...params]);
+    await run(`update night_actions set outcome = 'kill_succeeded', ability_worked = true where game_id = $1 and phase = 'N2' and player_id = $2`, player('imp'));
+    await run(`insert into deaths (game_id, phase, player_id, cause, caused_by_player_id) values ($1, 'N2', $2, 'starpass_self_kill', $2)`, player('imp'));
+    await run(`update seats set is_alive = false, died_in_phase = 'N2', death_cause = 'starpass_self_kill' where game_id = $1 and id = $2`, id('imp'));
+    await run(
+      `insert into role_changes (game_id, phase, player_id, from_character_id, to_character_id, from_alignment, to_alignment, cause)
+       values ($1, 'N2', $2, 'scarletwoman', 'imp', 'evil', 'evil', 'starpass')`, player('scarletwoman'));
+    await run(`update seats set current_character_id = 'imp' where game_id = $1 and id = $2`, id('scarletwoman'));
+    const saved = async () => ({
+      action: await action('imp'),
+      deaths: (await run('select * from deaths where game_id = $1')).rows,
+      changes: (await run('select * from role_changes where game_id = $1')).rows,
+      seats: (await run('select id, is_alive, died_in_phase, death_cause, current_character_id from seats where game_id = $1 order by seat_number')).rows,
+    });
+    const before = await saved();
+    expect(before.action.prefill_key).toBeNull();
+    expect(await row('imp')).toMatchObject({ step: null, kill: { confirmed: { outcome: 'kill_succeeded', diedSeatId: id('imp'), newImpSeatId: id('scarletwoman') } } });
+
+    await dawn(db, g.gameId);
+    expect(await saved()).toEqual(before);
+    const { rows: [d2] } = await run(`select alive_count_at_start from phases where game_id = $1 and phase = 'D2'`);
+    expect(d2).toEqual({ alive_count_at_start: 9 });
+    expect((await effects()).map(e => [e.effect, e.player_id])).toEqual([['poisoned', player('chef')]]);
+    const { rows: cards } = await run(`select player_id from info_given where game_id = $1 and phase = 'N2' and info_type = 'role_reminder'`);
+    expect(cards).toEqual([{ player_id: player('scarletwoman') }]);
+  });
+
   it('a player’s own info and info a step sent them do not touch each other', async () => {
     await submit('imp', 'chef');
     const step = (await action('imp')).id;

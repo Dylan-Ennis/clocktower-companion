@@ -12,8 +12,9 @@ import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
 import { buildNightChecklist } from '@/lib/rules/nightChecklist';
 import {
-  becameDemonToday, executedToday, loadNight, loadSnapshot, lockNightGame, nightNumber, requireNight, type LoadedNight, type Rings, type SnapshotSeat,
-} from '@/server/night';
+  becameDemonToday, draftOf, executedToday, loadNight, loadSnapshot, lockNightGame, nightNumber, requireNight,
+  type LoadedNight, type Rings, type ShownRow, type SnapshotSeat,
+} from '@/server/nightLoad';
 
 export interface SentInfo {
   infoType: string;
@@ -348,10 +349,7 @@ async function wakesTonight(tx: Db, gameId: string, phase: string, snapshot: Sna
  * An answer the ST counted as true for a Spy or Recluse is left alone.
  */
 export async function recheckInfoAtDawn(tx: Db, gameId: string, phase: string): Promise<void> {
-  const { rows } = await tx.query<{
-    id: string; info_type: string; seat_id: string; acting: string | null; p1: string | null; p2: string | null;
-    shown_character_id: string | null; shown_number: number | null; truth: string;
-  }>(
+  const { rows } = await tx.query<ShownRow & { id: string; seat_id: string; acting: string | null; truth: string }>(
     `select i.id, i.info_type, s.id as seat_id, np.acting_character_id as acting, s1.id as p1, s2.id as p2,
             i.shown_character_id, i.shown_number, i.info_is_true::text as truth
      from info_given i
@@ -367,11 +365,7 @@ export async function recheckInfoAtDawn(tx: Db, gameId: string, phase: string): 
   for (const r of rows) {
     const kind = r.acting ? infoKindFor(r.acting) : null;
     if (!kind) continue;
-    const draft: InfoDraft = r.info_type === 'two_players_one_character'
-      ? { type: 'two_players_one_character', playerSeatIds: [r.p1 ?? '', r.p2 ?? ''], characterId: r.shown_character_id ?? '' }
-      : r.info_type === 'number'
-        ? { type: 'number', number: r.shown_number ?? 0 }
-        : { type: 'character', characterId: r.shown_character_id ?? '', ...(r.p1 ? { playerSeatId: r.p1 } : {}) };
+    const draft = draftOf(r);
     const check = checkInfo(kind, draft, contextFor!(r.seat_id));
     // A Spy or Recluse in the answer is the ST's call ("counts as true"); don't overrule it here.
     if (check.involvesRegistration || check.truth === r.truth) continue;
@@ -381,30 +375,6 @@ export async function recheckInfoAtDawn(tx: Db, gameId: string, phase: string): 
 }
 
 const HIDDEN_TYPES = `('role', 'role_reminder', 'nothing')`;
-
-interface ShownRow { info_type: string; p1: string | null; p2: string | null; shown_character_id: string | null; shown_number: number | null }
-
-/** The answer an info row holds (`shownIn` the other way round). */
-function draftOf(r: ShownRow): InfoDraft {
-  if (r.info_type === 'two_players_one_character') return { type: r.info_type, playerSeatIds: [r.p1 ?? '', r.p2 ?? ''], characterId: r.shown_character_id ?? '' };
-  if (r.info_type === 'number') return { type: 'number', number: r.shown_number ?? 0 };
-  if (r.info_type === 'character') return { type: 'character', characterId: r.shown_character_id ?? '', ...(r.p1 ? { playerSeatId: r.p1 } : {}) };
-  return { type: r.info_type as 'minion_info' | 'demon_info' | 'grimoire' };
-}
-
-/** Info that confirmed steps send other players tonight, with the step each came from. */
-export async function stepInfoFor(tx: Db, gameId: string, phase: string): Promise<{ stepActionId: string; seatId: string; draft: InfoDraft }[]> {
-  const { rows } = await tx.query<ShownRow & { step_action_id: string; seat_id: string }>(
-    `select i.step_action_id, s.id as seat_id, i.info_type::text as info_type, s1.id as p1, s2.id as p2, i.shown_character_id, i.shown_number
-     from info_given i
-     join seats s on s.game_id = i.game_id and s.player_id = i.player_id
-     left join seats s1 on s1.game_id = i.game_id and s1.player_id = i.shown_player_1_id
-     left join seats s2 on s2.game_id = i.game_id and s2.player_id = i.shown_player_2_id
-     where i.game_id = $1 and i.phase = $2 and i.step_action_id is not null
-     order by i.sent_at`,
-    [gameId, phase]);
-  return rows.map(r => ({ stepActionId: r.step_action_id, seatId: r.seat_id, draft: draftOf(r) }));
-}
 
 /** Each player's own info this phase, by seat id (for the Storyteller's checklist). */
 export async function sentInfoFor(db: Db, gameId: string, phase: string): Promise<Map<string, SentInfo[]>> {

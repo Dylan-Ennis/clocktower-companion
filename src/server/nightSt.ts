@@ -11,7 +11,7 @@ import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
 import {
   loadFacts, loadNight, loadSnapshot, lockNightGame, nightNumber, requireNight, usesKillBox, type LoadedAction, type Rings, type SnapshotSeat,
-} from '@/server/night';
+} from '@/server/nightLoad';
 import { answersOnTrigger, loadInfoGrimoire, sentInfoFor, type SentInfo } from '@/server/nightInfo';
 import { isUuid } from '@/server/sql';
 import { applyResolution, genericStep, stepResults, undoStep } from '@/server/steps';

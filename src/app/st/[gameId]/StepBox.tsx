@@ -69,15 +69,22 @@ export function StepBox({ row, actor, names, act, post }: { row: NightRowCharact
       <div className="mt-3 rounded-lg border border-gold/30 bg-ink/50 p-3">
         <p className="font-display text-xs uppercase tracking-[0.2em] text-gold">Confirmed</p>
         <Lines lines={sentences(step.confirmed, actor, names)} />
-        <button className="min-h-12 text-sm text-mist underline-offset-4 hover:text-parchment hover:underline"
-          onClick={() => act(() => post('step-undo', { seatId: row.seatId }))}>
-          Change
-        </button>
+        <ChangeButton seatId={row.seatId} act={act} post={post} />
       </div>
     );
   }
   // A new suggestion starts the form over, so old picks never carry into it.
   return <StepForm key={JSON.stringify([step.prefill, step.choices])} row={row} actor={actor} names={names} act={act} post={post} />;
+}
+
+/** Takes the confirmed result back. */
+function ChangeButton({ seatId, act, post }: { seatId: string; act: Act; post: Post }) {
+  return (
+    <button className="min-h-12 text-sm text-mist underline-offset-4 hover:text-parchment hover:underline"
+      onClick={() => act(() => post('step-undo', { seatId }))}>
+      Change
+    </button>
+  );
 }
 
 function StepForm({ row, actor, names, act, post }: { row: NightRowCharacter; actor: string; names: Names; act: Act; post: Post }) {
@@ -96,9 +103,12 @@ function StepForm({ row, actor, names, act, post }: { row: NightRowCharacter; ac
       )}
       <Lines lines={sentences(result, actor, names)} />
       {choices.map(c => <Choice key={c.kind} choice={c} result={result} nameOf={names.nameOf} group={`${row.seatId}-${c.kind}`} onPick={pick} />)}
-      <Button className="mt-3" block={false} onClick={() => act(() => post('step', { seatId: row.seatId, result }))}>
-        {outOfDate ? 'Confirm again' : 'Confirm'}
-      </Button>
+      <div className="mt-3 flex flex-wrap items-center gap-x-4">
+        <Button block={false} onClick={() => act(() => post('step', { seatId: row.seatId, result }))}>
+          {outOfDate ? 'Confirm again' : 'Confirm'}
+        </Button>
+        {outOfDate && <ChangeButton seatId={row.seatId} act={act} post={post} />}
+      </div>
     </div>
   );
 }

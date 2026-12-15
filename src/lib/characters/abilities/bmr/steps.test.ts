@@ -3,10 +3,11 @@ import { moduleFor } from '../registry'; // installs the lookups isHealthy reads
 import type { ActiveEffect, NightState, SeatState } from '../types';
 
 const CAST = ['sailor', 'innkeeper', 'fool', 'tealady', 'po'];
-const seats: SeatState[] = CAST.map((characterId, i) => ({
+const seatOf = (characterId: string, i: number): SeatState => ({
   seatId: characterId, seatNumber: i + 1, characterId, shownCharacterId: null,
   alignment: getCharacter(characterId).defaultAlignment, aliveAtDusk: true, alive: true,
-}));
+});
+const seats = CAST.map(seatOf);
 const poisoned = (seatId: string): ActiveEffect =>
   ({ seatId, effect: 'poisoned', sourceSeatId: null, sourceCharacterId: null, needsLiveSource: false });
 const resolve = (who: string, targets: string[], opts: Partial<NightState> = {}) =>
@@ -14,12 +15,25 @@ const resolve = (who: string, targets: string[], opts: Partial<NightState> = {})
 const effectsOf = (r: ReturnType<typeof resolve>) => r.effects.map(e => [e.seatId, e.effect, e.endsPhase]);
 
 describe('the Sailor', () => {
-  it('choosing Ann pre-fills Ann drunk until dusk, and the Storyteller may choose the Sailor instead', () => {
+  it('choosing a Townsfolk pre-fills them drunk until dusk, and the Storyteller may choose the Sailor instead', () => {
     const r = resolve('sailor', ['fool']);
     expect(r).toMatchObject({ outcome: 'recorded', abilityWorked: true, deaths: [], revivals: [], roleChanges: [], infoFor: [] });
     expect(effectsOf(r)).toEqual([['fool', 'drunk', 'D2']]);
     expect(r.effects[0]).toMatchObject({ sourceSeatId: 'sailor', sourceCharacterId: 'sailor' });
     expect(r.choices).toEqual([{ kind: 'pick_drunk', seatIds: ['fool', 'sailor'] }]);
+  });
+
+  it('choosing anyone who is not a Townsfolk pre-fills the Sailor drunk, and the Storyteller may choose the other', () => {
+    for (const other of ['po', 'assassin', 'goon']) {
+      const r = resolve('sailor', [other], { seats: [...seats, ...['assassin', 'goon'].map(seatOf)] });
+      expect(effectsOf(r)).toEqual([['sailor', 'drunk', 'D2']]);
+      expect(r.choices).toEqual([{ kind: 'pick_drunk', seatIds: [other, 'sailor'] }]);
+    }
+  });
+
+  it('goes by the real character: someone who only believes they are a Townsfolk is not one', () => {
+    const shown = seats.map(s => (s.seatId === 'po' ? { ...s, characterId: 'drunk', shownCharacterId: 'fool' } : s));
+    expect(effectsOf(resolve('sailor', ['po'], { seats: shown }))).toEqual([['sailor', 'drunk', 'D2']]);
   });
 
   it('works on the first night too', () => {

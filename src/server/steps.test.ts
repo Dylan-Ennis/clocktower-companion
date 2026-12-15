@@ -5,6 +5,7 @@ import { confirmKill, nightView, reopenPrompt, type NightRowCharacter } from '@/
 import { dayView, markDeath } from '@/server/day';
 import { revealNext } from '@/server/phone';
 import { applyResolution, undoStep } from '@/server/steps';
+import { resolution } from '@/lib/characters/abilities/resolution';
 import { startedGame, type StartedGame } from '@/server/nightTestKit';
 import type { Db } from '@/server/db';
 
@@ -108,7 +109,6 @@ describe('a confirmed kill is a step with a source', () => {
   });
 });
 
-// Review Focus 1: a night started on the old code, whose kill was confirmed before the deploy.
 describe('undoing a revival', () => {
   it('restores the seat from its own latest death, not one the same step wrote', async () => {
     await submit('imp', 'chef');
@@ -131,6 +131,57 @@ describe('undoing a revival', () => {
   });
 });
 
+describe('steps taken back in any order', () => {
+  // Two steps of one night: the Monk's action stands in for an earlier step, the Imp's for a later one.
+  let early: string;
+  let late: string;
+  const apply = (step: string, parts: Parameters<typeof resolution>[1]) =>
+    db.transaction(tx => applyResolution(tx, g.gameId, 'N2', step, resolution('recorded', parts)));
+  const undo = (step: string) => db.transaction(tx => undoStep(tx, g.gameId, 'N2', step));
+  const kill = (who: string, by: string) =>
+    ({ deaths: [{ seatId: id(who), cause: 'ability' as const, sourceCharacterId: by, sourceSeatId: id(by) }] });
+  const revive = (who: string) => ({ revivals: [{ seatId: id(who) }] });
+  const ALIVE = { is_alive: true, died_in_phase: null, death_cause: null };
+  beforeEach(async () => {
+    await submit('monk', 'soldier');
+    await submit('imp', 'soldier');
+    [early, late] = [await actionId('monk'), await actionId('imp')];
+  });
+
+  it('a kill undone before the revival that followed it leaves the player alive', async () => {
+    await apply(early, kill('chef', 'monk'));
+    await apply(late, revive('chef'));
+    await undo(early);
+    expect(await seatState('chef')).toMatchObject(ALIVE);
+    await undo(late); // confirmed again, this time with nobody to revive
+    await apply(late, {});
+    expect(await deaths()).toEqual([]);
+    expect(await seatState('chef')).toMatchObject(ALIVE);
+  });
+
+  it('a revival undone before the kill that followed it leaves the player dead from the first death', async () => {
+    await db.query(`insert into deaths (game_id, phase, player_id, cause) values ($1, 'D1', $2, 'execution')`, [g.gameId, player('chef')]);
+    await db.query(`update seats set is_alive = false, died_in_phase = 'D1', death_cause = 'execution' where id = $1`, [id('chef')]);
+    await apply(early, revive('chef'));
+    await apply(late, kill('chef', 'imp'));
+    await undo(early);
+    expect(await seatState('chef')).toMatchObject({ is_alive: false, died_in_phase: 'N2', death_cause: 'ability' });
+    await undo(late);
+    expect(await seatState('chef')).toMatchObject({ is_alive: false, died_in_phase: 'D1', death_cause: 'execution' });
+  });
+
+  it('an earlier step saved again does not overrule the later one', async () => {
+    await apply(early, kill('chef', 'monk'));
+    await apply(late, revive('chef'));
+    await undo(early);
+    await apply(early, kill('chef', 'monk'));
+    expect(await seatState('chef')).toMatchObject(ALIVE); // killed, then revived
+    await undo(late);
+    expect(await seatState('chef')).toMatchObject({ is_alive: false, died_in_phase: 'N2', death_cause: 'ability' });
+  });
+});
+
+// Review Focus 1: a night started on the old code, whose kill was confirmed before the deploy.
 describe('a game in progress during the deploy', () => {
   /** What the old confirmKill wrote: no step and no source on any row. */
   const oldStarpass = async () => {
