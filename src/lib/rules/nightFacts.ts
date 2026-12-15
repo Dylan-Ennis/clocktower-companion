@@ -72,6 +72,7 @@ export function nightFacts(seats: FactSeat[], actions: FactAction[], overrides: 
       shownCharacterId: s.actingAs !== s.characterId ? s.actingAs : null,
       alignment: getCharacter(s.characterId).defaultAlignment,
       aliveAtDusk: s.aliveAtDusk,
+      alive: s.aliveAtDusk,
     })),
     effects: [],
   };

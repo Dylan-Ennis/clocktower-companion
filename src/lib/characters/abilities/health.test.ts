@@ -5,7 +5,7 @@ import './registry'; // installs the lookups isHealthy reads
 import type { ActiveEffect, SeatState } from './types';
 
 const seat = (seatId: string, characterId: string, alignment: 'good' | 'evil' = 'good'): SeatState => ({
-  seatId, seatNumber: 1, characterId, shownCharacterId: null, alignment, aliveAtDusk: true,
+  seatId, seatNumber: 1, characterId, shownCharacterId: null, alignment, aliveAtDusk: true, alive: true,
 });
 const effect = (seatId: string, kind: ActiveEffect['effect'], source: { seatId: string; characterId: string } | null = null): ActiveEffect => ({
   seatId, effect: kind, sourceSeatId: source?.seatId ?? null, sourceCharacterId: source?.characterId ?? null, needsLiveSource: source !== null,
@@ -28,6 +28,24 @@ describe('isHealthy', () => {
     const drunkAsMonk: SeatState = { ...seat('d', 'drunk'), shownCharacterId: 'monk' };
     expect(isHealthy(drunkAsMonk, [])).toBe(false);
   });
+
+  describe('an effect that needs a healthy source', () => {
+    const fromInnkeeper: ActiveEffect = { ...effect('e', 'drunk', { seatId: 'i', characterId: 'innkeeper' }), needsLiveSource: false, needsHealthySource: true };
+    it('counts while its source is healthy', () => {
+      expect(isHealthy(seat('e', 'empath'), [fromInnkeeper])).toBe(false);
+    });
+    it('does not count while its source is poisoned or drunk', () => {
+      expect(isHealthy(seat('e', 'empath'), [fromInnkeeper, effect('i', 'poisoned')])).toBe(true);
+      expect(isHealthy(seat('e', 'empath'), [effect('i', 'drunk'), fromInnkeeper])).toBe(true);
+    });
+    it('looks one level deep: what makes the source unhealthy is taken as it is', () => {
+      const onInnkeeper: ActiveEffect = { ...effect('i', 'drunk', { seatId: 's', characterId: 'sailor' }), needsHealthySource: true };
+      expect(isHealthy(seat('e', 'empath'), [fromInnkeeper, onInnkeeper, effect('s', 'poisoned')])).toBe(true);
+    });
+    it('counts when it has no source seat', () => {
+      expect(isHealthy(seat('e', 'empath'), [{ ...effect('e', 'drunk'), needsHealthySource: true }])).toBe(false);
+    });
+  });
 });
 
 describe('liveEffects', () => {
@@ -36,16 +54,20 @@ describe('liveEffects', () => {
   const stPoison = effect('e', 'poisoned');
 
   it('keeps the Poisoner’s poison while its source is there', () => {
-    expect(liveEffects([poisonerPoison], seats, () => false)).toEqual([poisonerPoison]);
+    expect(liveEffects([poisonerPoison], seats)).toEqual([poisonerPoison]);
   });
-  it('drops the Poisoner’s poison once its source is gone', () => {
-    expect(liveEffects([poisonerPoison], seats, e => e.sourceSeatId === 'p')).toEqual([]);
+  it('drops the Poisoner’s poison once its source is dead', () => {
+    expect(liveEffects([poisonerPoison], [{ ...seats[0], alive: false }, seats[1]])).toEqual([]);
   });
   it('drops it when the source seat is no longer that character', () => {
-    expect(liveEffects([poisonerPoison], [seat('p', 'imp', 'evil'), seat('e', 'empath')], () => false)).toEqual([]);
+    expect(liveEffects([poisonerPoison], [seat('p', 'imp', 'evil'), seat('e', 'empath')])).toEqual([]);
+  });
+  it('keeps an effect that outlives its source', () => {
+    const lasting = { ...poisonerPoison, needsLiveSource: false };
+    expect(liveEffects([lasting], [{ ...seats[0], alive: false }, seats[1]])).toEqual([lasting]);
   });
   it('never drops a Storyteller poison (no source)', () => {
-    expect(liveEffects([stPoison], seats, () => true)).toEqual([stPoison]);
+    expect(liveEffects([{ ...stPoison, needsLiveSource: true }], seats)).toHaveLength(1);
   });
 });
 

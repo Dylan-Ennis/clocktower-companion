@@ -14,8 +14,10 @@ export interface DaySeat {
   /** The real character. */
   characterId: string;
   alive: boolean;
-  /** Poisoned today (poison lasts from last night through the day). */
+  /** Poisoned today (poison lasts from last night through the day). Health is read from `effects`. */
   poisoned: boolean;
+  /** Every effect that holds today, on any seat: whether one counts can depend on another seat's health. */
+  effects: ActiveEffect[];
 }
 
 /**
@@ -51,14 +53,10 @@ const team = (s: DaySeat) => getCharacter(s.characterId).team;
 /** A day seat as the character modules read it ("alive at dusk" is alive now). */
 const asSeat = (s: DaySeat): SeatState => ({
   seatId: s.seatId, seatNumber: s.seatNumber, characterId: s.characterId, shownCharacterId: null,
-  alignment: getCharacter(s.characterId).defaultAlignment, aliveAtDusk: s.alive,
+  alignment: getCharacter(s.characterId).defaultAlignment, aliveAtDusk: s.alive, alive: s.alive,
 });
-/** Today's poison as an effect, so `isHealthy` reads it. */
-const effectsOf = (s: DaySeat): ActiveEffect[] => (s.poisoned
-  ? [{ seatId: s.seatId, effect: 'poisoned', sourceSeatId: null, sourceCharacterId: null, needsLiveSource: false }]
-  : []);
-/** Not poisoned, and not a character whose ability never works (the Drunk). */
-const healthy = (s: DaySeat) => isHealthy(s, effectsOf(s));
+/** Not poisoned or drunk today, and not a character whose ability never works (the Drunk). */
+const healthy = (s: DaySeat) => isHealthy(s, s.effects);
 
 /** Votes needed to put someone on the block: half the living players, rounded up. */
 export function voteThreshold(aliveCount: number): number {

@@ -1,5 +1,6 @@
 import type { Db } from '@/server/db';
 import { getCharacter } from '@/lib/characters';
+import { phaseRank } from '@/lib/characters/abilities/effects';
 import { moduleFor } from '@/lib/characters/abilities/registry';
 import { suggestWin, type WinReason, type WinSuggestion } from '@/lib/rules/day';
 import { daySeats, executionDoneOn } from '@/server/day';
@@ -8,9 +9,6 @@ import { logEvent } from '@/server/events';
 import { lockNightGame, nightNumber, type Rings } from '@/server/night';
 
 export type { WinReason, WinSuggestion };
-
-/** Order of phases: N1 < D1 < N2 < D2 … */
-const phaseRank = (phase: string) => nightNumber(phase) * 2 + (phase.startsWith('D') ? 1 : 0);
 
 /** Whether the game looks over. The ST confirms; nothing ends by itself. */
 export async function winSuggestion(db: Db, gameId: string): Promise<{ win: WinSuggestion | null; mayorHint: boolean }> {

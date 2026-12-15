@@ -9,14 +9,19 @@ export interface SeatState {
   seatId: string; seatNumber: number;
   characterId: string;            // real character now
   shownCharacterId: string | null; // what the player believes they are (Drunk)
-  alignment: Alignment;
+  alignment: Alignment;            // the side they are on now, which an ability can change
   aliveAtDusk: boolean;
+  alive: boolean;                 // alive at this point of the night (or day)
 }
 export interface ActiveEffect {
   seatId: string; effect: EffectKind;
   sourceSeatId: string | null; sourceCharacterId: string | null;
   /** The effect ends once its source is dead or no longer this character (the Poisoner's poison). */
   needsLiveSource: boolean;
+  /** The effect counts only while its source seat is healthy (the Innkeeper's protection). Default false. */
+  needsHealthySource?: boolean;
+  /** The last phase the effect is active in; null (the default) leaves it to the rule for its kind (`effectActiveIn`). */
+  endsPhase?: string | null;
 }
 export interface NightState {
   night: number;
@@ -62,6 +67,11 @@ export interface CharacterModule {
   resolveAuto?(action: ActionInput, state: NightState): ActiveEffect[]; // Poisoner, Monk, Butler
   /** The effect `resolveAuto` makes, and whether it needs a live source; declared with `resolveAuto`. */
   autoEffect?: { effect: EffectKind; needsLiveSource: boolean };
+  /**
+   * What this character's other effects need from their source. Never saved with an effect:
+   * whoever builds an `ActiveEffect` reads it here (`sourceNeeds`).
+   */
+  effectTraits?: Partial<Record<EffectKind, { needsLiveSource?: boolean; needsHealthySource?: boolean }>>;
   resolve?(action: ActionInput, state: NightState): Resolution;         // Imp
   preventsDeath?(death: PlannedDeath, holder: SeatState, state: NightState): 'prevented' | 'redirect_allowed' | null; // Soldier, Mayor
   info?: InfoHooks;

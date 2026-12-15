@@ -1,10 +1,13 @@
 import type { Db } from '@/server/db';
 import { charactersForScript, getCharacter } from '@/lib/characters';
+import { dayOf } from '@/lib/characters/abilities/effects';
+import { liveEffects } from '@/lib/characters/abilities/health';
 import { moduleFor } from '@/lib/characters/abilities/registry';
 import { demonSuccessor, onTheBlock, virginTrigger, voteThreshold, type DaySeat } from '@/lib/rules/day';
+import { loadActiveEffects } from '@/server/effects';
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
-import { lockNightGame, nightNumber, poisonedOnDay, type NightGame, type Rings } from '@/server/night';
+import { lockNightGame, nightNumber, type NightGame, type Rings } from '@/server/night';
 import { isUuid } from '@/server/sql';
 
 /** A nomination of a player whose ability reacts to it (the Virgin): what should happen and what was recorded. */
@@ -47,18 +50,22 @@ export interface DaySeatRow extends DaySeat {
   ghostVoteUsed: boolean;
 }
 
-/** Every seat as it is right now. */
+/**
+ * Every seat as it is right now, with the effects that hold on this day. Sources are read live,
+ * so a dead Poisoner's poison is gone, and undoing that death brings it back.
+ */
 export async function daySeats(tx: Db, gameId: string, day: number): Promise<DaySeatRow[]> {
-  const poisoned = await poisonedOnDay(tx, gameId, day);
+  const active = await loadActiveEffects(tx, gameId, dayOf(day));
   const { rows } = await tx.query<{
     id: string; seat_number: number; current_character_id: string; is_alive: boolean; player_id: string; channel_key: string; ghost_vote_used: boolean;
   }>(
     `select id, seat_number, current_character_id, is_alive, player_id, channel_key, ghost_vote_used
      from seats where game_id = $1 order by seat_number`,
     [gameId]);
+  const effects = liveEffects(active, rows.map(r => ({ seatId: r.id, characterId: r.current_character_id, alive: r.is_alive })));
   return rows.map(r => ({
     seatId: r.id, seatNumber: r.seat_number, characterId: r.current_character_id, alive: r.is_alive,
-    poisoned: poisoned.has(r.id), playerId: r.player_id, channelKey: r.channel_key, ghostVoteUsed: r.ghost_vote_used,
+    poisoned: effects.some(e => e.effect === 'poisoned' && e.seatId === r.id), effects, playerId: r.player_id, channelKey: r.channel_key, ghostVoteUsed: r.ghost_vote_used,
   }));
 }
 

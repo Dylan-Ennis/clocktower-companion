@@ -184,41 +184,6 @@ export function resolvesStep(characterId: string): boolean {
   return !!moduleOrNull(characterId)?.resolve;
 }
 
-/** Whether the effect this character makes needs a live source (the Poisoner's poison does): its module says. */
-function needsLiveSource(characterId: string, effect: EffectKind): boolean {
-  const auto = moduleOrNull(characterId)?.autoEffect;
-  return !!auto && auto.effect === effect && auto.needsLiveSource;
-}
-
-/**
- * Seats poisoned during day k: poison from night k lasts through the day, but poison that needs
- * a live source (the Poisoner's) only while that source is alive and still the same character.
- * Read live, so undoing a death brings the poison back. A row saved before sources were recorded
- * has a source player but no source character: its source is the character that player had at
- * that night's dusk.
- */
-export async function poisonedOnDay(tx: Db, gameId: string, day: number): Promise<Set<string>> {
-  const { rows } = await tx.query<{
-    seat_id: string; has_source: boolean; source_character_id: string | null; source_alive: boolean | null; source_now: string | null;
-  }>(
-    `select s.id as seat_id, e.source_player_id is not null as has_source,
-            coalesce(e.source_character_id, np.character_id) as source_character_id,
-            src.is_alive as source_alive, src.current_character_id as source_now
-     from status_effects e
-     join seats s on s.game_id = e.game_id and s.player_id = e.player_id
-     left join seats src on src.game_id = e.game_id and src.player_id = e.source_player_id
-     left join night_prompts np on np.game_id = e.game_id and np.phase = e.phase and np.seat_id = src.id and np.kind = 'dusk'
-     where e.game_id = $1 and e.phase = $2 and e.effect = 'poisoned'`,
-    [gameId, `N${day}`]);
-  const holds = (r: (typeof rows)[number]) => {
-    if (!r.has_source) return true;
-    if (r.source_character_id === null) return !!r.source_alive;
-    if (!needsLiveSource(r.source_character_id, 'poisoned')) return true;
-    return !!r.source_alive && r.source_now === r.source_character_id;
-  };
-  return new Set(rows.filter(holds).map(r => r.seat_id));
-}
-
 /**
  * Each dusk action's automatic effects (the first action per character, as nightFacts counts
  * them), with the action they came from. Health is not asked: this says what an action makes,
@@ -230,7 +195,7 @@ function autoEffects(actions: LoadedAction[], snapshot: SnapshotSeat[]): { effec
     seats: snapshot.map(s => ({
       seatId: s.seatId, seatNumber: s.seatNumber, characterId: s.characterId,
       shownCharacterId: s.actingAs !== s.characterId ? s.actingAs : null,
-      alignment: getCharacter(s.characterId).defaultAlignment, aliveAtDusk: s.aliveAtDusk,
+      alignment: getCharacter(s.characterId).defaultAlignment, aliveAtDusk: s.aliveAtDusk, alive: s.aliveAtDusk,
     })),
     effects: [],
   };

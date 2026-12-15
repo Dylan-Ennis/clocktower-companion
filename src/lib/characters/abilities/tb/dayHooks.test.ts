@@ -6,7 +6,7 @@ import type { SeatState } from '../types';
 const seat = (characterId: string, n: number, opts: Partial<SeatState> = {}): SeatState => ({
   seatId: characterId, seatNumber: n, characterId, shownCharacterId: null,
   alignment: ['poisoner', 'scarletwoman', 'baron', 'spy', 'imp'].includes(characterId) ? 'evil' : 'good',
-  aliveAtDusk: true, ...opts,
+  aliveAtDusk: true, alive: true, ...opts,
 });
 
 describe('slayer.dayShot', () => {

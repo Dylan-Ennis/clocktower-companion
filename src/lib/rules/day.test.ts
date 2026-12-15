@@ -1,8 +1,11 @@
+import { storytellerPoison } from '@/lib/characters/abilities/effects';
 import { onTheBlock, scarletWomanTakes, slayerShooter, slayerShot, suggestWin, virginTrigger, voteThreshold, type DaySeat } from '@/lib/rules/day';
 
 const seat = (characterId: string, n: number, opts: Partial<DaySeat> = {}): DaySeat => ({
-  seatId: characterId, seatNumber: n, characterId, alive: true, poisoned: false, ...opts,
+  seatId: characterId, seatNumber: n, characterId, alive: true, poisoned: false, effects: [], ...opts,
 });
+/** The seat, poisoned today. */
+const poison = (s: DaySeat): DaySeat => ({ ...s, poisoned: true, effects: [storytellerPoison(s.seatId)] });
 const TOWN = ['washerwoman', 'slayer', 'virgin', 'saint', 'mayor', 'recluse', 'spy', 'scarletwoman', 'imp'].map((c, i) => seat(c, i + 1));
 const at = (id: string, seats = TOWN) => seats.find(s => s.seatId === id)!;
 const kill = (ids: string[], seats = TOWN) => seats.map(s => (ids.includes(s.seatId) ? { ...s, alive: false } : s));
@@ -35,7 +38,7 @@ describe('slayerShot', () => {
     expect(slayerShot(at('slayer'), at('imp'), false)).toEqual({ hit: true, registrationPossible: false });
   });
   it('misses when poisoned, already used, the Drunk, or not the Slayer', () => {
-    expect(slayerShot({ ...at('slayer'), poisoned: true }, at('imp'), false).hit).toBe(false);
+    expect(slayerShot(poison(at('slayer')), at('imp'), false).hit).toBe(false);
     expect(slayerShot(at('slayer'), at('imp'), true).hit).toBe(false);
     expect(slayerShot(seat('drunk', 2), at('imp'), false).hit).toBe(false);
     expect(slayerShot(at('mayor'), at('imp'), false).hit).toBe(false);
@@ -52,7 +55,7 @@ describe('virginTrigger', () => {
   it('does not trigger on an Outsider or Minion, when poisoned, or the second time', () => {
     expect(virginTrigger(at('virgin'), at('saint'), false).triggers).toBe(false);
     expect(virginTrigger(at('virgin'), at('scarletwoman'), false).triggers).toBe(false);
-    expect(virginTrigger({ ...at('virgin'), poisoned: true }, at('washerwoman'), false).triggers).toBe(false);
+    expect(virginTrigger(poison(at('virgin')), at('washerwoman'), false).triggers).toBe(false);
     expect(virginTrigger(at('virgin'), at('washerwoman'), true).triggers).toBe(false);
   });
   it('flags a Spy nominator', () => {
@@ -66,7 +69,7 @@ describe('scarletWomanTakes', () => {
   });
   it('not with 4, not poisoned, not dead', () => {
     expect(scarletWomanTakes(TOWN, 'imp', 4)).toBeNull();
-    expect(scarletWomanTakes(TOWN.map(s => (s.seatId === 'scarletwoman' ? { ...s, poisoned: true } : s)), 'imp', 9)).toBeNull();
+    expect(scarletWomanTakes(TOWN.map(s => (s.seatId === 'scarletwoman' ? poison(s) : s)), 'imp', 9)).toBeNull();
     expect(scarletWomanTakes(kill(['scarletwoman']), 'imp', 8)).toBeNull();
   });
 });

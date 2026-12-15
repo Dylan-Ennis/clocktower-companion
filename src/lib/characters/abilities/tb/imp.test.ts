@@ -7,7 +7,7 @@ import type { ActiveEffect, NightState, SeatState } from '../types';
 const seat = (characterId: string, n: number, opts: Partial<SeatState> = {}): SeatState => ({
   seatId: characterId, seatNumber: n, characterId, shownCharacterId: null,
   alignment: ['poisoner', 'scarletwoman', 'baron', 'spy', 'imp'].includes(characterId) ? 'evil' : 'good',
-  aliveAtDusk: true, ...opts,
+  aliveAtDusk: true, alive: true, ...opts,
 });
 const base: SeatState[] = [
   seat('poisoner', 1), seat('monk', 2), seat('imp', 3), seat('soldier', 4), seat('mayor', 5),
@@ -17,7 +17,7 @@ const poisoned = (seatId: string): ActiveEffect =>
   ({ seatId, effect: 'poisoned', sourceSeatId: 'poisoner', sourceCharacterId: 'poisoner', needsLiveSource: true });
 const protectedBy = (seatId: string): ActiveEffect =>
   ({ seatId, effect: 'protected', sourceSeatId: 'monk', sourceCharacterId: 'monk', needsLiveSource: false });
-const dead = (seats: SeatState[], ...ids: string[]) => seats.map(s => (ids.includes(s.seatId) ? { ...s, aliveAtDusk: false } : s));
+const dead = (seats: SeatState[], ...ids: string[]) => seats.map(s => (ids.includes(s.seatId) ? { ...s, aliveAtDusk: false, alive: false } : s));
 
 const resolve = (target: string, effects: ActiveEffect[] = [], seats = base) => {
   const state: NightState = { night: 2, seats, effects };

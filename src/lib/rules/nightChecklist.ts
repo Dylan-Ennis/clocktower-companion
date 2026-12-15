@@ -47,7 +47,7 @@ export function actingCharacterFor(seat: NightSeat): Character {
 /** The seat as the character modules read it (seat order stands in for the seat number; alignment is the character's own). */
 const asSeat = (seat: NightSeat, index: number): SeatState => ({
   seatId: seat.seatId, seatNumber: index + 1, characterId: seat.characterId, shownCharacterId: seat.drunkShownCharacterId,
-  alignment: getCharacter(seat.characterId).defaultAlignment, aliveAtDusk: seat.aliveAtDusk,
+  alignment: getCharacter(seat.characterId).defaultAlignment, aliveAtDusk: seat.aliveAtDusk, alive: seat.aliveAtDusk,
 });
 
 /** The ST's checklist for one night, in official night order. */
