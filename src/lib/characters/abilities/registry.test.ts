@@ -15,8 +15,9 @@ describe('ability registry', () => {
       expect(() => getCharacter(m.id)).not.toThrow();
     }
   });
-  it('has 22 modules with unique ids', () => {
-    expect(new Set(allModules().map((m) => m.id)).size).toBe(22);
+  it('has 47 modules with unique ids (22 Trouble Brewing, 25 Bad Moon Rising)', () => {
+    expect(allModules()).toHaveLength(47);
+    expect(new Set(allModules().map((m) => m.id)).size).toBe(47);
   });
   it('carries the plain flags', () => {
     expect(moduleFor('baron').outsiderShifts).toEqual([2]);

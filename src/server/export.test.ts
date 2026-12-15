@@ -214,7 +214,7 @@ describe('export coverage (review)', () => {
     const db = await createTestDb();
     const { groupId } = await createGroup(db, 'G');
     const files = await exportGroup(db, groupId);
-    const safe = new Set(['group_code', 'room_code', 'name_key']);
+    const safe = new Set(['group_code', 'room_code', 'name_key', 'prefill_key']);
     for (const [name, text] of Object.entries(files).filter(([f]) => f.endsWith('.csv'))) {
       const header = text.split('\r\n')[0].split(',');
       const risky = header.filter(c => /hash|key|token|code/.test(c) && !safe.has(c));

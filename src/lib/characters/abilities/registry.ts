@@ -24,6 +24,31 @@ import { spy } from './tb/spy';
 import { scarletwoman } from './tb/scarletwoman';
 import { baron } from './tb/baron';
 import { imp } from './tb/imp';
+import { grandmother } from './bmr/grandmother';
+import { sailor } from './bmr/sailor';
+import { chambermaid } from './bmr/chambermaid';
+import { exorcist } from './bmr/exorcist';
+import { innkeeper } from './bmr/innkeeper';
+import { gambler } from './bmr/gambler';
+import { gossip } from './bmr/gossip';
+import { courtier } from './bmr/courtier';
+import { professor } from './bmr/professor';
+import { minstrel } from './bmr/minstrel';
+import { tealady } from './bmr/tealady';
+import { pacifist } from './bmr/pacifist';
+import { fool } from './bmr/fool';
+import { goon } from './bmr/goon';
+import { lunatic } from './bmr/lunatic';
+import { tinker } from './bmr/tinker';
+import { moonchild } from './bmr/moonchild';
+import { godfather } from './bmr/godfather';
+import { devilsadvocate } from './bmr/devilsadvocate';
+import { assassin } from './bmr/assassin';
+import { mastermind } from './bmr/mastermind';
+import { zombuul } from './bmr/zombuul';
+import { pukka } from './bmr/pukka';
+import { shabaloth } from './bmr/shabaloth';
+import { po } from './bmr/po';
 
 const MODULES: CharacterModule[] = [
   washerwoman,
@@ -48,6 +73,31 @@ const MODULES: CharacterModule[] = [
   scarletwoman,
   baron,
   imp,
+  grandmother,
+  sailor,
+  chambermaid,
+  exorcist,
+  innkeeper,
+  gambler,
+  gossip,
+  courtier,
+  professor,
+  minstrel,
+  tealady,
+  pacifist,
+  fool,
+  goon,
+  lunatic,
+  tinker,
+  moonchild,
+  godfather,
+  devilsadvocate,
+  assassin,
+  mastermind,
+  zombuul,
+  pukka,
+  shabaloth,
+  po,
 ];
 
 /** Indexes modules by id; two modules with one id is a mistake, not an override. */

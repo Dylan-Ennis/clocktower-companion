@@ -7,7 +7,7 @@ describe('db layer', () => {
   it('test database has the migrations and seed applied', async () => {
     const db = await createTestDb();
     const { rows } = await db.query<{ n: number }>('select count(*)::int as n from characters');
-    expect(rows[0].n).toBe(22);
+    expect(rows[0].n).toBe(47);
   });
 
   it('a transaction that throws rolls back', async () => {

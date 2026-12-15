@@ -4,6 +4,8 @@ export type Alignment = 'good' | 'evil';
 export type ActionType =
   | 'choose_one_player'
   | 'choose_two_players'
+  | 'choose_character'
+  | 'choose_player_and_character'
   | 'info_only'
   | 'on_death'
   | 'see_grimoire'
@@ -11,6 +13,7 @@ export type ActionType =
   | 'day_ability'
   | 'none';
 export type Wake = 'dusk' | 'triggered';
+export type PromptTargets = 'any' | 'alive' | 'dead';
 export type Trigger = 'died_tonight';
 export type SpecialStepKind = 'dusk' | 'minion_info' | 'demon_info' | 'dawn';
 
@@ -31,6 +34,10 @@ export interface Character {
   abilityText: string;
   /** Storyteller hints shown on the night checklist. */
   hints: string[];
+  /** Which players the phone offers as targets. JSON only, not stored in the database. Default 'any'. */
+  promptTargets?: PromptTargets;
+  /** True when the player may submit "nobody" (once-per-game abilities, the Po). JSON only. Default false. */
+  promptOptional?: boolean;
 }
 
 export interface SpecialStep {

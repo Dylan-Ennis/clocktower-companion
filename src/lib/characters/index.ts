@@ -1,4 +1,5 @@
 import troubleBrewing from '@/data/characters/trouble-brewing.json';
+import badMoonRising from '@/data/characters/bad-moon-rising.json';
 import type { Character, Edition, ScriptData } from './types';
 
 export type * from './types';
@@ -9,7 +10,7 @@ interface ScriptFile {
 }
 
 /** Bundled script files. Later scripts are appended here. */
-const files: ScriptFile[] = [troubleBrewing as ScriptFile];
+const files: ScriptFile[] = [troubleBrewing as ScriptFile, badMoonRising as ScriptFile];
 
 const scripts = new Map<string, ScriptData>();
 const characters = new Map<string, Character>();

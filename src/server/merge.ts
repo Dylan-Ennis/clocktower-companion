@@ -11,6 +11,7 @@ export const PLAYER_REFERENCES: readonly { table: string; column: string }[] = [
   { table: 'night_actions', column: 'player_id' },
   { table: 'night_actions', column: 'target_1_id' },
   { table: 'night_actions', column: 'target_2_id' },
+  { table: 'night_actions', column: 'target_3_id' },
   { table: 'status_effects', column: 'player_id' },
   { table: 'status_effects', column: 'source_player_id' },
   { table: 'info_given', column: 'player_id' },

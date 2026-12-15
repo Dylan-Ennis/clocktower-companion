@@ -14,6 +14,10 @@ const newColumns: [string, string][] = [
   ['status_effects', 'source_character_id'], ['status_effects', 'ends_phase'], ['status_effects', 'step_action_id'],
   ['role_changes', 'source_character_id'], ['role_changes', 'step_action_id'],
   ['night_actions', 'blocked_by_character_id'],
+  ['night_prompts', 'optional'], ['night_prompts', 'choose_character'], ['night_prompts', 'targets_must_be'],
+  ['night_prompts', 'not_seat_ids'], ['night_prompts', 'waits_for_seat_id'], ['night_prompts', 'released_at'],
+  ['night_actions', 'target_3_id'], ['night_actions', 'target_character_id'], ['night_actions', 'prefill_key'],
+  ['info_given', 'step_action_id'],
 ];
 
 const newValues: [string, string[]][] = [
@@ -23,6 +27,8 @@ const newValues: [string, string[]][] = [
   ['night_outcome', ['blocked', 'exorcised', 'no_action']],
   ['info_type', ['characters', 'players']],
   ['win_reason', ['mastermind_good_executed', 'mastermind_evil_executed', 'mastermind_no_execution']],
+  ['action_type', ['choose_character', 'choose_player_and_character']],
+  ['day_ability_result', ['execution_survived', 'gossip_true', 'gossip_false', 'gossip_unsure', 'moonchild_pick']],
 ];
 
 describe('any-script schema', () => {
@@ -39,6 +45,26 @@ describe('any-script schema', () => {
   it.each(newValues)('has the new %s values', async (type, values) => {
     const { rows } = await db.query<{ v: string }>(`select unnest(enum_range(null::${type}))::text as v`);
     expect(rows.map(r => r.v)).toEqual(expect.arrayContaining(values));
+  });
+
+  it('night_prompts accepts choose_count 0 to 3 and refuses 4', async () => {
+    const pg = new PGlite();
+    await applyMigrations(pg);
+    const { rows: [g] } = await pg.query<{ id: string }>(`insert into groups (name, group_code, admin_code_hash) values ('G', 'GC', 'x') returning id`);
+    const { rows: [p] } = await pg.query<{ id: string }>(`insert into players (group_id, display_name, name_key) values ($1, 'A', 'a') returning id`, [g.id]);
+    const { rows: [game] } = await pg.query<{ id: string }>(
+      `insert into games (group_id, room_code, st_code_hash, script_id, player_count) values ($1, 'ROOM', 'x', 'bad-moon-rising', 7) returning id`, [g.id]);
+    const { rows: [seat] } = await pg.query<{ id: string }>(
+      `insert into seats (game_id, player_id, seat_number, seat_token_hash, channel_key) values ($1, $2, 1, 'x', 'k') returning id`, [game.id, p.id]);
+    const insert = (phase: string, count: number) => pg.query(
+      `insert into night_prompts (game_id, phase, seat_id, kind, character_id, acting_character_id, alive_at_dusk, title, choose_count, allow_self, record_as)
+       values ($1, $2, $3, 'dusk', 'po', 'po', true, 't', $4, true, 'night_action')`, [game.id, phase, seat.id, count]);
+    await insert('N1', 0);
+    await insert('N2', 3);
+    await expect(insert('N3', 4)).rejects.toThrow();
+    const { rows } = await pg.query<{ optional: boolean; choose_character: boolean; targets_must_be: string; not_seat_ids: string[] }>(
+      'select optional, choose_character, targets_must_be, not_seat_ids from night_prompts where phase = $1', ['N1']);
+    expect(rows[0]).toEqual({ optional: false, choose_character: false, targets_must_be: 'any', not_seat_ids: [] });
   });
 
   it('back-fills sources, the outsider shift and the character pool for existing games', async () => {
