@@ -1,6 +1,7 @@
 // Test helper: a started game with the given characters, every role already revealed.
 import { charactersForScript, getCharacter } from '@/lib/characters';
 import type { Db } from '@/server/db';
+import type { InfoDraft } from '@/lib/rules/info';
 import { createGame, joinGame, listSeats, type SeatRow } from '@/server/games';
 import { createGroup } from '@/server/groups';
 import { revealNext } from '@/server/phone';
@@ -22,6 +23,8 @@ export async function startedGame(
     drunkShown?: string; revealRoles?: boolean; groupId?: string; isPractice?: boolean; names?: string[]; playMode?: 'in_person' | 'online';
     /** Default 'trouble-brewing'. */
     scriptId?: string;
+    /** The Storyteller's own fake Demon info per seat (the Lunatic's), from the seats in seat order. */
+    fakeDemonInfo?: (seats: SeatRow[]) => Record<string, InfoDraft>;
   } = {},
 ): Promise<StartedGame> {
   const groupId = opts.groupId ?? (await createGroup(db, 'Night group')).groupId;
@@ -51,7 +54,7 @@ export async function startedGame(
     bluffs,
     redHerringSeatId: characters.includes('fortuneteller') ? before[redHerringIndex].id : null,
   });
-  await startGame(db, g.gameId);
+  await startGame(db, g.gameId, opts.fakeDemonInfo ? { fakeDemonInfo: opts.fakeDemonInfo(before) } : {});
   const seats = await listSeats(db, g.gameId);
   if (opts.revealRoles !== false) for (const s of seats) await revealNext(db, s);
   return {

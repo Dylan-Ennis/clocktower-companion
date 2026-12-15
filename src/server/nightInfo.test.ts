@@ -8,6 +8,10 @@ import { nightView, setPoisonOverride, type NightRowCharacter } from '@/server/n
 import { openPrompt, submitPrompt } from '@/server/nightPhone';
 import { confirmKill, reopenPrompt, sendTrigger } from '@/server/nightSt';
 import { phoneView, revealNext } from '@/server/phone';
+import { resendRole } from '@/server/setup';
+import { confirmStep } from '@/server/steps';
+import { resolution } from '@/lib/characters/abilities/resolution';
+import { moduleFor } from '@/lib/characters/abilities/registry';
 import { startedGame, type StartedGame } from '@/server/nightTestKit';
 import type { Db } from '@/server/db';
 
@@ -330,14 +334,16 @@ describe('Bad Moon Rising info', () => {
   // Night 1 cast: 12 players, 7 Townsfolk, 2 Outsiders, 2 Minions, the Demon. Evil: the Godfather (4), the Devil's Advocate (7), the Pukka (8).
   const FIRST = ['grandmother', 'chambermaid', 'sailor', 'godfather', 'lunatic', 'goon', 'devilsadvocate', 'pukka', 'innkeeper', 'tealady', 'pacifist', 'fool'];
   // Night 2 cast: 10 players. The Mastermind has nothing to do at night; the Po is the Demon.
+  const WITH_ASSASSIN = ['sailor', 'innkeeper', 'chambermaid', 'grandmother', 'mastermind', 'po', 'assassin', 'tealady', 'pacifist', 'fool'];
+  const WITH_TINKER = ['sailor', 'innkeeper', 'chambermaid', 'grandmother', 'tinker', 'goon', 'mastermind', 'devilsadvocate', 'tealady', 'pacifist', 'fool', 'po'];
   const SECOND = ['sailor', 'innkeeper', 'chambermaid', 'grandmother', 'mastermind', 'po', 'devilsadvocate', 'tealady', 'pacifist', 'fool'];
   const id = (c: string) => g.seatOf(c).id;
   const effectRows = async () =>
     (await db.query<{ phase: string; player_id: string; effect: string; ends_phase: string | null; source_player_id: string | null; source_character_id: string | null; step_action_id: string | null }>(
       `select phase, player_id, effect::text as effect, ends_phase, source_player_id, source_character_id, step_action_id
        from status_effects where game_id = $1 and effect = 'grandchild'`, [g.gameId])).rows;
-  const nightTwo = async () => {
-    g = await startedGame(db, SECOND, { scriptId: BMR });
+  const nightTwo = async (cast: string[] = SECOND) => {
+    g = await startedGame(db, cast, { scriptId: BMR });
     await openNight(db, g.gameId);
     await dawn(db, g.gameId);
     for (const s of g.seats) await revealNext(db, s);
@@ -476,16 +482,18 @@ describe('Bad Moon Rising info', () => {
       expect((await sentInfoFor(db, g.gameId, 'N1')).get(id('godfather'))!.find(i => i.infoType === 'characters')!.draft).toEqual({ type: 'characters', characterIds: [] });
     });
 
-    it("the Lunatic's minions shown and bluffs shown are saved whole; the real Demon info and the Demon's players row have their own", async () => {
-      const draft = { type: 'demon_info' as const, minionSeatIds: [id('sailor'), id('goon')], bluffIds: ['monk', 'mayor', 'soldier'] };
-      await sendInfo(db, g.gameId, id('lunatic'), { draft });
-      expect(await listColumns('demon_info', 'lunatic')).toEqual([{
-        shown_player_ids: [g.seatOf('sailor').playerId, g.seatOf('goon').playerId], shown_character_ids: ['monk', 'mayor', 'soldier'], shown_character_id: null,
+    it("the Lunatic's minions shown and bluffs shown are saved whole at Start; the real Demon info and the Demon's players row have their own", async () => {
+      const draftOf = (seats: { id: string }[]) => ({ type: 'demon_info' as const, minionSeatIds: [seats[2].id, seats[5].id], bluffIds: ['monk', 'mayor', 'soldier'] });
+      const own = await startedGame(db, FIRST, { scriptId: BMR, fakeDemonInfo: seats => ({ [seats[4].id]: draftOf(seats) }) });
+      const cols = async (infoType: string, who: string) =>
+        (await db.query(`select shown_player_ids, shown_character_ids, shown_character_id from info_given where game_id = $1 and player_id = $2 and info_type = $3`,
+          [own.gameId, own.seatOf(who).playerId, infoType])).rows;
+      expect(await cols('demon_info', 'lunatic')).toEqual([{
+        shown_player_ids: [own.seatOf('sailor').playerId, own.seatOf('goon').playerId], shown_character_ids: ['monk', 'mayor', 'soldier'], shown_character_id: null,
       }]);
-      expect((await sentInfoFor(db, g.gameId, 'N1')).get(id('lunatic'))![0].draft).toEqual(draft);
       // The real Demon's info and "Your Lunatic is" are rows too: the first has no lists, the second its player.
-      expect(await listColumns('demon_info', 'pukka')).toEqual([{ shown_player_ids: null, shown_character_ids: null, shown_character_id: null }]);
-      expect(await listColumns('players', 'pukka')).toEqual([{ shown_player_ids: [g.seatOf('lunatic').playerId], shown_character_ids: null, shown_character_id: 'lunatic' }]);
+      expect(await cols('demon_info', 'pukka')).toEqual([{ shown_player_ids: null, shown_character_ids: null, shown_character_id: null }]);
+      expect(await cols('players', 'pukka')).toEqual([{ shown_player_ids: [own.seatOf('lunatic').playerId], shown_character_ids: null, shown_character_id: 'lunatic' }]);
     });
 
     it('rows with no list leave both columns null', async () => {
@@ -519,48 +527,71 @@ describe('Bad Moon Rising info', () => {
       (await db.query<{ info_type: string; info_text: string; released_at: string | null; shown_player_1_id: string | null; shown_character_id: string | null }>(
         `select info_type::text as info_type, info_text, released_at::text as released_at, shown_player_1_id, shown_character_id from info_given
          where game_id = $1 and player_id = $2 and info_type in ('demon_info', 'players') order by info_type`, [g.gameId, g.seatOf('pukka').playerId])).rows;
+    const lunaticRows = async (gameId = g.gameId, who = g.seatOf('lunatic')) =>
+      (await db.query<{ info_type: string; info_text: string; info_is_true: string; released_at: string | null; step_action_id: string | null }>(
+        `select info_type::text as info_type, info_text, info_is_true::text as info_is_true, released_at::text as released_at, step_action_id from info_given
+         where game_id = $1 and player_id = $2 and info_type = 'demon_info'`, [gameId, who.playerId])).rows;
+    const shape = (card: unknown) => Object.keys(card as object).sort().join(',');
+    const firstLine = (card: unknown) => (card as { teamInfo: string }).teamInfo.split('\n\n')[0].replace(/P\d+/g, 'P#').replace(/[A-Z][a-z]+(, [A-Z][a-z]+)*\.$/, 'Names.');
 
-    it('names as many players as there are real Minions, none of them a Minion or the Lunatic', async () => {
+    it('names as many players as there are real Minions, in seat order, none of them a Minion or the Lunatic', async () => {
       const d = suggestInfo('lunatic', await loadInfoContext(db, g.gameId, 'N1', id('lunatic')))!;
       if (d.type !== 'demon_info') throw new Error('expected demon info');
       expect(d.minionSeatIds).toHaveLength(2);
       for (const s of d.minionSeatIds!) expect([id('godfather'), id('devilsadvocate'), id('lunatic')]).not.toContain(s);
+      const numbers = d.minionSeatIds!.map(s => g.seats.find(x => x.id === s)!.seatNumber);
+      expect(numbers).toEqual([...numbers].sort((a, b) => a - b));
       expect(d.bluffIds).toHaveLength(3);
     });
 
-    it('is sent as its own info, apart from the real Demon info, and comes back with its lists', async () => {
-      const d = suggestInfo('lunatic', await loadInfoContext(db, g.gameId, 'N1', id('lunatic')))!;
-      await sendInfo(db, g.gameId, id('lunatic'), { draft: d });
-      const sent = (await sentInfoFor(db, g.gameId, 'N1')).get(id('lunatic'))!;
-      expect(sent).toHaveLength(1);
-      expect(sent[0]).toMatchObject({ infoType: 'demon_info', truth: 'n_a', draft: d, released: false });
-      expect(sent[0].text).toMatch(/^Your Minions: P\d+, P\d+\. Three characters not in play: /);
-      // The real Demon's info is untouched.
-      expect((await demonRows()).filter(r => r.info_type === 'demon_info')).toHaveLength(1);
+    it('is written at Start, released, the same way as the real Demon info', async () => {
+      const [row, ...more] = await lunaticRows();
+      expect(more).toEqual([]);
+      expect(row).toMatchObject({ info_type: 'demon_info', info_is_true: 'n_a', step_action_id: null });
+      expect(row.released_at).not.toBeNull();
+      expect(row.info_text).toMatch(/^Your Minions: P\d+, P\d+\. Three characters not in play: /);
+      expect((await demonRows()).find(r => r.info_type === 'demon_info')!.released_at).toBe(row.released_at);
     });
 
-    it('sending again replaces it, and it never blocks the real Demon info', async () => {
-      const ctx = await loadInfoContext(db, g.gameId, 'N1', id('lunatic'));
-      const d = suggestInfo('lunatic', ctx)!;
-      await sendInfo(db, g.gameId, id('lunatic'), { draft: d });
-      await sendInfo(db, g.gameId, id('lunatic'), { draft: { ...d, minionSeatIds: [id('chambermaid'), id('sailor')] } as typeof d });
-      const mine = await db.query(`select 1 from info_given where game_id = $1 and player_id = $2 and info_type = 'demon_info'`, [g.gameId, g.seatOf('lunatic').playerId]);
-      expect(mine.rows).toHaveLength(1);
-      expect((await sentInfoFor(db, g.gameId, 'N1')).get(id('lunatic'))![0].text).toMatch(/^Your Minions: P2, P3\./);
-    });
-
-    it('reaches the Lunatic at dawn, as the Demon info does', async () => {
+    it('is not sent, changed or suggested at night any more', async () => {
+      expect((await errOf(sendInfo(db, g.gameId, id('lunatic'), { draft: { type: 'demon_info', minionSeatIds: [id('sailor'), id('goon')], bluffIds: ['monk', 'mayor', 'soldier'] } })))?.code).toBe('INVALID_STATE');
       await dawn(db, g.gameId);
-      const card = await revealNext(db, g.seatOf('lunatic'));
-      expect(card).toMatchObject({ kind: 'info', text: expect.stringMatching(/^Your Minions: .*Three characters not in play/) });
+      expect(await lunaticRows()).toHaveLength(1);
     });
 
-    it('a Lunatic killed tonight gets no fake info, and the Demon keeps its own', async () => {
-      await markDeath(db, g.gameId, id('lunatic'), { demonKill: false, scarletWomanTakesOver: false });
-      await dawn(db, g.gameId);
-      const { rows: mine } = await db.query(`select 1 from info_given where game_id = $1 and player_id = $2 and info_type = 'demon_info'`, [g.gameId, g.seatOf('lunatic').playerId]);
-      expect(mine).toEqual([]);
-      expect((await demonRows()).filter(r => r.info_type === 'demon_info')).toHaveLength(1);
+    it("uses the Storyteller's draft given at Start, checked like any draft", async () => {
+      const draftOf = (seats: { id: string }[], minions = [2, 1]) => ({ type: 'demon_info' as const, minionSeatIds: minions.map(i => seats[i].id), bluffIds: ['monk', 'mayor', 'soldier'] });
+      const own = await startedGame(db, FIRST, { scriptId: BMR, fakeDemonInfo: seats => ({ [seats[4].id]: draftOf(seats) }) });
+      expect((await lunaticRows(own.gameId, own.seatOf('lunatic')))[0].info_text).toBe('Your Minions: P2, P3. Three characters not in play: Monk, Mayor, Soldier.');
+      expect((await errOf(startedGame(db, FIRST, { scriptId: BMR, fakeDemonInfo: seats => ({ [seats[4].id]: draftOf(seats, [2]) }) })))?.code).toBe('BAD_REQUEST');
+      // A seat that is told no Demon info cannot be given a draft.
+      expect((await errOf(startedGame(db, FIRST, { scriptId: BMR, fakeDemonInfo: seats => ({ [seats[0].id]: draftOf(seats) }) })))?.code).toBe('BAD_REQUEST');
+    });
+
+    it('looks the same on the phone as the real Demon info: at Start, on a reminder, and at dawn', async () => {
+      const fresh = await startedGame(db, FIRST, { scriptId: BMR, revealRoles: false });
+      const [pukka, lunatic] = [fresh.seatOf('pukka'), fresh.seatOf('lunatic')];
+      const start = [await revealNext(db, pukka), await revealNext(db, lunatic)];
+      expect(start.map(c => c!.kind)).toEqual(['role', 'role']);
+      expect(shape(start[0])).toBe(shape(start[1]));
+      expect(firstLine(start[0])).toBe(firstLine(start[1]));
+      await resendRole(db, fresh.gameId, pukka.id);
+      await resendRole(db, fresh.gameId, lunatic.id);
+      const again = [await revealNext(db, pukka), await revealNext(db, lunatic)];
+      expect(again.map(c => c!.kind)).toEqual(['role_reminder', 'role_reminder']);
+      expect(shape(again[0])).toBe(shape(again[1]));
+      expect(firstLine(again[0])).toBe(firstLine(again[1]));
+      await openNight(db, fresh.gameId);
+      await dawn(db, fresh.gameId);
+      const morning = [await revealNext(db, pukka), await revealNext(db, lunatic)];
+      expect(morning[0]!.kind).toBe(morning[1]!.kind);
+      expect(shape(morning[0])).toBe(shape(morning[1]));
+    });
+
+    it("the Lunatic's row on the night screen shows what they were told, with no draft to send", async () => {
+      const row = (await nightView(db, g.gameId)).rows.find((r): r is NightRowCharacter => r.kind === 'character' && r.characterId === 'lunatic')!;
+      expect(row.info).toMatchObject({ kind: 'lunatic', suggestion: null, sent: { infoType: 'demon_info', released: true, truth: 'n_a' } });
+      expect(row.info!.sent!.text).toMatch(/^Your Minions: /);
     });
 
     it('the Demon is told who the Lunatic is, as a separate message released with its role', async () => {
@@ -580,7 +611,6 @@ describe('Bad Moon Rising info', () => {
 
     it('the Demon is told at the demon_info step too, once, and the Lunatic row does not count as "already shown"', async () => {
       await db.query(`delete from info_given where game_id = $1 and info_type in ('demon_info', 'players') and player_id = $2`, [g.gameId, g.seatOf('pukka').playerId]);
-      await sendInfo(db, g.gameId, id('lunatic'), { draft: suggestInfo('lunatic', await loadInfoContext(db, g.gameId, 'N1', id('lunatic')))! });
       await sendTeamInfo(db, g.gameId, 'demon_info');
       const mine = await demonRows();
       expect(mine.map(r => [r.info_type, r.info_text.slice(0, 16)])).toEqual([['demon_info', 'Your Minions: P4'], ['players', 'Your Lunatic is ']]);
@@ -588,19 +618,16 @@ describe('Bad Moon Rising info', () => {
       expect((await errOf(sendTeamInfo(db, g.gameId, 'demon_info')))?.code).toBe('INVALID_STATE');
     });
 
-    it("shows on the Storyteller's night screen as the Lunatic's own, and not as the Demon info step being sent", async () => {
-      const view = async () => (await nightView(db, g.gameId)).rows;
-      const lunaticRow = async () => (await view()).find((r): r is NightRowCharacter => r.kind === 'character' && r.characterId === 'lunatic')!;
-      const demonStep = async () => (await view()).find(r => r.kind === 'special' && r.step === 'demon_info');
+    it('a role reminder never shows team info that is not released yet', async () => {
       await db.query(`delete from info_given where game_id = $1 and info_type in ('demon_info', 'players') and player_id = $2`, [g.gameId, g.seatOf('pukka').playerId]);
-      expect((await lunaticRow()).info).toMatchObject({ kind: 'lunatic', sent: null, suggestion: { type: 'demon_info' } });
-      expect(await demonStep()).toMatchObject({ sent: false });
-      const draft = (await lunaticRow()).info!.suggestion!;
-      await sendInfo(db, g.gameId, id('lunatic'), { draft });
-      expect((await lunaticRow()).info!.sent).toMatchObject({ infoType: 'demon_info', draft });
-      expect(await demonStep()).toMatchObject({ sent: false });
       await sendTeamInfo(db, g.gameId, 'demon_info');
-      expect(await demonStep()).toMatchObject({ sent: true });
+      await resendRole(db, g.gameId, id('pukka'));
+      const card = await revealNext(db, g.seatOf('pukka'));
+      expect(card).toMatchObject({ kind: 'role_reminder' });
+      expect(card).not.toHaveProperty('teamInfo');
+      expect(await revealNext(db, g.seatOf('pukka'))).toBeNull();
+      const { rows: [r] } = await db.query<{ n: number }>(`select count(*)::int as n from info_given where game_id = $1 and player_id = $2 and info_type = 'role_reminder'`, [g.gameId, g.seatOf('pukka').playerId]);
+      expect(r.n).toBe(1);
     });
 
     it('is not given in a game under 7 players, to the Demon either', async () => {
@@ -613,7 +640,7 @@ describe('Bad Moon Rising info', () => {
   });
 
   describe('the Chambermaid', () => {
-    beforeEach(nightTwo);
+    beforeEach(() => nightTwo());
 
     it('counts the Sailor and the Innkeeper, who each have a real prompt', async () => {
       await choose('chambermaid', 'sailor', 'innkeeper');
@@ -651,6 +678,27 @@ describe('Bad Moon Rising info', () => {
       await sendInfo(db, g.gameId, id('chambermaid'), { draft: (await chambermaidSays()).draft! });
       expect((await rows()).find(r => r.player_id === g.seatOf('chambermaid').playerId && r.info_type === 'number')).toMatchObject({
         info_type: 'number', info_is_true: 'true', info_text: '1 of the 2 players you chose woke tonight because of their own ability.',
+      });
+    });
+
+    it("does not count an Assassin who was marked dead after the Demon's step, who never woke", async () => {
+      await nightTwo(WITH_ASSASSIN);
+      await choose('chambermaid', 'assassin', 'mastermind');
+      expect((await chambermaidSays()).draft).toEqual({ type: 'number', number: 1 });
+      await markDeath(db, g.gameId, id('assassin'), { demonKill: false, scarletWomanTakesOver: false });
+      expect((await chambermaidSays()).draft).toEqual({ type: 'number', number: 0 });
+    });
+
+    describe('a step the Storyteller runs alone is not a real prompt', () => {
+      const tinker = moduleFor('tinker');
+      afterEach(() => { delete tinker.resolve; });
+      it('is not counted, though confirming it makes an action row', async () => {
+        tinker.resolve = () => resolution('recorded');
+        await nightTwo(WITH_TINKER);
+        await confirmStep(db, g.gameId, { seatId: id('tinker'), result: (await nightView(db, g.gameId)).rows
+          .find((r): r is NightRowCharacter => r.kind === 'character' && r.actingAs === 'tinker')!.step!.prefill });
+        await choose('chambermaid', 'tinker', 'mastermind');
+        expect((await chambermaidSays()).draft).toEqual({ type: 'number', number: 0 });
       });
     });
 

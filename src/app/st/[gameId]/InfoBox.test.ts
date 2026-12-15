@@ -1,6 +1,6 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { InfoBox } from './InfoBox';
+import { InfoBox, isSaving } from './InfoBox';
 import type { InfoDraft } from '@/lib/rules/info';
 import type { NightRowCharacter, StView } from './types';
 
@@ -58,5 +58,33 @@ describe('the new info editors', () => {
     const out = html('godfather', 's4', { type: 'players', playerSeatIds: ['s5'], characterId: 'lunatic' });
     expect(out.match(/type="checkbox"/g)).toHaveLength(view.seats.length);
     expect(out).toContain('Your Lunatic is Player 5.');
+  });
+
+  it("the Lunatic's selects leave out the Lunatic and the players already picked", () => {
+    const out = html('lunatic', 's5', { type: 'demon_info', minionSeatIds: ['s1', 's2'], bluffIds: ['monk', 'mayor', 'soldier'] });
+    const select = (label: string) => out.match(new RegExp(`<select[^>]*aria-label="${label}"[^>]*>(.*?)</select>`))![1];
+    const options = (label: string) => [...select(label).matchAll(/value="(s\d)"/g)].map(m => m[1]);
+    expect(options('Shown as Minion 1')).toEqual(['s1', 's3', 's4', 's6', 's7']);
+    expect(options('Shown as Minion 2')).toEqual(['s2', 's3', 's4', 's6', 's7']);
+    const bluffs = (label: string) => [...select(label).matchAll(/value="(\w+)"/g)].map(m => m[1]);
+    expect(bluffs('Bluff 1')).toContain('monk');
+    expect(bluffs('Bluff 1')).not.toContain('mayor');
+    expect(bluffs('Bluff 1')).not.toContain('soldier');
+  });
+
+  it('what a player was told at Start shows as told, with nothing to change', () => {
+    const sent = { infoType: 'demon_info', text: 'Your Minions: Player 1, Player 2.', truth: 'n_a', released: true, counted: false, draft: { type: 'demon_info' } };
+    const out = html('lunatic', 's5', null as unknown as InfoDraft, sent);
+    expect(out).toContain('Your Minions: Player 1, Player 2.');
+    expect(out).toContain('Shown to them');
+    expect(out).not.toContain('<select');
+    expect(out).not.toContain('type="checkbox"');
+  });
+
+  it('a draft the server refused is not "Saving" for ever', () => {
+    expect(isSaving({ touched: true, wanted: 'b', saved: 'a', refused: null })).toBe(true);
+    expect(isSaving({ touched: true, wanted: 'b', saved: 'a', refused: 'b' })).toBe(false);
+    expect(isSaving({ touched: true, wanted: 'c', saved: 'a', refused: 'b' })).toBe(true);
+    expect(isSaving({ touched: false, wanted: 'b', saved: 'a', refused: null })).toBe(false);
   });
 });

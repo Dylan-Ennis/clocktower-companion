@@ -129,11 +129,6 @@ export function validCharacter(draft: InfoDraft, ctx: InfoContext): boolean {
 
 // ---------------------------------------------------------------- a list of characters
 
-/** The real Outsiders in play, as characters in seat order. */
-export function outsidersInPlay(ctx: InfoContext): string[] {
-  return ctx.seats.filter(s => teamOf(s) === 'outsider').map(s => s.characterId);
-}
-
 /** Known characters, none twice (at most as many as there are seats). */
 export function validCharacterList(draft: InfoDraft, ctx: InfoContext): boolean {
   if (draft.type !== 'characters' || !Array.isArray(draft.characterIds)) return false;
@@ -154,6 +149,8 @@ export interface CheckParts {
   number?: (n: number) => { truth: boolean; involved: (InfoSeat | undefined)[] };
   /** Which seat a character answer is about (default: the named player, else the first pick). */
   characterSeatId?: (draft: Extract<InfoDraft, { type: 'character' }>) => string | null | undefined;
+  /** A list-of-characters answer: whether it is true, as a result. Without it, lists are not checked. */
+  characters?: (ids: string[]) => InfoCheck;
 }
 
 /** Whether the answer is true against the real grimoire, by the kind of answer. */
@@ -172,11 +169,8 @@ export function checkDraft(draft: InfoDraft, ctx: InfoContext, parts: CheckParts
       const s = seatById(ctx, parts.characterSeatId ? parts.characterSeatId(draft) : (draft.playerSeatId ?? ctx.picks[0]));
       return infoResult(!!s && s.characterId === draft.characterId, [s]);
     }
-    case 'characters': {
-      const real = outsidersInPlay(ctx);
-      const same = draft.characterIds.length === real.length && draft.characterIds.every(id => real.includes(id));
-      return infoResult(same, ctx.seats.filter(registers));
-    }
+    case 'characters':
+      return parts.characters ? parts.characters(draft.characterIds) : NOT_CHECKED;
     default:
       return NOT_CHECKED;
   }
@@ -189,6 +183,8 @@ export interface RenderParts {
   number?: (n: number) => string;
   /** The sentence for a character answer (default: "<player> is the <character>."). */
   character?: (draft: Extract<InfoDraft, { type: 'character' }>) => string;
+  /** The sentence for a list of characters (default: "Characters: …"). */
+  characters?: (ids: string[]) => string;
 }
 
 /** The grimoire as the Spy reads it: one line per seat, with its marks. */
@@ -220,7 +216,7 @@ export function renderDraft(draft: InfoDraft, ctx: InfoContext, parts: RenderPar
     case 'grimoire':
       return grimoireLines(ctx);
     case 'characters':
-      return draft.characterIds.length ? `The Outsiders in play: ${listNames(draft.characterIds.map(charName))}.` : 'There are no Outsiders in play.';
+      return parts.characters ? parts.characters(draft.characterIds) : `Characters: ${listNames(draft.characterIds.map(charName))}.`;
     case 'players': {
       const names = listNames(draft.playerSeatIds.map(id => nameOf(ctx, id)));
       return draft.characterId ? `Your ${charName(draft.characterId)} is ${names}.` : `Players: ${names}.`;
@@ -232,8 +228,9 @@ export function renderDraft(draft: InfoDraft, ctx: InfoContext, parts: RenderPar
 
 /** The Demon's info sentence: the real Minions and bluffs, or the ones the draft shows instead (the Lunatic's). */
 export function renderDemonInfo(draft: Extract<InfoDraft, { type: 'demon_info' }>, ctx: InfoContext): string {
+  // Always in seat order, as the real Minions are, however the shown ones were picked.
   const minions = draft.minionSeatIds
-    ? draft.minionSeatIds.map(id => nameOf(ctx, id))
+    ? ctx.seats.filter(s => draft.minionSeatIds!.includes(s.seatId)).map(s => s.name)
     : ctx.seats.filter(s => teamOf(s) === 'minion').map(s => s.name);
   const bluffs = draft.bluffIds ?? ctx.bluffs;
   return `Your Minions: ${listNames(minions)}.${bluffs.length ? ` Three characters not in play: ${listNames(bluffs.map(charName))}.` : ''}`;

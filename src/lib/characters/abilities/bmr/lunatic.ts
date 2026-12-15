@@ -10,6 +10,8 @@ export const lunatic: CharacterModule = {
   /** The real Demon is told who the Lunatic is, with its own Minion and Demon info. */
   toldToDemon: true,
   info: {
+    atStart: true,
+    firstNightOnly: true,
     /**
      * First night, in games big enough for Demon info: as many players as there are real Minions,
      * none of them a Minion or the Lunatic, and the game's own bluffs. The Storyteller may change any of it.
@@ -17,18 +19,19 @@ export const lunatic: CharacterModule = {
     suggest(ctx) {
       if (ctx.night !== 1 || ctx.seats.length < TEAM_INFO_MIN_PLAYERS) return null;
       const pool = ctx.seats.filter(s => teamOf(s) !== 'minion' && s.seatId !== ctx.receiverSeatId);
-      const minionSeatIds: string[] = [];
+      const picked: string[] = [];
       for (let i = 0; i < Math.min(realMinions(ctx), pool.length); i++) {
-        const pick = seededPick(`${ctx.seed}:${ctx.receiverSeatId}:${i}`, pool.filter(s => !minionSeatIds.includes(s.seatId)));
-        minionSeatIds.push(pick.seatId);
+        picked.push(seededPick(`${ctx.seed}:${ctx.receiverSeatId}:${i}`, pool.filter(s => !picked.includes(s.seatId))).seatId);
       }
+      // In seat order, as the real Minions are listed: pick order would give the fake away.
+      const minionSeatIds = ctx.seats.filter(s => picked.includes(s.seatId)).map(s => s.seatId);
       return { type: 'demon_info', minionSeatIds, bluffIds: ctx.bluffs };
     },
     // Nothing in the grimoire to check it against.
     check: () => ({ truth: 'n_a', involvesRegistration: false }),
     /** The right number of different other players, and three different good characters. */
     valid(draft, ctx) {
-      if (draft.type !== 'demon_info' || ctx.seats.length < TEAM_INFO_MIN_PLAYERS) return false;
+      if (draft.type !== 'demon_info' || ctx.night !== 1 || ctx.seats.length < TEAM_INFO_MIN_PLAYERS) return false;
       const { minionSeatIds, bluffIds } = draft;
       if (!Array.isArray(minionSeatIds) || !Array.isArray(bluffIds)) return false;
       return minionSeatIds.length === realMinions(ctx) && new Set(minionSeatIds).size === minionSeatIds.length

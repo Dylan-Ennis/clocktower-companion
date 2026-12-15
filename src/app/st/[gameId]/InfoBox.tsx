@@ -28,9 +28,24 @@ export function previewContext(view: StView, receiverSeatId: string, picks: stri
 
 const TRUTH: Record<string, string> = { true: 'true', false: 'false', n_a: '' };
 
+/** Whether a change is still on its way: not once the server has refused that very answer. */
+export function isSaving(s: { touched: boolean; wanted: string; saved: string | null; refused: string | null }): boolean {
+  return s.touched && s.wanted !== s.saved && s.wanted !== s.refused;
+}
+
 /** The info row: the true answer is filled in and goes out at dawn; the ST's changes save themselves. */
 export function InfoBox({ row, view, act, post }: { row: NightRowCharacter; view: StView; act: Act; post: Post }) {
   const info = row.info!;
+  // Told already, with their role card (the Lunatic's fake Demon info): there is nothing to change.
+  if (info.sent?.released) {
+    return (
+      <div className="mt-3 rounded-lg border border-azure/40 bg-azure/10 p-3">
+        <p className="font-display text-xs uppercase tracking-[0.2em] text-gold">Their info</p>
+        <p className="mt-2 italic text-parchment">&ldquo;{info.sent.text}&rdquo;</p>
+        <p className="mt-2 text-sm text-mist">Shown to them</p>
+      </div>
+    );
+  }
   const start = info.sent?.draft ?? info.suggestion;
   if (!start) {
     return (
@@ -70,8 +85,17 @@ function InfoForm({ row, start, view, act, post }: { row: NightRowCharacter; sta
   // Nothing to press: each change saves itself at once (Dawn waits for it). Untouched, the suggestion goes out at dawn.
   const wanted = JSON.stringify({ draft, countsAsTrue });
   const saved = info.sent ? JSON.stringify({ draft: info.sent.draft, countsAsTrue: info.sent.counted }) : null;
-  const saving = touched && wanted !== saved;
-  const [queue] = useState(() => createSaveQueue(body => act(() => post('info', { seatId: row.seatId, ...JSON.parse(body) }))));
+  const [refused, setRefused] = useState<string | null>(null);
+  const saving = isSaving({ touched, wanted, saved, refused });
+  const [queue] = useState(() => createSaveQueue(body => act(async () => {
+    try {
+      setRefused(null);
+      await post('info', { seatId: row.seatId, ...JSON.parse(body) });
+    } catch (err) {
+      setRefused(body);
+      throw err;
+    }
+  })));
   useEffect(() => { if (!hasSent) queue.forget(); }, [hasSent, queue]);
   useEffect(() => { if (touched) queue.want(wanted); }, [touched, wanted, queue]);
   const seatOptions = view.seats.map(s => <option key={s.id} value={s.id}>{s.seatNumber}. {s.displayName}</option>);
@@ -156,15 +180,18 @@ function InfoForm({ row, start, view, act, post }: { row: NightRowCharacter; sta
       {draft.type === 'demon_info' && draft.minionSeatIds && draft.bluffIds && (
         <div className="mt-2 grid gap-2 sm:grid-cols-3">
           {draft.minionSeatIds.map((id, i) => (
+            // Not themself, and nobody already shown in another box.
             <Select key={`m${i}`} aria-label={`Shown as Minion ${i + 1}`} value={id}
               onChange={e => setDraft({ ...draft, minionSeatIds: draft.minionSeatIds!.map((x, j) => (j === i ? e.target.value : x)) })}>
-              {seatOptions}
+              {view.seats.filter(s => s.id !== row.seatId && (s.id === id || !draft.minionSeatIds!.includes(s.id)))
+                .map(s => <option key={s.id} value={s.id}>{s.seatNumber}. {s.displayName}</option>)}
             </Select>
           ))}
           {draft.bluffIds.map((id, i) => (
             <Select key={`b${i}`} aria-label={`Bluff ${i + 1}`} value={id}
               onChange={e => setDraft({ ...draft, bluffIds: draft.bluffIds!.map((x, j) => (j === i ? e.target.value : x)) })}>
-              {view.characters.filter(c => c.defaultAlignment === 'good').map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+              {view.characters.filter(c => c.defaultAlignment === 'good' && (c.id === id || !draft.bluffIds!.includes(c.id)))
+                .map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
             </Select>
           ))}
         </div>
@@ -184,6 +211,7 @@ function InfoForm({ row, start, view, act, post }: { row: NightRowCharacter; sta
 
       <p className="mt-2 text-sm text-mist">
         {saving ? 'Saving…'
+          : refused === wanted ? 'Not saved: the app refused this answer'
           : info.sent?.released ? `Shown to them${TRUTH[info.sent.truth] ? ` · ${TRUTH[info.sent.truth]}` : ''}`
             : info.sent ? `Saved · goes to them at dawn${TRUTH[info.sent.truth] ? ` · ${TRUTH[info.sent.truth]}` : ''}`
               : 'Goes to them at dawn as shown'}

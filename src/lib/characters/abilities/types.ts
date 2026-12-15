@@ -89,6 +89,10 @@ export interface Resolution {
 export interface WakeContext { night: number; seat: SeatState; executedToday: boolean; becameDemonTodaySeatId: string | null }
 
 export interface InfoHooks {
+  /** Given at Start with the role card, like the Demon's own info, not at night (the Lunatic's fake Demon info). */
+  atStart?: true;
+  /** Given on the first night only: later nights have nothing to suggest, send or show. */
+  firstNightOnly?: true;
   suggest(ctx: InfoContext): InfoDraft | null;
   check(draft: InfoDraft, ctx: InfoContext): { truth: 'true' | 'false' | 'n_a'; involvesRegistration: boolean };
   valid(draft: InfoDraft, ctx: InfoContext): boolean;

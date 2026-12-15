@@ -1,4 +1,4 @@
-import { checkInfo, infoKindFor, renderInfo, suggestInfo, validDraft, type InfoContext, type InfoDraft, type InfoSeat } from '@/lib/rules/info';
+import { checkInfo, infoGivenOnNight, infoKindFor, startInfoKindFor, renderInfo, suggestInfo, validDraft, type InfoContext, type InfoDraft, type InfoSeat } from '@/lib/rules/info';
 import { getCharacter } from '@/lib/characters';
 import { moduleFor } from '../registry';
 import type { ActiveEffect } from '../types';
@@ -18,7 +18,10 @@ const drunkOn = (seatId: string): ActiveEffect =>
 
 describe('which characters give info', () => {
   it('the four new ones have info hooks, and the Lunatic is told to the Demon', () => {
-    for (const id of ['grandmother', 'chambermaid', 'godfather', 'lunatic']) expect(infoKindFor(id)).toBe(id);
+    for (const id of ['grandmother', 'chambermaid', 'godfather']) expect(infoKindFor(id)).toBe(id);
+    // The Lunatic's fake Demon info is given at Start, with the role card, not at night.
+    expect(infoKindFor('lunatic')).toBeNull();
+    expect(startInfoKindFor('lunatic')).toBe('lunatic');
     expect(moduleFor('lunatic').toldToDemon).toBe(true);
     expect(moduleFor('grandmother').info!.onSent).toBeTypeOf('function');
   });
@@ -227,5 +230,39 @@ describe('the Demon is told who the Lunatic is', () => {
   });
   it('a players draft without a character is a plain list', () => {
     expect(renderInfo('demon_info', { type: 'players', playerSeatIds: ['s5', 's6'] }, ctx(7))).toBe('Players: P5, P6.');
+  });
+});
+
+describe('info given on the first night only', () => {
+  it('a draft is not valid on a later night, so a stale tab cannot send it', () => {
+    const later = (receiver: number) => ctx(receiver, { night: 2 });
+    expect(validDraft('grandmother', { type: 'character', characterId: 'sailor', playerSeatId: 's3' }, ctx(1))).toBe(true);
+    expect(validDraft('grandmother', { type: 'character', characterId: 'sailor', playerSeatId: 's3' }, later(1))).toBe(false);
+    expect(validDraft('godfather', { type: 'characters', characterIds: ['goon'] }, later(4))).toBe(false);
+    expect(validDraft('lunatic', { type: 'demon_info', minionSeatIds: ['s2', 's3'], bluffIds: ['monk', 'mayor', 'soldier'] }, later(5))).toBe(false);
+  });
+
+  it('says which nights a character has info', () => {
+    expect(infoGivenOnNight('godfather', 1)).toBe(true);
+    expect(infoGivenOnNight('godfather', 2)).toBe(false);
+    expect(infoGivenOnNight('grandmother', 2)).toBe(false);
+    expect(infoGivenOnNight('chambermaid', 2)).toBe(true);
+    expect(infoGivenOnNight('washerwoman', 1)).toBe(true);
+  });
+});
+
+describe("the Lunatic's fake info reads like the real one", () => {
+  it('lists the shown players in seat order, however the Storyteller picked them', () => {
+    const d: InfoDraft = { type: 'demon_info', minionSeatIds: ['s10', 's2'], bluffIds: ['monk', 'mayor', 'soldier'] };
+    expect(renderInfo('lunatic', d, ctx(5))).toBe('Your Minions: P2, P10. Three characters not in play: Monk, Mayor, Soldier.');
+  });
+
+  it('suggests them in seat order', () => {
+    for (let i = 0; i < 40; i++) {
+      const d = suggestInfo('lunatic', ctx(5, { seed: `g${i}:N1` }));
+      if (d?.type !== 'demon_info') throw new Error('expected demon info');
+      const numbers = d.minionSeatIds!.map(id => Number(id.slice(1)));
+      expect(numbers).toEqual([...numbers].sort((a, b) => a - b));
+    }
   });
 });

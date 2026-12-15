@@ -69,9 +69,21 @@ function hooksFor(kind: string): InfoHooks | null {
   try { return moduleFor(kind).info ?? null; } catch { return null; }
 }
 
-/** The character id when that character gets info from the Storyteller, else null. */
+/** The character id when that character gets info from the Storyteller at night, else null. */
 export function infoKindFor(actingAs: string): InfoKind | null {
-  return hooksFor(actingAs) ? actingAs : null;
+  const hooks = hooksFor(actingAs);
+  return hooks && !hooks.atStart ? actingAs : null;
+}
+
+/** The character id when that character gets its info at Start, with its role card (the Lunatic), else null. */
+export function startInfoKindFor(characterId: string): InfoKind | null {
+  return hooksFor(characterId)?.atStart ? characterId : null;
+}
+
+/** Whether this character has info on this night (the Grandmother's is the first night's only). */
+export function infoGivenOnNight(kind: InfoKind, night: number): boolean {
+  const hooks = hooksFor(kind);
+  return !!hooks && !(hooks.firstNightOnly && night !== 1);
 }
 
 /** The true answer, or null when there's nothing to suggest yet. */

@@ -4,7 +4,7 @@ import { effectCounts } from '@/lib/characters/abilities/health';
 import { buildNightState } from '@/lib/characters/abilities/state';
 import type { EffectKind } from '@/lib/characters/abilities/types';
 import {
-  checkInfo, infoHasEffects, infoKindFor, infoSentEffects, renderInfo, resolveRaven, suggestInfo, validDraft,
+  checkInfo, infoHasEffects, infoKindFor, infoSentEffects, renderInfo, resolveRaven, startInfoKindFor, suggestInfo, validDraft,
   type InfoContext, type InfoDraft, type InfoKind, type RavenPreset,
 } from '@/lib/rules/info';
 import { registers, TEAM_INFO_MIN_PLAYERS, wokenSeats } from '@/lib/rules/infoHelpers';
@@ -96,9 +96,11 @@ export async function loadInfoGrimoire(tx: Db, gameId: string, phase: string, lo
   const tonight = loaded ?? (snapshot.length ? await loadNight(tx, gameId, phase, snapshot) : null);
   // As the night stands so far: the Poisoner's poison is gone once the Poisoner is out of play.
   const effects = tonight ? buildNightState(tonight, tonight.steps.length).effects : [];
-  const { rows: triggered } = await tx.query<{ seat_id: string }>(
-    `select seat_id from night_prompts where game_id = $1 and phase = $2 and kind = 'triggered'`, [gameId, phase]);
-  const triggeredSeats = new Set(triggered.map(t => t.seat_id));
+  const { rows: prompts } = await tx.query<{ seat_id: string; kind: string; record_as: string }>(
+    `select seat_id, kind::text as kind, record_as::text as record_as from night_prompts where game_id = $1 and phase = $2`, [gameId, phase]);
+  const triggeredSeats = new Set(prompts.filter(p => p.kind === 'triggered').map(p => p.seat_id));
+  /** Seats the phone asked for a real choice tonight (a step the Storyteller runs alone makes an action row, but is no prompt). */
+  const realPromptSeats = new Set(prompts.filter(p => p.kind === 'dusk' && p.record_as === 'night_action').map(p => p.seat_id));
   const seatsWith = (kind: EffectKind) => effects.filter(e => e.effect === kind && effectCounts(e, effects)).map(e => e.seatId);
 
   const seats = seatRows.map(s => ({
@@ -118,18 +120,23 @@ export async function loadInfoGrimoire(tx: Db, gameId: string, phase: string, lo
     effects,
   };
   const exorcised = seatsWith('exorcised');
-  /** Who woke before this receiver's step: a real prompt (answered or not), a triggered one, or info of their own tonight. */
+  /**
+   * Who woke before this receiver's step: a real prompt (answered or not) or info of their own
+   * tonight, and alive just before their step (or one who acts when dead), or a triggered prompt.
+   */
   const wokeBefore = (receiverSeatId: string): string[] => {
     if (!tonight) return [];
-    const steps = tonight.steps.filter(s => s.seatId !== '');
-    const upTo = steps.findIndex(s => s.seatId === receiverSeatId);
-    const earlier = upTo < 0 ? steps : steps.slice(0, upTo);
-    return wokenSeats(earlier.map(s => {
-      const kind = infoKindFor(s.actingAs);
+    const at = tonight.steps.findIndex(s => s.seatId === receiverSeatId);
+    const upTo = at < 0 ? tonight.steps.length : at;
+    return wokenSeats(tonight.steps.slice(0, upTo).flatMap((s, i) => {
+      if (s.seatId === '') return [];
+      if (triggeredSeats.has(s.seatId)) return [{ seatId: s.seatId, woke: true }];
+      const kind = infoKindFor(s.actingAs) ?? startInfoKindFor(s.actingAs);
       // Their own info counts only when there is some tonight (the Grandmother gets none after the first night).
       const ownInfo = !!kind && !answersOnTrigger(kind)
         && suggestInfo(kind, { ...shared, receiverSeatId: s.seatId, picks: picksOf.get(s.seatId) ?? [], wokeTonightSeatIds: [] }) !== null;
-      return { seatId: s.seatId, woke: s.action !== null || s.waiting || ownInfo || triggeredSeats.has(s.seatId) };
+      const awake = !!moduleOrNull(s.actingAs)?.actsWhenDead || buildNightState(tonight, i).seats.some(x => x.seatId === s.seatId && x.alive);
+      return [{ seatId: s.seatId, woke: (realPromptSeats.has(s.seatId) || ownInfo) && awake }];
     }), exorcised);
   };
   return receiverSeatId => ({
@@ -291,7 +298,7 @@ export async function autoSendInfoAtDawn(tx: Db, gameId: string, phase: string, 
   });
   const { rows: answered } = await tx.query<{ player_id: string }>(
     `select distinct player_id from info_given where game_id = $1 and phase = $2 and step_action_id is null
-       and info_type in (${OWN_TYPES}, 'demon_info')`,
+       and info_type in (${OWN_TYPES})`,
     [gameId, phase]);
   const done = new Set(answered.map(r => r.player_id));
   // Killed tonight: they never woke, so they get nothing.
@@ -328,10 +335,9 @@ export async function dropInfoForTheDeadAtDawn(tx: Db, gameId: string, phase: st
   for (const seat of snapshot) {
     if (!dead.has(seat.playerId) || answersOnTrigger(infoKindFor(seat.actingAs))) continue;
     const kind = infoKindFor(seat.actingAs);
-    // The Lunatic's fake Demon info is theirs to lose; a Demon's own team info is not (it has no info kind).
     const { rows } = await tx.query(
       `delete from info_given where game_id = $1 and phase = $2 and player_id = $3 and released_at is null
-         and info_type in (${OWN_TYPES}${kind ? `, 'demon_info'` : ''}) returning id`,
+         and info_type in (${OWN_TYPES}) returning id`,
       [gameId, phase, seat.playerId]);
     if (kind) await removeInfoEffects(tx, gameId, phase, seat.playerId, kind);
     if (rows.length) await logEvent(tx, { gameId, phase, actor: 'system', type: 'info_dropped', payload: { seatId: seat.seatId, reason: 'died_tonight' } });
@@ -364,13 +370,32 @@ export async function sendInfo(db: Db, gameId: string, seatId: string, input: Se
  * Games of 7 or more, at Start: each Minion learns their Demon (and fellow Minions), the Demon its
  * Minions and bluffs. Released with the role, so it shows on the role card itself.
  */
-export async function writeTeamInfoAtStart(tx: Db, gameId: string): Promise<void> {
+export async function writeTeamInfoAtStart(tx: Db, gameId: string, fakeDemonInfo: Record<string, InfoDraft> = {}): Promise<void> {
   const { rows: seats } = await tx.query<{ id: string; player_id: string; current_character_id: string }>(
     'select id, player_id, current_character_id from seats where game_id = $1', [gameId]);
-  if (seats.length < TEAM_INFO_MIN_PLAYERS) return;
   const contextFor = await loadInfoGrimoire(tx, gameId, 'N1');
+  const tooSmall = seats.length < TEAM_INFO_MIN_PLAYERS;
+  // A draft for a seat that is told no fake Demon info (or in a game too small for Demon info) is a mistake, not something to ignore.
+  for (const seatId of Object.keys(fakeDemonInfo)) {
+    const seat = seats.find(x => x.id === seatId);
+    if (tooSmall || !seat || !startInfoKindFor(seat.current_character_id)) throw new AppError('BAD_REQUEST', 'That seat is not told any Demon info');
+  }
+  if (tooSmall) return;
   const demon = seats.find(s => getCharacter(s.current_character_id).team === 'demon');
   for (const s of seats) {
+    // Told its Demon info like the real Demon, on its role card: the Storyteller's draft, else the seeded suggestion.
+    const fakeKind = startInfoKindFor(s.current_character_id);
+    if (fakeKind) {
+      const ctx = contextFor(s.id);
+      const draft = fakeDemonInfo[s.id] ?? suggestInfo(fakeKind, ctx);
+      if (!draft) continue;
+      if (!validDraft(fakeKind, draft, ctx)) throw new AppError('BAD_REQUEST', 'That Demon info does not fit this character');
+      await writeInfo(tx, {
+        gameId, phase: 'N1', playerId: s.player_id, infoType: draft.type, text: renderInfo(fakeKind, draft, ctx), truth: 'n_a', note: null,
+        ...shownIn(draft, seats.map(x => ({ seatId: x.id, playerId: x.player_id }))), release: true,
+      });
+      continue;
+    }
     const team = getCharacter(s.current_character_id).team;
     if (team !== 'minion' && team !== 'demon') continue;
     const step = team === 'minion' ? 'minion_info' : 'demon_info';

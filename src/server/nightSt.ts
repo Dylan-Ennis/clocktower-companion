@@ -5,7 +5,7 @@ import { moduleFor } from '@/lib/characters/abilities/registry';
 import { resolution } from '@/lib/characters/abilities/resolution';
 import { buildNightState, judgedAt, standingAt } from '@/lib/characters/abilities/state';
 import type { StepChoice, StepResult } from '@/lib/characters/abilities/types';
-import { checkInfo, infoKindFor, infoNote, suggestInfo, type InfoDraft, type InfoKind, type RavenPreset } from '@/lib/rules/info';
+import { checkInfo, infoGivenOnNight, infoKindFor, infoNote, startInfoKindFor, suggestInfo, type InfoDraft, type InfoKind, type RavenPreset } from '@/lib/rules/info';
 import { triggeredPromptFor } from '@/lib/rules/prompts';
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
@@ -161,11 +161,18 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
     };
   };
 
+  /** What a character told at Start (the Lunatic's fake Demon info) was told: shown, with nothing left to send. */
+  const toldPanel = (seatId: string, kind: InfoKind): InfoPanel => {
+    const told = (sentInfo.get(seatId) ?? []).filter(i => i.released);
+    return { kind, suggestion: null, sent: told[told.length - 1] ?? null, registrationPossible: false, note: null };
+  };
+
   const rows: NightRow[] = await Promise.all(tonight.checklist.map(async (step): Promise<NightRow> => {
     if (step.kind !== 'character') {
       return { kind: 'special', step: step.kind, sent: teamSent.some(i => i.infoType === step.kind) };
     }
     const infoKind = infoKindFor(step.actingAs);
+    const startInfoKind = startInfoKindFor(step.actingAs);
     const dusk = prompts.find(p => p.seat_id === step.seatId && p.kind === 'dusk');
     const realPrompt = dusk?.record_as === 'night_action';
     const own = actions.find(a => a.seatId === step.seatId && a.kind === 'dusk');
@@ -200,7 +207,10 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
       trigger,
       diedTonight: diedTonight.has(step.seatId),
       // The dead learn nothing: no box to fill in (dawn drops any answer saved before they died).
-      info: infoKind && !answersOnTrigger(infoKind) && !diedTonight.has(step.seatId) ? infoPanel(step.seatId, infoKind) : null,
+      // Nothing for a character with no info tonight (the Godfather after the first night).
+      info: diedTonight.has(step.seatId) ? null
+        : startInfoKind ? toldPanel(step.seatId, startInfoKind)
+          : infoKind && !answersOnTrigger(infoKind) && infoGivenOnNight(infoKind, night) ? infoPanel(step.seatId, infoKind) : null,
       raven: answersOnTrigger(infoKind)
         ? (() => {
             const answer = (sentInfo.get(step.seatId) ?? []).find(i => i.infoType === 'character');

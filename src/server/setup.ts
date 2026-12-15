@@ -6,6 +6,7 @@ import { needsRedHerring, shownCharacterOf, validateSetup, type SetupInput } fro
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
 import { listSeats } from '@/server/games';
+import type { InfoDraft } from '@/lib/rules/info';
 import { writeTeamInfoAtStart } from '@/server/nightInfo';
 import { isUuid } from '@/server/sql';
 
@@ -110,7 +111,10 @@ export async function saveSetup(db: Db, gameId: string, input: SetupInput & { po
 }
 
 /** Starts night 1 and releases every player's role card at the same moment. */
-export async function startGame(db: Db, gameId: string): Promise<void> {
+/**
+ * @param opts.fakeDemonInfo the Storyteller's own fake Demon info per seat id (the Lunatic's); a seat without one is sent the seeded suggestion
+ */
+export async function startGame(db: Db, gameId: string, opts: { fakeDemonInfo?: Record<string, InfoDraft> } = {}): Promise<void> {
   await db.transaction(async tx => {
     const game = await lockGame(tx, gameId);
     if (game.status !== 'setup') throw new AppError('INVALID_STATE', 'Save a valid setup before starting');
@@ -131,7 +135,7 @@ export async function startGame(db: Db, gameId: string): Promise<void> {
         [gameId, s.player_id, isDrunk ? s.drunk_shown_character_id : s.current_character_id, isDrunk ? 'false' : 'true'],
       );
     }
-    await writeTeamInfoAtStart(tx, gameId);
+    await writeTeamInfoAtStart(tx, gameId, opts.fakeDemonInfo);
     await logEvent(tx, { gameId, phase: 'N1', actor: 'st', type: 'game_started' });
   });
 }

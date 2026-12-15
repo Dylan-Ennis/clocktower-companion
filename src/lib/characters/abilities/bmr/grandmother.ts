@@ -1,12 +1,13 @@
 import { getCharacter } from '@/lib/characters';
 import { seededPick } from '@/lib/rules/seeded';
-import { charOf, checkDraft, infoResult, inGame, isEvil, renderDraft, seatById, validCharacter } from '@/lib/rules/infoHelpers';
+import { charOf, checkDraft, infoResult, isEvil, renderDraft, seatById, validCharacter } from '@/lib/rules/infoHelpers';
 import { isHealthy } from '../health';
 import type { CharacterModule } from '../types';
 
 export const grandmother: CharacterModule = {
   id: 'grandmother',
   info: {
+    firstNightOnly: true,
     /** First night: one good player other than her, picked by the seed so a reload never changes it. */
     suggest(ctx) {
       if (ctx.night !== 1) return null;
@@ -21,7 +22,7 @@ export const grandmother: CharacterModule = {
       const s = seatById(ctx, draft.playerSeatId);
       return infoResult(!!s && !isEvil(s) && s.characterId === draft.characterId, [s]);
     },
-    valid: (draft, ctx) => validCharacter(draft, ctx) && draft.type === 'character' && !!draft.playerSeatId
+    valid: (draft, ctx) => ctx.night === 1 && validCharacter(draft, ctx) && draft.type === 'character' && !!draft.playerSeatId
       && draft.playerSeatId !== ctx.receiverSeatId && !!charOf(draft.characterId),
     render: (draft, ctx) => renderDraft(draft, ctx, {
       character: d => `Your grandchild is ${seatById(ctx, d.playerSeatId)?.name ?? '?'}, the ${getCharacter(d.characterId).name}.`,

@@ -126,6 +126,7 @@ async function startTeamInfo(db: Db, seat: SeatRow, characterId: string): Promis
     `select t.info_text from info_given t
      where t.game_id = $1 and t.player_id = $2 and t.phase = 'N1'
        and t.info_type in ('minion_info', 'demon_info', 'players') and t.info_text is not null
+       and t.released_at is not null and t.step_action_id is null
        and exists (select 1 from info_given r where r.game_id = $1 and r.player_id = $2
                      and r.info_type = 'role' and r.shown_character_id = $3)
      order by t.info_type = 'players', t.sent_at, t.id`,
