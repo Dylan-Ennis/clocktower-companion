@@ -80,7 +80,7 @@
       "promptTitle": null,
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "Is told one good player and their character on the first night. If a Demon kills that player, the Grandmother dies as well.",
+      "abilityText": "Is shown one good player and their character on night one. If the Demon kills that player, the Grandmother dies in the same stroke.",
       "hints": [
         "The Grandmother learns a good player and their true character on the first night. Mark that player as the grandchild.",
         "If the Demon kills the grandchild, the Grandmother dies too; the app suggests it when the kill is confirmed."
@@ -99,7 +99,7 @@
       "promptTitle": "Choose a player to drink with",
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "Each night picks a living player to share a drink with; either the Sailor or that player is drunk until dusk. While healthy, the Sailor cannot die.",
+      "abilityText": "Each night shares a drink with a living player: either the Sailor or that player, the Storyteller's pick, is drunk until dusk. A healthy Sailor cannot be killed.",
       "hints": [
         "You decide which of the two is drunk. The app suggests the chosen player, unless the Sailor chose themself.",
         "The drunkenness lasts until the next dusk."
@@ -119,7 +119,7 @@
       "promptTitle": "Choose two players to check on",
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "Each night picks two other living players and hears how many of them woke tonight because of their own ability.",
+      "abilityText": "Each night names two other living players and is told how many of them were woken tonight by their own ability.",
       "hints": [
         "Count only players who woke for their own ability, using a real prompt or their own info.",
         "Minion and Demon info wakes, and wakes caused by another player's ability, do not count."
@@ -139,7 +139,7 @@
       "promptTitle": "Choose a player to exorcise",
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "From the second night on, picks a player, never the same one twice running. If that player is the Demon, the Demon does nothing tonight and learns who the Exorcist is.",
+      "abilityText": "From night two, targets one player a night, never the same twice running. Hitting the Demon shuts down the Demon's night and tells them who the Exorcist is.",
       "hints": [
         "The Exorcist cannot pick the same player two nights in a row.",
         "An exorcised Demon wakes only to be told who the Exorcist is; their pick has no effect."
@@ -158,7 +158,7 @@
       "promptTitle": "Choose two players to put up for the night",
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "From the second night on, picks two players: neither can die tonight, but one of them is drunk until dusk.",
+      "abilityText": "From night two, shelters two players: neither can die that night, though the Storyteller makes one of them drunk until dusk.",
       "hints": [
         "You decide which of the two is drunk.",
         "The Innkeeper may pick themself."
@@ -177,7 +177,7 @@
       "promptTitle": "Choose a player and guess their character",
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "From the second night on, picks a player and guesses their character. A wrong guess means the Gambler dies.",
+      "abilityText": "From night two, bets on a player's character each night. A wrong bet from a healthy Gambler kills the Gambler.",
       "hints": [
         "The guess is compared with the player's true character; a healthy Gambler who is wrong dies.",
         "A drunk or poisoned Gambler is safe whatever they guess."
@@ -196,7 +196,7 @@
       "promptTitle": null,
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "May make a public statement during the day. If it was true, another player dies that night.",
+      "abilityText": "Can make a public statement during the day. When it turns out true, someone dies the following night.",
       "hints": [
         "Record each statement as true, false or not sure on the day panel.",
         "If it was true and the Gossip is healthy, you choose who dies at night."
@@ -215,7 +215,7 @@
       "promptTitle": "Choose a character to make drunk (or skip)",
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "Once per game, at night, names a character. Whoever holds it is drunk for three nights and three days.",
+      "abilityText": "Gets one use per game: at night, singles out a character. Whoever holds it is drunk for the next three nights and three days.",
       "hints": [
         "Works once; the player may skip tonight and save it.",
         "If nobody holds the named character, nothing happens, but the ability is still spent."
@@ -235,7 +235,7 @@
       "promptTitle": "Choose a dead player to bring back (or skip)",
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "Once per game, from the second night on, picks a dead player. If that player is a Townsfolk, they return to life.",
+      "abilityText": "One use per game, from night two: names a dead player, who returns to life if they were a Townsfolk.",
       "hints": [
         "Works once; the player may skip tonight and save it.",
         "Only a Townsfolk comes back. A healthy Professor is needed for the revival."
@@ -256,7 +256,7 @@
       "promptTitle": null,
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "If a Minion is executed and dies, everyone else is drunk until dusk of the next day.",
+      "abilityText": "When an executed Minion dies, every other player, living or dead, is drunk until dusk of the next day.",
       "hints": [
         "Triggered by an execution; the app marks every other player as drunk when it applies."
       ]
@@ -274,7 +274,7 @@
       "promptTitle": null,
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "If both living neighbours are good, neither of them can die.",
+      "abilityText": "Keeps the two living players beside them safe from dying, as long as both are good.",
       "hints": [
         "Looks at the nearest living player on each side. Protection only holds while the Tea Lady is healthy."
       ]
@@ -292,7 +292,7 @@
       "promptTitle": null,
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "A good player who is executed may survive, at the Storyteller's choice.",
+      "abilityText": "A good player who is executed may be spared. The Storyteller makes that call.",
       "hints": [
         "After an execution of a good player, you choose whether they die or survive."
       ]
@@ -310,7 +310,7 @@
       "promptTitle": null,
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "The first time they would die, they live instead.",
+      "abilityText": "Survives their first brush with death. After that they are as mortal as anyone.",
       "hints": [
         "Works once, and only while healthy. The app marks it as used."
       ]
@@ -328,7 +328,7 @@
       "promptTitle": null,
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "Each night, the first player to pick the Goon with their ability becomes drunk until dusk, and the Goon takes on that player's alignment.",
+      "abilityText": "The first player each night to target the Goon is drunk until dusk, and the Goon switches to that player's team.",
       "hints": [
         "Only the first player to choose the Goon counts each night, even if that player is drunk or poisoned.",
         "The Goon's alignment changes permanently."
@@ -347,7 +347,7 @@
       "promptTitle": null,
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "Believes they are the Demon, but is not. Picks players as if they were the Demon, and the real Demon sees those picks.",
+      "abilityText": "Thinks they are the Demon and takes the Demon's night turn, but their picks do nothing. The real Demon is shown who the Lunatic is and what they picked.",
       "hints": [
         "The Lunatic is shown a Demon character and acts through that role's prompt; their picks do nothing.",
         "The real Demon learns who the Lunatic is on the first night."
@@ -366,7 +366,7 @@
       "promptTitle": null,
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "May die at any moment, whenever the Storyteller decides.",
+      "abilityText": "Can drop dead at any time, whenever the Storyteller decides.",
       "hints": [
         "Use the \"Tinker dies\" button on the day or night panel when you choose to."
       ]
@@ -384,7 +384,7 @@
       "promptTitle": null,
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "When told they have died, names a living player. If that player is good, they die that night.",
+      "abilityText": "Once told they are dead, publicly names a living player. If that player is good, they die that night.",
       "hints": [
         "Record the Moonchild's pick on the day panel or at dawn.",
         "The death only happens if the Moonchild was healthy and the named player is good."
@@ -403,7 +403,7 @@
       "promptTitle": "Choose a player to kill",
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "Learns which Outsiders are in play. After an Outsider dies in the day, picks a player to kill that night. Adds or removes one Outsider at setup.",
+      "abilityText": "Knows which Outsiders are in play. On a night after an Outsider died during the day, kills a player of their choice. Shifts the Outsider count by one at setup.",
       "hints": [
         "Only wakes on a night after an Outsider died during the day.",
         "Setup moves the Outsider count up or down by one."
@@ -422,7 +422,7 @@
       "promptTitle": "Choose a player to defend",
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "Each night picks a living player, never the same one twice running. If that player is executed the next day, they do not die.",
+      "abilityText": "Each night shields a living player, never the same one twice running: if executed the next day, that player does not die.",
       "hints": [
         "The Devil's Advocate cannot pick the same player two nights in a row.",
         "Protection only applies if the Devil's Advocate is healthy."
@@ -442,7 +442,7 @@
       "promptTitle": "Choose a player to assassinate (or skip)",
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "Once per game, from the second night on, picks a player who dies, even if something would normally protect them.",
+      "abilityText": "One use per game, from night two: kills a player outright, even one who would normally be protected.",
       "hints": [
         "Works once; the player may skip tonight and save it.",
         "The kill ignores protection, but a drunk or poisoned Assassin kills nobody."
@@ -462,7 +462,7 @@
       "promptTitle": null,
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "If the Demon is executed and dies, the game continues for one more day. Whoever is executed that day decides the winner.",
+      "abilityText": "If the Demon is executed and dies, play goes on for one more day. The executed player's team loses; if nobody is executed, good wins.",
       "hints": [
         "On the extra day: executing a good player means evil wins, executing an evil player means good wins, and no execution means good wins."
       ]
@@ -480,7 +480,7 @@
       "promptTitle": "Choose a player to kill",
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "From the second night on, picks a player to kill, but only if nobody died that day. The first time the Zombuul would die, they appear dead but survive.",
+      "abilityText": "From night two, kills a player, but only after a day with no deaths. Their first death is faked: they look dead yet stay in the game.",
       "hints": [
         "Only wakes on a night when nobody died that day.",
         "While appearing dead they count as dead in public, but as alive for the \"two players left\" evil win."
@@ -499,7 +499,7 @@
       "promptTitle": "Choose a player to poison",
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "Each night picks a player to poison. The player poisoned the night before dies and is no longer poisoned.",
+      "abilityText": "Poisons a player each night. The previous night's victim dies as the new one is poisoned.",
       "hints": [
         "Picks on the first night too, but nobody dies until the second night.",
         "A dead Pukka's victim does not die."
@@ -518,7 +518,7 @@
       "promptTitle": "Choose two players to kill",
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "From the second night on, picks two players who die. A player they killed the night before may come back.",
+      "abilityText": "From night two, kills two players a night, and may let one of last night's victims return.",
       "hints": [
         "You decide whether one of last night's victims returns to life."
       ]
@@ -536,7 +536,7 @@
       "promptTitle": "Choose who to kill (nobody, one, or three)",
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "From the second night on, may pick one player to kill. After a night of picking nobody, picks three players the next night.",
+      "abilityText": "From night two may kill one player or nobody. After a night of killing nobody, they kill three players the next night.",
       "hints": [
         "The first night does not count as choosing nobody.",
         "An exorcised night does not count as choosing nobody either."
