@@ -136,7 +136,12 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
 
   const asSubmission = (a: LoadedAction | undefined): Submission | null => (a ? { targetSeatIds: a.targetSeatIds, at: a.submittedAt } : null);
   const sentInfo = await sentInfoFor(db, gameId, phase);
-  const allSent = [...sentInfo.values()].flat();
+  /** Minion and Demon team info is the team's own: the Lunatic's fake Demon info is the same kind of row, but theirs. */
+  const onTeam = (seatId: string) => {
+    const seat = snapshot.find(s => s.seatId === seatId);
+    return !!seat && ['minion', 'demon'].includes(getCharacter(seat.characterId).team);
+  };
+  const teamSent = [...sentInfo].filter(([seatId]) => onTeam(seatId)).flatMap(([, list]) => list);
   /** The first seat whose real character may register as the given side. */
   const registersAsSeat = (alignment: 'good' | 'evil') =>
     snapshot.find(s => moduleFor(s.characterId).registersAs?.alignment === alignment)?.seatId ?? null;
@@ -146,7 +151,7 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
     const ctx = contextFor(seatId);
     const suggestion = suggestInfo(kind, ctx);
     const seesGrimoire = getCharacter(kind).actionType === 'see_grimoire';
-    const mine = (sentInfo.get(seatId) ?? []).filter(i => (seesGrimoire ? i.infoType === 'grimoire' : !['minion_info', 'demon_info'].includes(i.infoType)));
+    const mine = (sentInfo.get(seatId) ?? []).filter(i => (seesGrimoire ? i.infoType === 'grimoire' : !(onTeam(seatId) && ['minion_info', 'demon_info'].includes(i.infoType))));
     return {
       kind,
       suggestion,
@@ -158,7 +163,7 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
 
   const rows: NightRow[] = await Promise.all(tonight.checklist.map(async (step): Promise<NightRow> => {
     if (step.kind !== 'character') {
-      return { kind: 'special', step: step.kind, sent: allSent.some(i => i.infoType === step.kind) };
+      return { kind: 'special', step: step.kind, sent: teamSent.some(i => i.infoType === step.kind) };
     }
     const infoKind = infoKindFor(step.actingAs);
     const dusk = prompts.find(p => p.seat_id === step.seatId && p.kind === 'dusk');

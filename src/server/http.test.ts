@@ -56,6 +56,13 @@ describe('info validators', () => {
     expect(infoDraft({ type: 'two_players_one_character', playerSeatIds: ['a', 'b'], characterId: 'chef' })).toEqual({ type: 'two_players_one_character', playerSeatIds: ['a', 'b'], characterId: 'chef' });
     expect(infoDraft({ type: 'number', number: 2 })).toEqual({ type: 'number', number: 2 });
     expect(infoDraft({ type: 'character', characterId: 'imp' })).toEqual({ type: 'character', characterId: 'imp' });
+    expect(infoDraft({ type: 'characters', characterIds: ['goon', 'lunatic'] })).toEqual({ type: 'characters', characterIds: ['goon', 'lunatic'] });
+    expect(infoDraft({ type: 'players', playerSeatIds: ['a'], characterId: 'lunatic' })).toEqual({ type: 'players', playerSeatIds: ['a'], characterId: 'lunatic' });
+    expect(infoDraft({ type: 'demon_info' })).toEqual({ type: 'demon_info' });
+    expect(infoDraft({ type: 'demon_info', minionSeatIds: ['a', 'b'], bluffIds: ['x', 'y', 'z'] }))
+      .toEqual({ type: 'demon_info', minionSeatIds: ['a', 'b'], bluffIds: ['x', 'y', 'z'] });
+    expect(() => infoDraft({ type: 'demon_info', minionSeatIds: ['a'] })).toThrow();
+    expect(() => infoDraft({ type: 'characters', characterIds: 'goon' })).toThrow();
     expect(infoDraft({ type: 'character', characterId: 'imp', playerSeatId: 'a' })).toEqual({ type: 'character', characterId: 'imp', playerSeatId: 'a' });
     expect(infoDraft({ type: 'grimoire' })).toEqual({ type: 'grimoire' });
   });

@@ -125,9 +125,19 @@ export function infoDraft(v: unknown): InfoDraft {
       const seat = optStr(o, 'playerSeatId', 64);
       return { type: 'character', characterId: id('characterId'), ...(seat ? { playerSeatId: seat } : {}) };
     }
+    case 'characters':
+      return { type: 'characters', characterIds: strArray(o, 'characterIds') };
+    case 'players': {
+      const characterId = optStr(o, 'characterId', 64);
+      return { type: 'players', playerSeatIds: strArray(o, 'playerSeatIds'), ...(characterId ? { characterId } : {}) };
+    }
+    case 'demon_info': {
+      // The Lunatic's fake info names the players and characters to show; the real Demon's has neither.
+      const shown = o.minionSeatIds !== undefined || o.bluffIds !== undefined;
+      return shown ? { type: 'demon_info', minionSeatIds: strArray(o, 'minionSeatIds'), bluffIds: strArray(o, 'bluffIds') } : { type: 'demon_info' };
+    }
     case 'grimoire':
     case 'minion_info':
-    case 'demon_info':
       return { type: o.type };
     default:
       throw new AppError('BAD_REQUEST', 'Unknown kind of info');

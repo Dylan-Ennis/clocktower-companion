@@ -34,6 +34,7 @@ describe('info text and truth', () => {
   });
   const ctx = (seats: InfoSeat[], over: Partial<InfoContext> = {}): InfoContext => ({
     seats, receiverSeatId: 's1', redHerringSeatId: null, picks: [], executedSeatId: null, poisonedSeatIds: [], bluffs: [],
+    night: 1, seed: 'game:N1', wokeTonightSeatIds: [], effects: [],
     protectedSeatId: null, masterSeatId: null, ...over,
   });
 

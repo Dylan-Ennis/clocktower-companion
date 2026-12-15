@@ -45,6 +45,8 @@ export const teamOf = (s: InfoSeat) => getCharacter(s.characterId).team;
 export const seatById = (ctx: InfoContext, id: string | null | undefined) => ctx.seats.find(s => s.seatId === id);
 export const nameOf = (ctx: InfoContext, id: string | null | undefined) => seatById(ctx, id)?.name ?? '?';
 export const listNames = (names: string[]) => names.join(', ');
+/** Minions and the Demon are told about each other on the first night only in games of this many players or more. */
+export const TEAM_INFO_MIN_PLAYERS = 7;
 export const inGame = (ctx: InfoContext, id: unknown) => typeof id === 'string' && ctx.seats.some(s => s.seatId === id);
 export const wholeIn = (n: unknown, max: number) => typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= max;
 
@@ -76,6 +78,17 @@ export function evilPairs(ctx: InfoContext): number {
   let pairs = 0;
   for (let i = 0; i < n; i++) if (isEvil(ctx.seats[i]) && isEvil(ctx.seats[(i + 1) % n])) pairs++;
   return pairs;
+}
+
+// ---------------------------------------------------------------- who woke tonight
+
+/**
+ * Who woke because of their own ability. `steps` is tonight's checklist before the receiver, in
+ * order: each seat with whether it had a real prompt, a triggered one, or info of its own. An
+ * exorcised seat is not woken (the Exorcist's target is left asleep).
+ */
+export function wokenSeats(steps: { seatId: string; woke: boolean }[], exorcisedSeatIds: string[]): string[] {
+  return [...new Set(steps.filter(s => s.woke && !exorcisedSeatIds.includes(s.seatId)).map(s => s.seatId))];
 }
 
 // ---------------------------------------------------------------- "one of two players is …"
@@ -114,6 +127,20 @@ export function validCharacter(draft: InfoDraft, ctx: InfoContext): boolean {
   return draft.type === 'character' && !!charOf(draft.characterId) && (draft.playerSeatId === undefined || inGame(ctx, draft.playerSeatId));
 }
 
+// ---------------------------------------------------------------- a list of characters
+
+/** The real Outsiders in play, as characters in seat order. */
+export function outsidersInPlay(ctx: InfoContext): string[] {
+  return ctx.seats.filter(s => teamOf(s) === 'outsider').map(s => s.characterId);
+}
+
+/** Known characters, none twice (at most as many as there are seats). */
+export function validCharacterList(draft: InfoDraft, ctx: InfoContext): boolean {
+  if (draft.type !== 'characters' || !Array.isArray(draft.characterIds)) return false;
+  const ids = draft.characterIds;
+  return ids.length <= ctx.seats.length && new Set(ids).size === ids.length && ids.every(id => !!charOf(id));
+}
+
 // ---------------------------------------------------------------- truth
 
 /** A truth result, flagged when any involved seat could register as something else. */
@@ -144,6 +171,11 @@ export function checkDraft(draft: InfoDraft, ctx: InfoContext, parts: CheckParts
     case 'character': {
       const s = seatById(ctx, parts.characterSeatId ? parts.characterSeatId(draft) : (draft.playerSeatId ?? ctx.picks[0]));
       return infoResult(!!s && s.characterId === draft.characterId, [s]);
+    }
+    case 'characters': {
+      const real = outsidersInPlay(ctx);
+      const same = draft.characterIds.length === real.length && draft.characterIds.every(id => real.includes(id));
+      return infoResult(same, ctx.seats.filter(registers));
     }
     default:
       return NOT_CHECKED;
@@ -187,7 +219,22 @@ export function renderDraft(draft: InfoDraft, ctx: InfoContext, parts: RenderPar
       return parts.character ? parts.character(draft) : `${nameOf(ctx, draft.playerSeatId ?? ctx.picks[0])} is the ${charName(draft.characterId)}.`;
     case 'grimoire':
       return grimoireLines(ctx);
+    case 'characters':
+      return draft.characterIds.length ? `The Outsiders in play: ${listNames(draft.characterIds.map(charName))}.` : 'There are no Outsiders in play.';
+    case 'players': {
+      const names = listNames(draft.playerSeatIds.map(id => nameOf(ctx, id)));
+      return draft.characterId ? `Your ${charName(draft.characterId)} is ${names}.` : `Players: ${names}.`;
+    }
     default:
       return '';
   }
+}
+
+/** The Demon's info sentence: the real Minions and bluffs, or the ones the draft shows instead (the Lunatic's). */
+export function renderDemonInfo(draft: Extract<InfoDraft, { type: 'demon_info' }>, ctx: InfoContext): string {
+  const minions = draft.minionSeatIds
+    ? draft.minionSeatIds.map(id => nameOf(ctx, id))
+    : ctx.seats.filter(s => teamOf(s) === 'minion').map(s => s.name);
+  const bluffs = draft.bluffIds ?? ctx.bluffs;
+  return `Your Minions: ${listNames(minions)}.${bluffs.length ? ` Three characters not in play: ${listNames(bluffs.map(charName))}.` : ''}`;
 }

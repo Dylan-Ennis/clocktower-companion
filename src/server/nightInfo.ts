@@ -4,10 +4,12 @@ import { effectCounts } from '@/lib/characters/abilities/health';
 import { buildNightState } from '@/lib/characters/abilities/state';
 import type { EffectKind } from '@/lib/characters/abilities/types';
 import {
-  checkInfo, infoKindFor, renderInfo, resolveRaven, suggestInfo, validDraft,
+  checkInfo, infoHasEffects, infoKindFor, infoSentEffects, renderInfo, resolveRaven, suggestInfo, validDraft,
   type InfoContext, type InfoDraft, type InfoKind, type RavenPreset,
 } from '@/lib/rules/info';
-import { registers } from '@/lib/rules/infoHelpers';
+import { registers, TEAM_INFO_MIN_PLAYERS, wokenSeats } from '@/lib/rules/infoHelpers';
+import { moduleOrNull } from '@/lib/characters/abilities/registry';
+import { writeEffect } from '@/server/effects';
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
 import { buildNightChecklist } from '@/lib/rules/nightChecklist';
@@ -94,6 +96,9 @@ export async function loadInfoGrimoire(tx: Db, gameId: string, phase: string, lo
   const tonight = loaded ?? (snapshot.length ? await loadNight(tx, gameId, phase, snapshot) : null);
   // As the night stands so far: the Poisoner's poison is gone once the Poisoner is out of play.
   const effects = tonight ? buildNightState(tonight, tonight.steps.length).effects : [];
+  const { rows: triggered } = await tx.query<{ seat_id: string }>(
+    `select seat_id from night_prompts where game_id = $1 and phase = $2 and kind = 'triggered'`, [gameId, phase]);
+  const triggeredSeats = new Set(triggered.map(t => t.seat_id));
   const seatsWith = (kind: EffectKind) => effects.filter(e => e.effect === kind && effectCounts(e, effects)).map(e => e.seatId);
 
   const seats = seatRows.map(s => ({
@@ -108,11 +113,30 @@ export async function loadInfoGrimoire(tx: Db, gameId: string, phase: string, lo
     protectedSeatId: seatsWith('protected')[0] ?? null,
     masterSeatId: seatsWith('master')[0] ?? null,
     bluffs: setup ? [setup.demon_bluff_1, setup.demon_bluff_2, setup.demon_bluff_3].filter((b): b is string => !!b) : [],
+    night,
+    seed: `${gameId}:${phase}`,
+    effects,
+  };
+  const exorcised = seatsWith('exorcised');
+  /** Who woke before this receiver's step: a real prompt (answered or not), a triggered one, or info of their own tonight. */
+  const wokeBefore = (receiverSeatId: string): string[] => {
+    if (!tonight) return [];
+    const steps = tonight.steps.filter(s => s.seatId !== '');
+    const upTo = steps.findIndex(s => s.seatId === receiverSeatId);
+    const earlier = upTo < 0 ? steps : steps.slice(0, upTo);
+    return wokenSeats(earlier.map(s => {
+      const kind = infoKindFor(s.actingAs);
+      // Their own info counts only when there is some tonight (the Grandmother gets none after the first night).
+      const ownInfo = !!kind && !answersOnTrigger(kind)
+        && suggestInfo(kind, { ...shared, receiverSeatId: s.seatId, picks: picksOf.get(s.seatId) ?? [], wokeTonightSeatIds: [] }) !== null;
+      return { seatId: s.seatId, woke: s.action !== null || s.waiting || ownInfo || triggeredSeats.has(s.seatId) };
+    }), exorcised);
   };
   return receiverSeatId => ({
     ...shared,
     receiverSeatId,
     picks: seats.some(s => s.seatId === receiverSeatId) ? (picksOf.get(receiverSeatId) ?? []) : [],
+    wokeTonightSeatIds: wokeBefore(receiverSeatId),
   });
 }
 
@@ -140,23 +164,55 @@ export async function writeInfo(
       row.shownNumber, row.text, row.truth, row.note, row.release, row.stepActionId ?? null]);
 }
 
-/** What an answer shows, as the columns of its info row. */
-function shownIn(draft: InfoDraft, snapshot: SnapshotSeat[]) {
+/** The answers a player's own character gives (one at a time); team info and role cards are separate. */
+const OWN_TYPES = `'two_players_one_character', 'number', 'character', 'characters', 'grimoire'`;
+
+/**
+ * What an answer shows, as the columns of its info row. The columns hold two players, one character
+ * and a number: a list keeps its first entries there, and the whole draft is in the event log
+ * (`loggedDrafts`).
+ */
+function shownIn(draft: InfoDraft, snapshot: Pick<SnapshotSeat, 'seatId' | 'playerId'>[]) {
   const playerOf = (id: string | undefined) => (id ? (snapshot.find(s => s.seatId === id)?.playerId ?? null) : null);
-  const pair = draft.type === 'two_players_one_character';
+  const players = draft.type === 'two_players_one_character' || draft.type === 'players' ? draft.playerSeatIds : draft.type === 'character' ? [draft.playerSeatId] : [];
   return {
-    shownPlayer1: pair ? playerOf(draft.playerSeatIds[0]) : draft.type === 'character' ? playerOf(draft.playerSeatId) : null,
-    shownPlayer2: pair ? playerOf(draft.playerSeatIds[1]) : null,
-    shownCharacter: pair || draft.type === 'character' ? draft.characterId : null,
+    shownPlayer1: playerOf(players[0]),
+    shownPlayer2: playerOf(players[1]),
+    shownCharacter: draft.type === 'characters' ? (draft.characterIds[0] ?? null)
+      : draft.type === 'two_players_one_character' || draft.type === 'character' ? draft.characterId
+        : draft.type === 'players' ? (draft.characterId ?? null) : null,
     shownNumber: draft.type === 'number' ? draft.number : null,
   };
 }
+
+/**
+ * Drafts that did not fit the info row's columns, from the log of what the Storyteller sent (the
+ * latest per seat and kind of answer), for this phase.
+ */
+async function loggedDrafts(db: Db, gameId: string, phase: string): Promise<Map<string, InfoDraft>> {
+  const { rows } = await db.query<{ seat_id: string | null; draft: InfoDraft | null }>(
+    `select payload->>'seatId' as seat_id, payload->'draft' as draft from events
+     where game_id = $1 and phase = $2 and type = 'info_sent' and payload ? 'draft' order by id`, [gameId, phase]);
+  const out = new Map<string, InfoDraft>();
+  for (const r of rows) if (r.seat_id && r.draft?.type) out.set(`${r.seat_id}:${r.draft.type}`, r.draft);
+  return out;
+}
+
+/** The draft an info row holds: from its columns, or from the log when it is a list. */
+function draftWithLog(r: ShownRow & { seat_id: string }, logged: Map<string, InfoDraft>): InfoDraft {
+  return logged.get(`${r.seat_id}:${r.info_type}`) ?? draftOf(r);
+}
+const LISTED_TYPES = ['characters', 'players', 'demon_info'];
 
 /** Info a confirmed step sends other players, held until dawn. `sourceCharacterId` is the step's character. */
 export async function writeStepInfo(
   tx: Db, step: { gameId: string; phase: string; stepActionId: string; sourceCharacterId: string }, infoFor: { seatId: string; draft: InfoDraft }[],
 ): Promise<void> {
   if (infoFor.length === 0) return;
+  // A list wider than the info row's columns could not be read back.
+  if (infoFor.some(i => i.draft.type === 'characters' || (i.draft.type === 'players' && i.draft.playerSeatIds.length > 2))) {
+    throw new AppError('BAD_REQUEST', 'A step cannot send a list that long');
+  }
   const { gameId, phase, stepActionId, sourceCharacterId } = step;
   const snapshot = await loadSnapshot(tx, gameId, phase);
   const contextFor = await loadInfoGrimoire(tx, gameId, phase);
@@ -186,7 +242,7 @@ async function writeAnswer(
   // (Minion and Demon info are separate messages and stay.)
   await tx.query(
     `delete from info_given where game_id = $1 and phase = $2 and player_id = $3 and released_at is null
-       and step_action_id is null and info_type in ('two_players_one_character', 'number', 'character', 'grimoire')`,
+       and step_action_id is null and info_type in (${OWN_TYPES})`,
     [gameId, phase, seat.playerId]);
   await writeInfo(tx, {
     gameId, phase, playerId: seat.playerId, infoType: draft.type,
@@ -196,7 +252,35 @@ async function writeAnswer(
     ...shownIn(draft, snapshot),
     release: false,
   });
+  await syncInfoEffects(tx, { gameId, phase, snapshot, seat, kind, draft, ctx });
   return counted;
+}
+
+/**
+ * Saves the effects an answer brings with it (the Grandmother's grandchild), in place of the
+ * earlier send's. They are tied to the answer by who gave them: the same player and character in
+ * the same phase, written by no step.
+ */
+async function syncInfoEffects(
+  tx: Db, a: { gameId: string; phase: string; snapshot: SnapshotSeat[]; seat: SnapshotSeat; kind: InfoKind; draft: InfoDraft; ctx: InfoContext },
+): Promise<void> {
+  if (!infoHasEffects(a.kind)) return;
+  await removeInfoEffects(tx, a.gameId, a.phase, a.seat.playerId, a.kind);
+  for (const e of infoSentEffects(a.kind, a.draft, a.ctx)) {
+    const target = a.snapshot.find(s => s.seatId === e.seatId);
+    if (!target) continue;
+    await writeEffect(tx, {
+      gameId: a.gameId, phase: a.phase, playerId: target.playerId, effect: e.effect, endsPhase: e.endsPhase ?? null,
+      sourcePlayerId: a.seat.playerId, sourceCharacterId: e.sourceCharacterId, stepActionId: null,
+    });
+  }
+}
+
+/** Removes the effects the player's info for this night brought with it. */
+async function removeInfoEffects(tx: Db, gameId: string, phase: string, playerId: string, kind: InfoKind): Promise<void> {
+  await tx.query(
+    `delete from status_effects where game_id = $1 and phase = $2 and source_player_id = $3 and source_character_id = $4 and step_action_id is null`,
+    [gameId, phase, playerId, kind]);
 }
 
 /**
@@ -215,7 +299,7 @@ export async function autoSendInfoAtDawn(tx: Db, gameId: string, phase: string, 
   });
   const { rows: answered } = await tx.query<{ player_id: string }>(
     `select distinct player_id from info_given where game_id = $1 and phase = $2 and step_action_id is null
-       and info_type in ('two_players_one_character', 'number', 'character', 'grimoire')`,
+       and info_type in (${OWN_TYPES}, 'demon_info')`,
     [gameId, phase]);
   const done = new Set(answered.map(r => r.player_id));
   // Killed tonight: they never woke, so they get nothing.
@@ -251,10 +335,13 @@ export async function dropInfoForTheDeadAtDawn(tx: Db, gameId: string, phase: st
   const dead = await diedTonight(tx, gameId, phase);
   for (const seat of snapshot) {
     if (!dead.has(seat.playerId) || answersOnTrigger(infoKindFor(seat.actingAs))) continue;
+    const kind = infoKindFor(seat.actingAs);
+    // The Lunatic's fake Demon info is theirs to lose; a Demon's own team info is not (it has no info kind).
     const { rows } = await tx.query(
       `delete from info_given where game_id = $1 and phase = $2 and player_id = $3 and released_at is null
-         and info_type in ('two_players_one_character', 'number', 'character', 'grimoire') returning id`,
+         and info_type in (${OWN_TYPES}${kind ? `, 'demon_info'` : ''}) returning id`,
       [gameId, phase, seat.playerId]);
+    if (kind) await removeInfoEffects(tx, gameId, phase, seat.playerId, kind);
     if (rows.length) await logEvent(tx, { gameId, phase, actor: 'system', type: 'info_dropped', payload: { seatId: seat.seatId, reason: 'died_tonight' } });
   }
 }
@@ -288,7 +375,7 @@ export async function sendInfo(db: Db, gameId: string, seatId: string, input: Se
 export async function writeTeamInfoAtStart(tx: Db, gameId: string): Promise<void> {
   const { rows: seats } = await tx.query<{ id: string; player_id: string; current_character_id: string }>(
     'select id, player_id, current_character_id from seats where game_id = $1', [gameId]);
-  if (seats.length < 7) return;
+  if (seats.length < TEAM_INFO_MIN_PLAYERS) return;
   const contextFor = await loadInfoGrimoire(tx, gameId, 'N1');
   const demon = seats.find(s => getCharacter(s.current_character_id).team === 'demon');
   for (const s of seats) {
@@ -300,6 +387,28 @@ export async function writeTeamInfoAtStart(tx: Db, gameId: string): Promise<void
       note: null, shownPlayer1: step === 'minion_info' ? (demon?.player_id ?? null) : null, shownPlayer2: null, shownCharacter: null,
       shownNumber: null, release: true,
     });
+    if (step === 'demon_info') {
+      await writeToldToDemon(tx, { gameId, phase: 'N1', demon: { seatId: s.id, playerId: s.player_id }, release: true, seats: seats.map(x => ({ seatId: x.id, playerId: x.player_id, characterId: x.current_character_id })), ctx: contextFor(s.id) });
+    }
+  }
+}
+
+/**
+ * The Demon is also told who holds each character that is told to the Demon (the Lunatic): one
+ * message per character, apart from the Demon's own info. The same minimum player count applies.
+ */
+async function writeToldToDemon(
+  tx: Db,
+  a: { gameId: string; phase: string; demon: { seatId: string; playerId: string }; release: boolean; seats: { seatId: string; playerId: string; characterId: string }[]; ctx: InfoContext },
+): Promise<void> {
+  const told = [...new Set(a.seats.filter(s => moduleOrNull(s.characterId)?.toldToDemon).map(s => s.characterId))];
+  for (const characterId of told) {
+    const holders = a.seats.filter(s => s.characterId === characterId);
+    const draft: InfoDraft = { type: 'players', playerSeatIds: holders.map(h => h.seatId), characterId };
+    await writeInfo(tx, {
+      gameId: a.gameId, phase: a.phase, playerId: a.demon.playerId, infoType: 'players', text: renderInfo('demon_info', draft, a.ctx), truth: 'n_a',
+      note: null, ...shownIn(draft, holders), release: a.release,
+    });
   }
 }
 
@@ -309,11 +418,13 @@ export async function sendTeamInfo(db: Db, gameId: string, step: 'minion_info' |
     const game = await lockNightGame(tx, gameId);
     const phase = requireNight(game);
     const snapshot = await loadSnapshot(tx, gameId, phase);
-    if (phase !== 'N1' || snapshot.length < 7) throw new AppError('INVALID_STATE', 'Minion and Demon info is only for the first night with 7 or more players');
-    const { rows: done } = await tx.query(
-      'select 1 from info_given where game_id = $1 and phase = $2 and info_type = $3 limit 1', [gameId, phase, step]);
-    if (done.length) throw new AppError('INVALID_STATE', 'Already shown on their role cards');
+    if (phase !== 'N1' || snapshot.length < TEAM_INFO_MIN_PLAYERS) throw new AppError('INVALID_STATE', 'Minion and Demon info is only for the first night with 7 or more players');
     const team = step === 'minion_info' ? 'minion' : 'demon';
+    // Only the team's own seats count: a Lunatic's fake Demon info is the same kind of row.
+    const { rows: done } = await tx.query(
+      'select 1 from info_given where game_id = $1 and phase = $2 and info_type = $3 and player_id = any($4::uuid[]) limit 1',
+      [gameId, phase, step, snapshot.filter(s => getCharacter(s.characterId).team === team).map(s => s.playerId)]);
+    if (done.length) throw new AppError('INVALID_STATE', 'Already shown on their role cards');
     const receivers = snapshot.filter(s => s.aliveAtDusk && getCharacter(s.characterId).team === team);
     const demon = snapshot.find(s => getCharacter(s.characterId).team === 'demon');
     const contextFor = await loadInfoGrimoire(tx, gameId, phase);
@@ -324,6 +435,7 @@ export async function sendTeamInfo(db: Db, gameId: string, step: 'minion_info' |
         shownPlayer1: step === 'minion_info' ? (demon?.playerId ?? null) : null, shownPlayer2: null, shownCharacter: null, shownNumber: null,
         release: false,
       });
+      if (step === 'demon_info') await writeToldToDemon(tx, { gameId, phase, demon: r, release: false, seats: snapshot, ctx });
     }
     await logEvent(tx, { gameId, phase, actor: 'st', type: 'info_sent', payload: { step } });
     return { ring: [game.st_channel_key] };
@@ -359,14 +471,22 @@ export async function recheckInfoAtDawn(tx: Db, gameId: string, phase: string): 
      left join seats s2 on s2.game_id = i.game_id and s2.player_id = i.shown_player_2_id
      where i.game_id = $1 and i.phase = $2 and i.released_at is null and i.registered_as_note is null
        and i.step_action_id is null
-       and i.info_type in ('two_players_one_character', 'number', 'character')`,
+       and i.info_type in ('two_players_one_character', 'number', 'character', 'characters')`,
     [gameId, phase]);
   const contextFor = rows.length ? await loadInfoGrimoire(tx, gameId, phase) : null;
+  const logged = rows.length ? await loggedDrafts(tx, gameId, phase) : new Map<string, InfoDraft>();
   for (const r of rows) {
     const kind = r.acting ? infoKindFor(r.acting) : null;
     if (!kind) continue;
-    const draft = draftOf(r);
-    const check = checkInfo(kind, draft, contextFor!(r.seat_id));
+    const draft = draftWithLog(r, logged);
+    const ctx = contextFor!(r.seat_id);
+    // What the answer brings with it follows the final grimoire too (a Grandmother made drunk after she was told).
+    if (infoHasEffects(kind)) {
+      const snapshot = await loadSnapshot(tx, gameId, phase);
+      const seat = snapshot.find(x => x.seatId === r.seat_id);
+      if (seat) await syncInfoEffects(tx, { gameId, phase, snapshot, seat, kind, draft, ctx });
+    }
+    const check = checkInfo(kind, draft, ctx);
     // A Spy or Recluse in the answer is the ST's call ("counts as true"); don't overrule it here.
     if (check.involvesRegistration || check.truth === r.truth) continue;
     await tx.query('update info_given set info_is_true = $2 where id = $1', [r.id, check.truth]);
@@ -392,9 +512,10 @@ export async function sentInfoFor(db: Db, gameId: string, phase: string): Promis
     [gameId, phase],
   );
   const out = new Map<string, SentInfo[]>();
+  const logged = rows.some(r => LISTED_TYPES.includes(r.info_type)) ? await loggedDrafts(db, gameId, phase) : new Map<string, InfoDraft>();
   for (const r of rows) {
     const list = out.get(r.seat_id) ?? [];
-    list.push({ infoType: r.info_type, text: r.info_text, truth: r.info_is_true, released: r.released, draft: draftOf(r), counted: r.counted });
+    list.push({ infoType: r.info_type, text: r.info_text, truth: r.info_is_true, released: r.released, draft: LISTED_TYPES.includes(r.info_type) ? draftWithLog(r, logged) : draftOf(r), counted: r.counted });
     out.set(r.seat_id, list);
   }
   return out;

@@ -10,7 +10,9 @@ type Act = (fn: () => Promise<unknown>) => Promise<void>;
 type Post = (path: string, body?: unknown) => Promise<unknown>;
 
 const PAIR_TEAM: Record<string, string> = { washerwoman: 'townsfolk', librarian: 'outsider', investigator: 'minion' };
-const MAX: Record<string, number> = { chef: 15, empath: 2 };
+const MAX: Record<string, number> = { chef: 15, empath: 2, chambermaid: 2 };
+/** Info about one player's character where the Storyteller also chooses the player. */
+const PICKS_PLAYER = ['grandmother'];
 
 /** Enough of the grimoire to preview the sentence the player will read. */
 export function previewContext(view: StView, receiverSeatId: string, picks: string[]): InfoContext {
@@ -20,6 +22,7 @@ export function previewContext(view: StView, receiverSeatId: string, picks: stri
       aliveNow: s.isAlive, drunkShownCharacterId: s.drunkShownCharacterId, alignment: s.alignment ?? undefined,
     })),
     receiverSeatId, redHerringSeatId: null, picks, executedSeatId: null, poisonedSeatIds: [], bluffs: [],
+    night: 1, seed: '', wokeTonightSeatIds: [], effects: [],
   };
 }
 
@@ -32,7 +35,7 @@ export function InfoBox({ row, view, act, post }: { row: NightRowCharacter; view
   if (!start) {
     return (
       <p className="mt-2 text-mist">
-        {info.kind === 'fortuneteller' ? 'Their info appears here once they choose.' : 'Nothing to tell them yet.'}
+        {row.realPrompt ? 'Their info appears here once they choose.' : 'Nothing to tell them yet.'}
       </p>
     );
   }
@@ -105,7 +108,7 @@ function InfoForm({ row, start, view, act, post }: { row: NightRowCharacter; sta
         </label>
       )}
 
-      {draft.type === 'number' && (kind === 'chef' || kind === 'empath') && (
+      {draft.type === 'number' && kind in MAX && (
         <div className="mt-2 flex items-center gap-3">
           <Button variant="ghost" block={false} className="font-body" aria-label="Less" disabled={draft.number <= 0}
             onClick={() => setDraft({ type: 'number', number: draft.number - 1 })}>−</Button>
@@ -126,10 +129,44 @@ function InfoForm({ row, start, view, act, post }: { row: NightRowCharacter; sta
       )}
 
       {draft.type === 'character' && (
-        <div className="mt-2 max-w-xs">
+        <div className={`mt-2 grid gap-2 ${PICKS_PLAYER.includes(kind) ? 'sm:grid-cols-2' : 'max-w-xs'}`}>
+          {PICKS_PLAYER.includes(kind) && (
+            // Choosing another player shows their own character: the Storyteller may still change it.
+            <Select aria-label="Player" value={draft.playerSeatId ?? ''}
+              onChange={e => setDraft({ ...draft, playerSeatId: e.target.value, characterId: view.seats.find(s => s.id === e.target.value)?.currentCharacterId ?? draft.characterId })}>
+              {notMe.map(s => <option key={s.id} value={s.id}>{s.seatNumber}. {s.displayName}</option>)}
+            </Select>
+          )}
           <Select aria-label="Character" value={draft.characterId} onChange={e => setDraft({ ...draft, characterId: e.target.value })}>
             {view.characters.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
           </Select>
+        </div>
+      )}
+
+      {draft.type === 'characters' && (
+        <Checks label="Characters" selected={draft.characterIds} onChange={characterIds => setDraft({ ...draft, characterIds })}
+          options={view.characters.map(c => ({ id: c.id, label: c.name }))} />
+      )}
+
+      {draft.type === 'players' && (
+        <Checks label="Players" selected={draft.playerSeatIds} onChange={playerSeatIds => setDraft({ ...draft, playerSeatIds })}
+          options={view.seats.map(s => ({ id: s.id, label: `${s.seatNumber}. ${s.displayName}` }))} />
+      )}
+
+      {draft.type === 'demon_info' && draft.minionSeatIds && draft.bluffIds && (
+        <div className="mt-2 grid gap-2 sm:grid-cols-3">
+          {draft.minionSeatIds.map((id, i) => (
+            <Select key={`m${i}`} aria-label={`Shown as Minion ${i + 1}`} value={id}
+              onChange={e => setDraft({ ...draft, minionSeatIds: draft.minionSeatIds!.map((x, j) => (j === i ? e.target.value : x)) })}>
+              {seatOptions}
+            </Select>
+          ))}
+          {draft.bluffIds.map((id, i) => (
+            <Select key={`b${i}`} aria-label={`Bluff ${i + 1}`} value={id}
+              onChange={e => setDraft({ ...draft, bluffIds: draft.bluffIds!.map((x, j) => (j === i ? e.target.value : x)) })}>
+              {view.characters.filter(c => c.defaultAlignment === 'good').map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </Select>
+          ))}
         </div>
       )}
 
@@ -152,5 +189,25 @@ function InfoForm({ row, start, view, act, post }: { row: NightRowCharacter; sta
               : 'Goes to them at dawn as shown'}
       </p>
     </div>
+  );
+}
+
+/** Pick any number of items: a wrapping row of tick boxes, large enough to tap. */
+export function Checks({ label, options, selected, onChange }: {
+  label: string; options: { id: string; label: string }[]; selected: string[]; onChange: (ids: string[]) => void;
+}) {
+  return (
+    <fieldset className="mt-2">
+      <legend className="sr-only">{label}</legend>
+      <div className="flex flex-wrap gap-x-4">
+        {options.map(o => (
+          <label key={o.id} className="flex min-h-12 items-center gap-2 text-sm">
+            <input type="checkbox" className="h-5 w-5 accent-gold" checked={selected.includes(o.id)}
+              onChange={e => onChange(e.target.checked ? [...selected, o.id] : selected.filter(x => x !== o.id))} />
+            {o.label}
+          </label>
+        ))}
+      </div>
+    </fieldset>
   );
 }

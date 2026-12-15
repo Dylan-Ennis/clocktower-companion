@@ -5,8 +5,8 @@
  * `infoHelpers.ts`.
  */
 import { moduleFor } from '@/lib/characters/abilities/registry';
-import type { InfoHooks } from '@/lib/characters/abilities/types';
-import { checkDraft, listNames, charName, renderDraft, teamOf } from '@/lib/rules/infoHelpers';
+import type { ActiveEffect, InfoHooks } from '@/lib/characters/abilities/types';
+import { checkDraft, renderDemonInfo, renderDraft, teamOf } from '@/lib/rules/infoHelpers';
 
 export interface InfoSeat {
   seatId: string;
@@ -36,14 +36,29 @@ export interface InfoContext {
   /** Tonight's Monk protection and Butler master, for the Spy's grimoire. */
   protectedSeatId?: string | null;
   masterSeatId?: string | null;
+  /** The night number (1 for 'N1'): some info is given on the first night only. */
+  night: number;
+  /** Game id and phase. Add the seat id and pass it to `seededPick` for a suggestion that never changes on reload. */
+  seed: string;
+  /**
+   * Seats that woke tonight because of their own ability, before the receiver's step: they had a real
+   * night prompt, a triggered one, or info from their own character's `info` hook. Minion and Demon
+   * info and any wake caused by another seat's ability do not count, nor does an exorcised seat.
+   */
+  wokeTonightSeatIds: string[];
+  /** The effects in play as the night stands so far (who is drunk or poisoned, the exorcised). */
+  effects: ActiveEffect[];
 }
 
 export type InfoDraft =
   | { type: 'two_players_one_character'; playerSeatIds: [string, string]; characterId: string }
   | { type: 'number'; number: number }
   | { type: 'character'; characterId: string; playerSeatId?: string }
+  | { type: 'characters'; characterIds: string[] }
+  | { type: 'players'; playerSeatIds: string[]; characterId?: string }
   | { type: 'minion_info' }
-  | { type: 'demon_info' }
+  /** The Demon's info. With `minionSeatIds` and `bluffIds` they are shown instead of the real ones (the Lunatic's). */
+  | { type: 'demon_info'; minionSeatIds?: string[]; bluffIds?: string[] }
   | { type: 'grimoire' };
 
 /** The id of a character whose module has info hooks. */
@@ -79,18 +94,24 @@ export function infoNote(kind: InfoKind, ctx: InfoContext): string | null {
   return hooksFor(kind)?.note?.(ctx) ?? null;
 }
 
+/** The effects this info brings with it (none for most). */
+export function infoSentEffects(kind: InfoKind, draft: InfoDraft, ctx: InfoContext): ActiveEffect[] {
+  return hooksFor(kind)?.onSent?.(draft, ctx) ?? [];
+}
+
+/** Whether this character's info brings effects with it. */
+export function infoHasEffects(kind: InfoKind): boolean {
+  return !!hooksFor(kind)?.onSent;
+}
+
 /** The exact sentence the player reads. */
 export function renderInfo(kind: InfoKind | 'minion_info' | 'demon_info', draft: InfoDraft, ctx: InfoContext): string {
-  if (kind === 'minion_info') {
+  if (kind === 'minion_info' && draft.type === 'minion_info') {
     const demon = ctx.seats.find(s => teamOf(s) === 'demon');
     const others = ctx.seats.filter(s => teamOf(s) === 'minion' && s.seatId !== ctx.receiverSeatId);
-    return `Your Demon is ${demon?.name ?? '?'}.${others.length ? ` Your fellow Minions: ${listNames(others.map(s => s.name))}.` : ''}`;
+    return `Your Demon is ${demon?.name ?? '?'}.${others.length ? ` Your fellow Minions: ${others.map(s => s.name).join(', ')}.` : ''}`;
   }
-  if (kind === 'demon_info') {
-    const minions = ctx.seats.filter(s => teamOf(s) === 'minion');
-    const bluffs = ctx.bluffs.length ? ` Three characters not in play: ${listNames(ctx.bluffs.map(charName))}.` : '';
-    return `Your Minions: ${listNames(minions.map(s => s.name))}.${bluffs}`;
-  }
+  if (kind === 'demon_info' && draft.type === 'demon_info') return renderDemonInfo(draft, ctx);
   const hooks = hooksFor(kind);
   return hooks ? hooks.render(draft, ctx) : renderDraft(draft, ctx);
 }

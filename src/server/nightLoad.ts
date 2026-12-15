@@ -318,6 +318,11 @@ export function draftOf(r: ShownRow): InfoDraft {
   if (r.info_type === 'two_players_one_character') return { type: r.info_type, playerSeatIds: [r.p1 ?? '', r.p2 ?? ''], characterId: r.shown_character_id ?? '' };
   if (r.info_type === 'number') return { type: 'number', number: r.shown_number ?? 0 };
   if (r.info_type === 'character') return { type: 'character', characterId: r.shown_character_id ?? '', ...(r.p1 ? { playerSeatId: r.p1 } : {}) };
+  // A list keeps only its first entries in the row's columns (`loggedDrafts` in nightInfo.ts has the rest).
+  if (r.info_type === 'characters') return { type: 'characters', characterIds: r.shown_character_id ? [r.shown_character_id] : [] };
+  if (r.info_type === 'players') {
+    return { type: 'players', playerSeatIds: [r.p1, r.p2].filter((p): p is string => !!p), ...(r.shown_character_id ? { characterId: r.shown_character_id } : {}) };
+  }
   return { type: r.info_type as 'minion_info' | 'demon_info' | 'grimoire' };
 }
 

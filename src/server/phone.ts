@@ -101,7 +101,9 @@ export async function revealNext(db: Db, seat: SeatRow): Promise<RevealCard | nu
   const role = rows.find(r => (r.info_type === 'role' || r.info_type === 'role_reminder') && !r.info_text && r.shown_character_id);
   if (role) {
     const c = getCharacter(role.shown_character_id!);
-    let team = rows.filter(r => (r.info_type === 'minion_info' || r.info_type === 'demon_info') && r.info_text).map(r => r.info_text);
+    // The Demon also learns who holds a character it is told about (the Lunatic): after the Demon info itself.
+    const teamText = (types: string[]) => rows.filter(r => types.includes(r.info_type) && r.info_text).map(r => r.info_text);
+    let team = [...teamText(['minion_info', 'demon_info']), ...teamText(['players'])];
     // A reminder repeats what they learned at the start, while they are still that character.
     if (role.info_type === 'role_reminder' && !team.length) team = await startTeamInfo(db, seat, role.shown_character_id!);
     return {
@@ -123,10 +125,10 @@ async function startTeamInfo(db: Db, seat: SeatRow, characterId: string): Promis
   const { rows } = await db.query<{ info_text: string }>(
     `select t.info_text from info_given t
      where t.game_id = $1 and t.player_id = $2 and t.phase = 'N1'
-       and t.info_type in ('minion_info', 'demon_info') and t.info_text is not null
+       and t.info_type in ('minion_info', 'demon_info', 'players') and t.info_text is not null
        and exists (select 1 from info_given r where r.game_id = $1 and r.player_id = $2
                      and r.info_type = 'role' and r.shown_character_id = $3)
-     order by t.sent_at, t.id`,
+     order by t.info_type = 'players', t.sent_at, t.id`,
     [seat.gameId, seat.playerId, characterId]);
   return rows.map(r => r.info_text);
 }

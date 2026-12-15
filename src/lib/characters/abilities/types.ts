@@ -95,6 +95,11 @@ export interface InfoHooks {
   render(draft: InfoDraft, ctx: InfoContext): string;
   /** A word for the Storyteller when no answer can be the truth (default: none). */
   note?(ctx: InfoContext): string | null;
+  /**
+   * The effects this info brings with it (the Grandmother's grandchild), saved with it. Sending again
+   * replaces the earlier unreleased send's effects, and info dropped at dawn takes its effects with it.
+   */
+  onSent?(draft: InfoDraft, ctx: InfoContext): ActiveEffect[];
 }
 
 export interface CharacterModule {
@@ -103,6 +108,8 @@ export interface CharacterModule {
   showsAs?: Team;                        // Drunk: 'townsfolk'
   needsRedHerring?: boolean;             // Fortune Teller
   neverWorks?: boolean;                  // Drunk
+  /** The real Demon is told who holds this character, with its own Demon info (the Lunatic). */
+  toldToDemon?: true;
   registersAs?: { teams: Team[]; alignment?: Alignment }; // Spy, Recluse
   wakes?(ctx: WakeContext): boolean;     // default: has a night order for ctx.night
   resolveAuto?(action: ActionInput, state: NightState): ActiveEffect[]; // Poisoner, Monk, Butler
