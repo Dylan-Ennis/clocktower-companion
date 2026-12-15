@@ -27,10 +27,33 @@ export interface NightState {
   night: number;
   seats: SeatState[];
   effects: ActiveEffect[];           // grows as steps resolve in night order
+  /** This game and night (game id and phase), to seed a "random" suggestion: add the seat id and pass it to `seededPick`. */
+  seed?: string;
 }
 export interface ActionInput { seatId: string; actingAs: string; targetSeatIds: string[] }
 
-export interface PlannedDeath { seatId: string; cause: DeathCause; sourceCharacterId: string; sourceSeatId: string | null }
+export interface PlannedDeath { seatId: string; cause: DeathCause; sourceCharacterId: string; sourceSeatId: string | null; unstoppable?: boolean }
+
+/** Something the Storyteller may change in a step's suggestion before confirming it. */
+export type StepChoice =
+  | { kind: 'death_redirect' } | { kind: 'new_demon' } // the kill box only
+  | { kind: 'pick_drunk'; seatIds: string[] }   // which one is drunk (the first `drunk` effect on one of these seats)
+  | { kind: 'may_revive'; seatIds: string[] }   // who may come back: any of them, or nobody
+  | { kind: 'pick_victim'; seatIds: string[] }; // who dies (the first death of one of these seats)
+
+/**
+ * A step's result as the Storyteller sees and confirms it: what happens to whom. Where each part
+ * comes from stays on the server, in the `Resolution`.
+ */
+export interface StepResult {
+  outcome: string;
+  deaths: { seatId: string; cause: DeathCause; unstoppable?: boolean }[];
+  effects: { seatId: string; effect: EffectKind; endsPhase: string | null }[];
+  revivals: string[];
+  roleChanges: { seatId: string; toCharacterId: string; toAlignment: Alignment }[];
+  /** Info this step sends someone else at dawn. */
+  infoFor: { seatId: string; draft: InfoDraft }[];
+}
 export interface Resolution {
   outcome: string;                   // a night_outcome value
   deaths: PlannedDeath[];
@@ -38,7 +61,9 @@ export interface Resolution {
   roleChanges: { seatId: string; toCharacterId: string; toAlignment: Alignment }[];
   revivals: { seatId: string }[];
   /** What the ST may change before confirming. */
-  choices: ('death_redirect' | 'new_demon')[];
+  choices: StepChoice[];
+  /** Info this step sends other players at dawn. */
+  infoFor: { seatId: string; draft: InfoDraft }[];
   /** Whether the ability worked (false when poisoned or drunk); saved as the action's `ability_worked`. */
   abilityWorked: boolean;
   /** Why the role changes happened: the Demon passing itself on, the Scarlet Woman, or an ability. */
@@ -69,10 +94,15 @@ export interface CharacterModule {
   autoEffect?: { effect: EffectKind; needsLiveSource: boolean };
   /**
    * What this character's other effects need from their source. Never saved with an effect:
-   * whoever builds an `ActiveEffect` reads it here (`sourceNeeds`).
+   * whoever builds an `ActiveEffect` reads it here (`sourceNeeds`). Never set needsHealthySource
+   * on `drunk` or `poisoned`: health is worked out one level deep, so two such effects could undo
+   * each other, and an Innkeeper who made themself drunk would sober up.
    */
   effectTraits?: Partial<Record<EffectKind, { needsLiveSource?: boolean; needsHealthySource?: boolean }>>;
-  resolve?(action: ActionInput, state: NightState): Resolution;         // Imp
+  /** The suggested result of this character's night step, which the Storyteller confirms. `state` is the night just before it. */
+  resolve?(action: ActionInput, state: NightState): Resolution;
+  /** 'kill': the Storyteller confirms `resolve` in the kill box (the Imp). Every other `resolve` gets the generic step. */
+  stepBox?: 'kill';
   preventsDeath?(death: PlannedDeath, holder: SeatState, state: NightState): 'prevented' | 'redirect_allowed' | null; // Soldier, Mayor
   info?: InfoHooks;
   onDemonDeath?(holder: SeatState, aliveBeforeDeath: number, healthy: boolean, deadDemon: SeatState): { becomesCharacterId: string } | null; // Scarlet Woman

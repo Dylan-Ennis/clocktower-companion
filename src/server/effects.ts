@@ -1,4 +1,4 @@
-import { effectActiveIn } from '@/lib/characters/abilities/effects';
+import { effectActiveIn, phaseRank } from '@/lib/characters/abilities/effects';
 import { sourceNeeds } from '@/lib/characters/abilities/state';
 import type { ActiveEffect, EffectKind } from '@/lib/characters/abilities/types';
 import type { Db } from '@/server/db';
@@ -8,11 +8,35 @@ import type { Db } from '@/server/db';
  * means the phase is within the effect's lifetime: the poison of a dead Poisoner is still here,
  * and `liveEffects` and `isHealthy` (health.ts) decide what counts. During a night this includes
  * rows that tonight's confirmed steps have already written.
- *
+ */
+export async function loadActiveEffects(tx: Db, gameId: string, phase: string): Promise<ActiveEffect[]> {
+  return (await activeRows(tx, gameId, phase)).map(r => r.effect);
+}
+
+/** The active effects made before this phase: what a night starts with, without the rows its own steps wrote. */
+export async function loadCarriedEffects(tx: Db, gameId: string, phase: string): Promise<ActiveEffect[]> {
+  return (await activeRows(tx, gameId, phase)).filter(r => phaseRank(r.phase) < phaseRank(phase)).map(r => r.effect);
+}
+
+/**
+ * Saves one effect. `sourceCharacterId` is the character it comes from (null only for the
+ * Storyteller's own call), `stepActionId` the night action whose step made it.
+ */
+export async function writeEffect(tx: Db, e: {
+  gameId: string; phase: string; playerId: string; effect: EffectKind; endsPhase: string | null;
+  sourcePlayerId: string | null; sourceCharacterId: string | null; stepActionId: string | null;
+}): Promise<void> {
+  await tx.query(
+    `insert into status_effects (game_id, phase, player_id, effect, ends_phase, source_player_id, source_character_id, step_action_id)
+     values ($1, $2, $3, $4, $5, $6, $7, $8)`,
+    [e.gameId, e.phase, e.playerId, e.effect, e.endsPhase, e.sourcePlayerId, e.sourceCharacterId, e.stepActionId]);
+}
+
+/**
  * A row saved before sources were recorded has a source player but no source character: its source
  * is the character that player had at that night's dusk.
  */
-export async function loadActiveEffects(tx: Db, gameId: string, phase: string): Promise<ActiveEffect[]> {
+async function activeRows(tx: Db, gameId: string, phase: string): Promise<{ phase: string; effect: ActiveEffect }[]> {
   const { rows } = await tx.query<{
     phase: string; effect: EffectKind; ends_phase: string | null; seat_id: string; source_seat_id: string | null; source_character_id: string | null;
   }>(
@@ -28,7 +52,10 @@ export async function loadActiveEffects(tx: Db, gameId: string, phase: string): 
   return rows
     .filter(r => effectActiveIn({ phase: r.phase, effect: r.effect, endsPhase: r.ends_phase }, phase))
     .map(r => ({
-      seatId: r.seat_id, effect: r.effect, sourceSeatId: r.source_seat_id, sourceCharacterId: r.source_character_id,
-      endsPhase: r.ends_phase, ...sourceNeeds(r.source_character_id, r.effect),
+      phase: r.phase,
+      effect: {
+        seatId: r.seat_id, effect: r.effect, sourceSeatId: r.source_seat_id, sourceCharacterId: r.source_character_id,
+        endsPhase: r.ends_phase, ...sourceNeeds(r.source_character_id, r.effect),
+      },
     }));
 }

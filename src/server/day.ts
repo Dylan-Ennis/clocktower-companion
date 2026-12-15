@@ -1,7 +1,7 @@
 import type { Db } from '@/server/db';
 import { charactersForScript, getCharacter } from '@/lib/characters';
 import { dayOf } from '@/lib/characters/abilities/effects';
-import { liveEffects } from '@/lib/characters/abilities/health';
+import { effectCounts, liveEffects } from '@/lib/characters/abilities/health';
 import { moduleFor } from '@/lib/characters/abilities/registry';
 import { demonSuccessor, onTheBlock, virginTrigger, voteThreshold, type DaySeat } from '@/lib/rules/day';
 import { loadActiveEffects } from '@/server/effects';
@@ -65,7 +65,7 @@ export async function daySeats(tx: Db, gameId: string, day: number): Promise<Day
   const effects = liveEffects(active, rows.map(r => ({ seatId: r.id, characterId: r.current_character_id, alive: r.is_alive })));
   return rows.map(r => ({
     seatId: r.id, seatNumber: r.seat_number, characterId: r.current_character_id, alive: r.is_alive,
-    poisoned: effects.some(e => e.effect === 'poisoned' && e.seatId === r.id), effects, playerId: r.player_id, channelKey: r.channel_key, ghostVoteUsed: r.ghost_vote_used,
+    poisoned: effects.some(e => e.effect === 'poisoned' && e.seatId === r.id && effectCounts(e, effects)), effects, playerId: r.player_id, channelKey: r.channel_key, ghostVoteUsed: r.ghost_vote_used,
   }));
 }
 

@@ -1,5 +1,5 @@
 import { createTestDb } from '@/server/testDb';
-import { dawn, nightNumber, openNight, poisonSource } from '@/server/night';
+import { dawn, nightNumber, openNight } from '@/server/night';
 import { startedGame } from '@/server/nightTestKit';
 import type { Db } from '@/server/db';
 import type { SeatRow } from '@/server/games';
@@ -168,25 +168,6 @@ describe('the dawn release (Review Focus 1)', () => {
     expect((card as { text: string }).text).toMatch(/^You are now the Imp\. /);
     expect(await revealNext(db, g.seatOf('poisoner'))).toBeNull();
     expect(await revealNext(db, imp)).toMatchObject({ kind: 'nothing' });
-  });
-});
-
-describe('dawn poison fallback', () => {
-  const poison = (seatId: string, sourceSeatId: string, sourceCharacterId: string) => ({
-    actionId: `act-${sourceSeatId}`,
-    effect: { seatId, effect: 'poisoned' as const, sourceSeatId, sourceCharacterId, needsLiveSource: true },
-  });
-  const made = [poison('A', 'p1', 'poisoner'), poison('B', 'p2', 'pukka')];
-  it('names the poison’s own source, whichever character made it', () => {
-    expect(poisonSource(made, [], 'A', 'poisoner')).toEqual({ seatId: 'p1', characterId: 'poisoner', actionId: 'act-p1' });
-    expect(poisonSource(made, [], 'B', 'pukka')).toEqual({ seatId: 'p2', characterId: 'pukka', actionId: 'act-p2' });
-  });
-  it('with no matching effect, still names the character and its seat from the actions', () => {
-    const actions = [{ id: 'x1', seatId: 'p9', actingAs: 'pukka', targetSeatIds: ['C'] }];
-    expect(poisonSource([], actions, 'C', 'pukka')).toEqual({ seatId: 'p9', characterId: 'pukka', actionId: 'x1' });
-  });
-  it('the Storyteller’s own poison has no source', () => {
-    expect(poisonSource(made, [], 'A', 'storyteller')).toBeNull();
   });
 });
 

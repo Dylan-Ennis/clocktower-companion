@@ -38,13 +38,13 @@ describe('imp.resolve', () => {
     expect(r.outcome).toBe('kill_succeeded');
     expect(r.deaths).toEqual([{ seatId: 'imp', cause: 'starpass_self_kill', sourceCharacterId: 'imp', sourceSeatId: 'imp' }]);
     expect(r.roleChanges).toEqual([{ seatId: 'scarletwoman', toCharacterId: 'imp', toAlignment: 'evil' }]);
-    expect(r.choices).toContain('new_demon');
+    expect(r.choices).toContainEqual({ kind: 'new_demon' });
   });
 
   it('with fewer than 5 alive at dusk, passes to the first living Minion by seat number', () => {
     const r = resolve('imp', [], dead(base, 'soldier', 'mayor', 'empath'));
     expect(r.roleChanges).toEqual([{ seatId: 'poisoner', toCharacterId: 'imp', toAlignment: 'evil' }]);
-    expect(r.choices).toContain('new_demon');
+    expect(r.choices).toContainEqual({ kind: 'new_demon' });
   });
 
   it('skips a poisoned Scarlet Woman', () => {
@@ -58,7 +58,7 @@ describe('imp.resolve', () => {
   it('with no living Minion, nobody is pre-filled but the ST may still choose', () => {
     const r = resolve('imp', [], dead(base, 'poisoner', 'scarletwoman'));
     expect(r.roleChanges).toEqual([]);
-    expect(r.choices).toContain('new_demon');
+    expect(r.choices).toContainEqual({ kind: 'new_demon' });
   });
 
   it('the Monk’s protection blocks the kill, even of the Imp themself', () => {
@@ -84,13 +84,13 @@ describe('imp.resolve', () => {
     const r = resolve('mayor');
     expect(r.outcome).toBe('kill_succeeded');
     expect(r.deaths).toEqual([{ seatId: 'mayor', cause: 'demon_kill', sourceCharacterId: 'imp', sourceSeatId: 'imp' }]);
-    expect(r.choices).toContain('death_redirect');
-    expect(resolve('mayor', [poisoned('mayor')]).choices).not.toContain('death_redirect');
+    expect(r.choices).toContainEqual({ kind: 'death_redirect' });
+    expect(resolve('mayor', [poisoned('mayor')]).choices).not.toContainEqual({ kind: 'death_redirect' });
   });
 
   it('an unhealthy Imp kills nobody', () => {
     expect(resolve('empath', [poisoned('imp')])).toEqual({
-      outcome: 'poisoned_no_effect', deaths: [], effects: [], roleChanges: [], revivals: [], choices: [], abilityWorked: false, roleChangeCause: 'ability',
+      outcome: 'poisoned_no_effect', deaths: [], effects: [], roleChanges: [], revivals: [], choices: [], infoFor: [], abilityWorked: false, roleChangeCause: 'ability',
     });
   });
 

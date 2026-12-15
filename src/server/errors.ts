@@ -9,6 +9,7 @@ export type ErrorCode =
   | 'INVALID_SETUP'
   | 'INVALID_STATE'
   | 'BAD_REQUEST'
+  | 'INVALID_INPUT'
   | 'PROMPT_CLOSED'
   | 'INVALID_TARGETS'
   | 'KILL_LOCKED'
@@ -34,6 +35,7 @@ export function httpStatus(code: ErrorCode): number {
     case 'FORBIDDEN':
       return 403;
     case 'BAD_REQUEST':
+    case 'INVALID_INPUT':
     case 'INVALID_NAME':
     case 'INVALID_TARGETS':
       return 400;

@@ -1,0 +1,158 @@
+'use client';
+
+import { useState } from 'react';
+import { Button, Select } from '@/components/ui';
+import type { EffectKind, NightRowCharacter, StepChoice, StepResult } from './types';
+
+type Act = (fn: () => Promise<unknown>) => Promise<void>;
+type Post = (path: string, body?: unknown) => Promise<unknown>;
+
+const EFFECT: Record<EffectKind, string> = {
+  poisoned: 'is poisoned',
+  drunk: 'is drunk',
+  protected: 'is protected from the Demon',
+  safe: 'cannot die',
+  master: 'is the master',
+  red_herring: 'is the red herring',
+  appears_dead: 'appears dead',
+  grandchild: 'is the grandchild',
+  used: 'has used their ability',
+  exorcised: 'is exorcised',
+};
+
+/** How long an effect lasts, seen from the night it starts in: ' tonight', ' until dusk', or nothing when it has no set end. */
+function until(endsPhase: string | null, night: string): string {
+  if (endsPhase === null) return '';
+  if (endsPhase === night) return ' tonight';
+  if (endsPhase === `D${night.slice(1)}`) return ' until dusk';
+  return ` until the end of ${endsPhase.startsWith('N') ? 'night' : 'day'} ${endsPhase.slice(1)}`;
+}
+
+interface Names { nameOf: (seatId: string | null) => string; charName: (characterId: string) => string; night: string }
+
+/** A step's result as plain sentences: "Ann is drunk until dusk." */
+function sentences(r: StepResult, actor: string, { nameOf, charName, night }: Names): string[] {
+  const said = [
+    ...r.deaths.map(d => `${nameOf(d.seatId)} dies.`),
+    ...r.revivals.map(id => `${nameOf(id)} comes back to life.`),
+    ...r.roleChanges.map(c => `${nameOf(c.seatId)} becomes the ${charName(c.toCharacterId)}.`),
+    ...r.effects.map(e => `${nameOf(e.seatId)} ${EFFECT[e.effect]}${until(e.endsPhase, night)}.`),
+    ...r.infoFor.map(i => `${nameOf(i.seatId)} learns something at dawn.`),
+  ];
+  if (said.length) return said;
+  return [r.outcome === 'poisoned_no_effect' ? `The ${actor} is poisoned or drunk: nothing happens.` : 'Nothing happens.'];
+}
+
+/** What the Storyteller picked for each choice. */
+interface Picks { drunk?: string; victim?: string; revived?: string[] }
+
+/** The suggestion with the Storyteller's picks in it. The server checks it against its own suggestion. */
+function withPicks(prefill: StepResult, choices: StepChoice[], picks: Picks): StepResult {
+  /** Moves the first item on one of these seats to the picked seat. */
+  const move = <T extends { seatId: string }>(items: T[], seatIds: string[], to: string | undefined, fits: (item: T) => boolean = () => true): T[] => {
+    const at = items.findIndex(i => fits(i) && seatIds.includes(i.seatId));
+    return to === undefined ? items : items.map((item, i) => (i === at ? { ...item, seatId: to } : item));
+  };
+  return choices.reduce((r, c) => {
+    if (c.kind === 'pick_drunk') return { ...r, effects: move(r.effects, c.seatIds, picks.drunk, e => e.effect === 'drunk') };
+    if (c.kind === 'pick_victim') return { ...r, deaths: move(r.deaths, c.seatIds, picks.victim) };
+    if (c.kind === 'may_revive' && picks.revived) return { ...r, revivals: [...r.revivals.filter(id => !c.seatIds.includes(id)), ...picks.revived] };
+    return r;
+  }, prefill);
+}
+
+/** A character's night step: the suggestion in words, the choices the Storyteller has, then Confirm. */
+export function StepBox({ row, actor, names, act, post }: { row: NightRowCharacter; actor: string; names: Names; act: Act; post: Post }) {
+  const step = row.step!;
+  if (step.confirmed && !step.outOfDate) {
+    return (
+      <div className="mt-3 rounded-lg border border-gold/30 bg-ink/50 p-3">
+        <p className="font-display text-xs uppercase tracking-[0.2em] text-gold">Confirmed</p>
+        <Lines lines={sentences(step.confirmed, actor, names)} />
+        <button className="min-h-12 text-sm text-mist underline-offset-4 hover:text-parchment hover:underline"
+          onClick={() => act(() => post('step-undo', { seatId: row.seatId }))}>
+          Change
+        </button>
+      </div>
+    );
+  }
+  // A new suggestion starts the form over, so old picks never carry into it.
+  return <StepForm key={JSON.stringify([step.prefill, step.choices])} row={row} actor={actor} names={names} act={act} post={post} />;
+}
+
+function StepForm({ row, actor, names, act, post }: { row: NightRowCharacter; actor: string; names: Names; act: Act; post: Post }) {
+  const { prefill, choices, confirmed, outOfDate } = row.step!;
+  const [picks, setPicks] = useState<Picks>({});
+  const result = withPicks(prefill, choices, picks);
+  const pick = (p: Picks) => setPicks({ ...picks, ...p });
+  return (
+    <div className={`mt-3 rounded-lg border p-3 ${outOfDate ? 'border-ember/60 bg-ember/10' : 'border-azure/40 bg-azure/10'}`}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="font-display text-xs uppercase tracking-[0.2em] text-gold">What happens</p>
+        {outOfDate && <span className="rounded-full border border-ember/60 bg-ember/30 px-3 py-0.5 text-sm">Out of date: check again</span>}
+      </div>
+      {outOfDate && confirmed && (
+        <p className="mt-1 text-sm text-mist">Something earlier changed. You confirmed: {sentences(confirmed, actor, names).join(' ')}</p>
+      )}
+      <Lines lines={sentences(result, actor, names)} />
+      {choices.map(c => <Choice key={c.kind} choice={c} result={result} nameOf={names.nameOf} group={`${row.seatId}-${c.kind}`} onPick={pick} />)}
+      <Button className="mt-3" block={false} onClick={() => act(() => post('step', { seatId: row.seatId, result }))}>
+        {outOfDate ? 'Confirm again' : 'Confirm'}
+      </Button>
+    </div>
+  );
+}
+
+function Lines({ lines }: { lines: string[] }) {
+  return <div className="mt-1">{lines.map(l => <p key={l}>{l}</p>)}</div>;
+}
+
+function Choice({ choice, result, nameOf, group, onPick }: {
+  choice: StepChoice; result: StepResult; nameOf: (seatId: string | null) => string; group: string; onPick: (p: Picks) => void;
+}) {
+  switch (choice.kind) {
+    case 'pick_drunk': {
+      const drunk = result.effects.find(e => e.effect === 'drunk' && choice.seatIds.includes(e.seatId))?.seatId;
+      return (
+        <fieldset className="mt-2">
+          <legend className="text-sm text-mist">Who is drunk?</legend>
+          <div className="flex flex-wrap gap-x-6">
+            {choice.seatIds.map(id => (
+              <label key={id} className="flex min-h-12 items-center gap-2">
+                <input type="radio" name={group} className="h-5 w-5 accent-gold" checked={drunk === id} onChange={() => onPick({ drunk: id })} />
+                {nameOf(id)}
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      );
+    }
+    case 'may_revive': {
+      const revived = choice.seatIds.filter(id => result.revivals.includes(id));
+      return (
+        <fieldset className="mt-2">
+          <legend className="text-sm text-mist">Who comes back to life?</legend>
+          <div className="flex flex-wrap gap-x-6">
+            {choice.seatIds.map(id => (
+              <label key={id} className="flex min-h-12 items-center gap-2">
+                <input type="checkbox" className="h-5 w-5 accent-gold" checked={revived.includes(id)}
+                  onChange={e => onPick({ revived: e.target.checked ? [...revived, id] : revived.filter(r => r !== id) })} />
+                {nameOf(id)}
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      );
+    }
+    case 'pick_victim':
+      return (
+        <div className="mt-2 max-w-xs">
+          <Select aria-label="Who dies" value={result.deaths.find(d => choice.seatIds.includes(d.seatId))?.seatId ?? ''} onChange={e => onPick({ victim: e.target.value })}>
+            {choice.seatIds.map(id => <option key={id} value={id}>{nameOf(id)}</option>)}
+          </Select>
+        </div>
+      );
+    default:
+      return null; // the kill box's own choices
+  }
+}

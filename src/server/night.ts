@@ -1,14 +1,20 @@
 import type { Db } from '@/server/db';
-import { getCharacter } from '@/lib/characters';
+import { getCharacter, type Alignment } from '@/lib/characters';
 import { moduleOrNull } from '@/lib/characters/abilities/registry';
-import type { ActiveEffect, EffectKind, NightState } from '@/lib/characters/abilities/types';
-import { actingCharacterFor, type NightSeat } from '@/lib/rules/nightChecklist';
-import { nightFacts, standingWhenActed, type FactAction, type FactSeat, type NightFacts } from '@/lib/rules/nightFacts';
+import { resolution } from '@/lib/characters/abilities/resolution';
+import {
+  automaticEffects, buildNightState, drunkAt, judgedAt, sourceNeeds, standingAt, type NightInput, type NightStep,
+} from '@/lib/characters/abilities/state';
+import type { DeathCause, EffectKind, Resolution } from '@/lib/characters/abilities/types';
+import { actingCharacterFor, buildNightChecklist, type ChecklistStep, type NightSeat } from '@/lib/rules/nightChecklist';
+import { nightFacts, type FactAction, type FactSeat, type NightFacts } from '@/lib/rules/nightFacts';
 import { duskPromptFor } from '@/lib/rules/prompts';
+import { loadCarriedEffects, writeEffect } from '@/server/effects';
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
-import { autoSendInfoAtDawn, dropInfoForTheDeadAtDawn, recheckInfoAtDawn } from '@/server/nightInfo';
+import { autoSendInfoAtDawn, dropInfoForTheDeadAtDawn, recheckInfoAtDawn, stepInfoFor } from '@/server/nightInfo';
 import { isUuid } from '@/server/sql';
+import { hasOutOfDateStep } from '@/server/steps';
 
 /** Doorbell channels to ring once the change is committed. Never sent back to the caller. */
 export interface Rings {
@@ -20,6 +26,8 @@ export interface SnapshotSeat extends FactSeat {
   displayName: string;
   channelKey: string;
   drunkShownCharacterId: string | null;
+  /** The phone asked for a real night choice (false: the decoy question). */
+  realPrompt: boolean;
 }
 
 export interface NightGame {
@@ -59,10 +67,10 @@ export function requireNight(game: NightGame): string {
 export async function loadSnapshot(tx: Db, gameId: string, phase: string): Promise<SnapshotSeat[]> {
   const { rows } = await tx.query<{
     seat_id: string; seat_number: number; character_id: string; acting_character_id: string; alive_at_dusk: boolean;
-    player_id: string; display_name: string; channel_key: string; drunk_shown_character_id: string | null;
+    player_id: string; display_name: string; channel_key: string; drunk_shown_character_id: string | null; real_prompt: boolean;
   }>(
     `select np.seat_id, s.seat_number, np.character_id, np.acting_character_id, np.alive_at_dusk,
-            s.player_id, p.display_name, s.channel_key, s.drunk_shown_character_id
+            s.player_id, p.display_name, s.channel_key, s.drunk_shown_character_id, np.record_as = 'night_action' as real_prompt
      from night_prompts np
      join seats s on s.id = np.seat_id
      join players p on p.id = s.player_id
@@ -73,7 +81,7 @@ export async function loadSnapshot(tx: Db, gameId: string, phase: string): Promi
   return rows.map(r => ({
     seatId: r.seat_id, seatNumber: r.seat_number, characterId: r.character_id, actingAs: r.acting_character_id,
     aliveAtDusk: r.alive_at_dusk, playerId: r.player_id, displayName: r.display_name, channelKey: r.channel_key,
-    drunkShownCharacterId: r.drunk_shown_character_id,
+    drunkShownCharacterId: r.drunk_shown_character_id, realPrompt: r.real_prompt,
   }));
 }
 
@@ -82,7 +90,11 @@ export type LoadedAction = FactAction & {
   id: string;
   kind: 'dusk' | 'triggered';
   submittedAt: string;
+  /** Set once the Storyteller has confirmed the step. */
   outcome: string | null;
+  abilityWorked: boolean | null;
+  /** What was suggested when the step was confirmed; null for a kill, and for rows from before steps had one. */
+  prefillKey: string | null;
 };
 
 /** Tonight's submissions (as seat ids) and what they add up to. */
@@ -92,9 +104,10 @@ export async function loadFacts(
   const seatOfPlayer = new Map(snapshot.map(s => [s.playerId, s.seatId]));
   const { rows } = await tx.query<{
     id: string; player_id: string; character_id_used: string; target_1_id: string | null; target_2_id: string | null;
-    submitted_at: string; outcome: string | null;
+    submitted_at: string; outcome: string | null; ability_worked: boolean | null; prefill_key: string | null;
   }>(
-    `select id, player_id, character_id_used, target_1_id, target_2_id, submitted_at::text as submitted_at, outcome::text as outcome
+    `select id, player_id, character_id_used, target_1_id, target_2_id, submitted_at::text as submitted_at, outcome::text as outcome,
+            ability_worked, prefill_key
      from night_actions where game_id = $1 and phase = $2 order by submitted_at`,
     [gameId, phase],
   );
@@ -110,6 +123,8 @@ export async function loadFacts(
       kind: getCharacter(r.character_id_used).wake === 'triggered' ? 'triggered' : 'dusk',
       submittedAt: r.submitted_at,
       outcome: r.outcome,
+      abilityWorked: r.ability_worked,
+      prefillKey: r.prefill_key,
     }];
   });
   const { rows: calls } = await tx.query<{ seat_id: string; st_poisoned: boolean | null }>(
@@ -145,27 +160,6 @@ export async function executedToday(tx: Db, gameId: string, night: number): Prom
   return rows.length > 0;
 }
 
-/**
- * Whether an effect's source is out of play now, for an effect that needs a live source (the
- * Poisoner's poison): its seat is dead, or no longer holds the character that made the effect.
- * Any other effect, or one with no source (the Storyteller's own call), never ends this way.
- */
-export async function sourceGone(
-  tx: Db, gameId: string, effect: Pick<ActiveEffect, 'sourceSeatId' | 'sourceCharacterId' | 'needsLiveSource'>,
-): Promise<boolean> {
-  if (!effect.needsLiveSource || !effect.sourceSeatId) return false;
-  const { rows: [seat] } = await tx.query<{ is_alive: boolean; current_character_id: string }>(
-    'select is_alive, current_character_id from seats where game_id = $1 and id = $2', [gameId, effect.sourceSeatId]);
-  return !seat || !seat.is_alive || (effect.sourceCharacterId !== null && seat.current_character_id !== effect.sourceCharacterId);
-}
-
-/** Whether the source of tonight's live-source poison (`facts.poisonerSeatId`) is out of play now. */
-export async function liveSourceGone(tx: Db, gameId: string, facts: NightFacts, snapshot: SnapshotSeat[]): Promise<boolean> {
-  const source = snapshot.find(s => s.seatId === facts.poisonerSeatId);
-  if (!source) return false;
-  return sourceGone(tx, gameId, { sourceSeatId: source.seatId, sourceCharacterId: source.characterId, needsLiveSource: true });
-}
-
 /** The Demon in play at dusk (the first seat whose real character is a Demon), or null. */
 export function demonInPlay(snapshot: Pick<SnapshotSeat, 'characterId'>[]): string | null {
   return snapshot.find(s => getCharacter(s.characterId).team === 'demon')?.characterId ?? null;
@@ -179,55 +173,135 @@ export function actsAfterDemon(characterId: string, demonCharacterId: string | n
   return order !== null && demon !== null && order > demon;
 }
 
-/** Whether this character's module resolves a step the Storyteller confirms (the Demon's kill). */
-export function resolvesStep(characterId: string): boolean {
-  return !!moduleOrNull(characterId)?.resolve;
+/** Whether the Storyteller confirms this character's result in the kill box (the Imp). */
+export function usesKillBox(characterId: string): boolean {
+  return moduleOrNull(characterId)?.stepBox === 'kill';
 }
 
-/**
- * Each dusk action's automatic effects (the first action per character, as nightFacts counts
- * them), with the action they came from. Health is not asked: this says what an action makes,
- * not whether it worked.
- */
-function autoEffects(actions: LoadedAction[], snapshot: SnapshotSeat[]): { effect: ActiveEffect; actionId: string }[] {
-  const state: NightState = {
-    night: 0,
+// ---------------------------------------------------------------- the night as the state builder reads it
+export interface LoadedStep extends NightStep {
+  action: LoadedAction | null;
+  /** The player has a choice to make tonight and has not made it yet. */
+  waiting: boolean;
+}
+
+/** Tonight, ready for `buildNightState`, with the checklist it was built from. */
+export interface LoadedNight extends NightInput {
+  steps: LoadedStep[];
+  checklist: ChecklistStep[];
+  actions: LoadedAction[];
+  /** For the kill box only (`suggestKill`); everything else reads the steps. */
+  facts: NightFacts;
+}
+
+/** Reads a night in progress. `snapshot` must not be empty (the prompts have gone out). */
+export async function loadNight(tx: Db, gameId: string, phase: string, snapshot: SnapshotSeat[]): Promise<LoadedNight> {
+  const night = nightNumber(phase);
+  const { facts, actions, overrides } = await loadFacts(tx, gameId, phase, snapshot);
+  const saved = await savedResults(tx, gameId, phase, actions, snapshot);
+  const { rows: [game] } = await tx.query<{ script_id: string }>('select script_id from games where id = $1', [gameId]);
+  const checklist = buildNightChecklist({
+    scriptId: game.script_id, night, playerCount: snapshot.length, seats: snapshot,
+    executedToday: await executedToday(tx, gameId, night), becameDemonTodaySeatId: await becameDemonToday(tx, gameId, night),
+  });
+  const steps = checklist.flatMap((step): LoadedStep[] => {
+    if (step.kind !== 'character') return [];
+    const c = getCharacter(step.actingAs);
+    const action = actions.find(a => a.seatId === step.seatId && a.actingAs === step.actingAs) ?? null;
+    return [{
+      seatId: step.seatId, actingAs: step.actingAs, order: (night === 1 ? c.firstNightOrder : c.otherNightOrder) ?? Number.POSITIVE_INFINITY,
+      action, confirmed: action ? (saved.ofAction.get(action.id) ?? null) : null,
+      waiting: !action && !!snapshot.find(s => s.seatId === step.seatId)?.realPrompt,
+    }];
+  });
+  if (saved.byHand) addDeathsByHand(steps, saved.byHand, demonInPlay(snapshot));
+  return {
+    night, overrides, checklist, actions, facts, steps,
+    seed: `${gameId}:${phase}`,
     seats: snapshot.map(s => ({
       seatId: s.seatId, seatNumber: s.seatNumber, characterId: s.characterId,
       shownCharacterId: s.actingAs !== s.characterId ? s.actingAs : null,
-      alignment: getCharacter(s.characterId).defaultAlignment, aliveAtDusk: s.aliveAtDusk, alive: s.aliveAtDusk,
+      alignment: saved.alignmentAtDusk.get(s.seatId) ?? getCharacter(s.characterId).defaultAlignment,
+      aliveAtDusk: s.aliveAtDusk, alive: s.aliveAtDusk,
     })),
-    effects: [],
+    carried: await loadCarriedEffects(tx, gameId, phase),
   };
-  const seen = new Set<string>();
-  return actions.filter(a => a.kind === 'dusk').flatMap(a => {
-    if (seen.has(a.actingAs)) return [];
-    seen.add(a.actingAs);
-    const made = moduleOrNull(a.actingAs)?.resolveAuto?.({ seatId: a.seatId, actingAs: a.actingAs, targetSeatIds: a.targetSeatIds }, state) ?? [];
-    return made.map(effect => ({ effect, actionId: a.id }));
-  });
 }
 
-/** Where an effect row came from: the seat, character and action (step) that made it. */
-export type EffectSource = { seatId: string | null; characterId: string | null; actionId: string | null };
-
 /**
- * The source of a poison row at dawn. `by` is the character `nightFacts` says poisoned the seat
- * ('storyteller' for the Storyteller's own call, which has no source). It is matched against what
- * each action makes, so every poison names its own source; if nothing matches, the character that
- * acted still names the poison.
+ * Deaths the Storyteller marked by hand have no step of their own. They take the Demon's place in
+ * the order, right after it, so the characters who act later see them. On a night with no Demon
+ * step (the first one, in most scripts) that is before the first character who acts after the
+ * Demon on other nights.
  */
-export function poisonSource(
-  made: { effect: ActiveEffect; actionId: string }[],
-  actions: Pick<LoadedAction, 'id' | 'seatId' | 'actingAs'>[],
-  seatId: string,
-  by: string,
-): EffectSource | null {
-  if (by === 'storyteller') return null;
-  const m = made.find(x => x.effect.effect === 'poisoned' && x.effect.seatId === seatId && x.effect.sourceCharacterId === by);
-  if (m) return { seatId: m.effect.sourceSeatId, characterId: m.effect.sourceCharacterId, actionId: m.actionId };
-  const a = actions.find(x => x.actingAs === by);
-  return { seatId: a?.seatId ?? null, characterId: by, actionId: a?.id ?? null };
+function addDeathsByHand(steps: LoadedStep[], confirmed: Resolution, demon: string | null): void {
+  const demonAt = steps.findLastIndex(s => getCharacter(s.actingAs).team === 'demon');
+  const laterAt = steps.findIndex(s => actsAfterDemon(s.actingAs, demon));
+  const at = demonAt >= 0 ? demonAt + 1 : laterAt >= 0 ? laterAt : steps.length;
+  // It belongs to no seat and no character, so looking up a seat's step never finds it.
+  steps.splice(at, 0, { seatId: '', actingAs: '', order: steps[at - 1]?.order ?? 0, action: null, confirmed, waiting: false });
+}
+
+/** What tonight's confirmed steps saved, read back from their rows, and what has no step: deaths marked by hand. */
+async function savedResults(tx: Db, gameId: string, phase: string, actions: LoadedAction[], snapshot: SnapshotSeat[]): Promise<{
+  ofAction: Map<string, Resolution>; byHand: Resolution | null; alignmentAtDusk: Map<string, Alignment>;
+}> {
+  const seatOfPlayer = new Map(snapshot.map(s => [s.playerId, s.seatId]));
+  const seatOf = (playerId: string | null) => (playerId ? (seatOfPlayer.get(playerId) ?? null) : null);
+  const ofAction = new Map<string, Resolution>();
+  for (const a of actions) if (a.outcome !== null) ofAction.set(a.id, resolution(a.outcome, { abilityWorked: a.abilityWorked ?? true }));
+  // A kill the code before steps wrote has no step either: it stands at the same point of the night.
+  const byHand = resolution('recorded');
+  const resultOf = (stepActionId: string | null) => (stepActionId === null ? byHand : ofAction.get(stepActionId));
+
+  const { rows: deaths } = await tx.query<{
+    player_id: string; cause: DeathCause; caused_by_player_id: string | null; source_character_id: string | null; step_action_id: string | null;
+  }>(
+    `select player_id, cause::text as cause, caused_by_player_id, source_character_id, step_action_id
+     from deaths where game_id = $1 and phase = $2`, [gameId, phase]);
+  for (const d of deaths) {
+    resultOf(d.step_action_id)?.deaths.push({
+      seatId: seatOf(d.player_id)!, cause: d.cause, sourceCharacterId: d.source_character_id ?? '', sourceSeatId: seatOf(d.caused_by_player_id),
+    });
+  }
+
+  const { rows: live } = await tx.query<{ id: string; current_alignment: Alignment | null }>(
+    'select id, current_alignment from seats where game_id = $1', [gameId]);
+  const alignmentAtDusk = new Map(live.flatMap(s => (s.current_alignment ? [[s.id, s.current_alignment] as const] : [])));
+  const { rows: changes } = await tx.query<{
+    player_id: string; from_character_id: string; from_alignment: Alignment | null; to_character_id: string; to_alignment: Alignment;
+    cause: Resolution['roleChangeCause']; step_action_id: string | null;
+  }>(
+    `select player_id, from_character_id, from_alignment, to_character_id, to_alignment, cause::text as cause, step_action_id
+     from role_changes where game_id = $1 and phase = $2`, [gameId, phase]);
+  for (const c of changes) {
+    const seatId = seatOf(c.player_id)!;
+    if (c.from_alignment && c.from_character_id === snapshot.find(s => s.seatId === seatId)!.characterId) alignmentAtDusk.set(seatId, c.from_alignment);
+    const result = resultOf(c.step_action_id);
+    if (!result) continue;
+    result.roleChanges.push({ seatId, toCharacterId: c.to_character_id, toAlignment: c.to_alignment });
+    result.roleChangeCause = c.cause;
+  }
+
+  // Only confirmed steps write the rest (dawn adds its own effect rows, after which the night is over).
+  if (ofAction.size > 0) {
+    const { rows: effects } = await tx.query<{
+      player_id: string; effect: EffectKind; ends_phase: string | null; source_player_id: string | null; source_character_id: string | null; step_action_id: string;
+    }>(
+      `select player_id, effect::text as effect, ends_phase, source_player_id, source_character_id, step_action_id
+       from status_effects where game_id = $1 and phase = $2 and step_action_id is not null`, [gameId, phase]);
+    for (const e of effects) {
+      ofAction.get(e.step_action_id)?.effects.push({
+        seatId: seatOf(e.player_id)!, effect: e.effect, sourceSeatId: seatOf(e.source_player_id), sourceCharacterId: e.source_character_id,
+        endsPhase: e.ends_phase, ...sourceNeeds(e.source_character_id, e.effect),
+      });
+    }
+    const { rows: revivals } = await tx.query<{ player_id: string; step_action_id: string }>(
+      'select player_id, step_action_id from revivals where game_id = $1 and phase = $2 and step_action_id is not null', [gameId, phase]);
+    for (const v of revivals) ofAction.get(v.step_action_id)?.revivals.push({ seatId: seatOf(v.player_id)! });
+    for (const i of await stepInfoFor(tx, gameId, phase)) ofAction.get(i.stepActionId)?.infoFor.push({ seatId: i.seatId, draft: i.draft });
+  }
+  return { ofAction, byHand: byHand.deaths.length || byHand.roleChanges.length ? byHand : null, alignmentAtDusk };
 }
 
 async function startPhase(tx: Db, gameId: string, from: string, to: string): Promise<void> {
@@ -328,39 +402,34 @@ export async function dawn(db: Db, gameId: string): Promise<Rings> {
     const phase = requireNight(game);
     const snapshot = await loadSnapshot(tx, gameId, phase);
     if (snapshot.length === 0) throw new AppError('INVALID_STATE', 'Send the night prompts (Dusk) first');
-    const { facts, actions } = await loadFacts(tx, gameId, phase, snapshot);
-    const bySeat = new Map(snapshot.map(s => [s.seatId, s]));
-    const playerOf = (seatId: string | null) => (seatId ? (bySeat.get(seatId)?.playerId ?? null) : null);
-    const gone = await liveSourceGone(tx, gameId, facts, snapshot);
-    const demon = demonInPlay(snapshot);
+    const night = await loadNight(tx, gameId, phase, snapshot);
+    if (hasOutOfDateStep(night)) throw new AppError('INVALID_STATE', 'Check the steps marked out of date');
+    const players = new Map(snapshot.map(s => [s.seatId, s.playerId]));
 
-    for (const a of actions) {
-      const seat = bySeat.get(a.seatId)!;
-      const stood = standingWhenActed(facts, seat, actsAfterDemon(a.actingAs, demon), gone);
+    for (const a of night.actions) {
+      const step = night.steps.findIndex(s => s.action?.id === a.id);
+      const state = buildNightState(night, step >= 0 ? judgedAt(night.steps, step) : night.steps.length);
+      const stood = standingAt(state, a.seatId);
       await tx.query(
-        `update night_actions set was_poisoned = $4, was_drunk = $5, ability_worked = coalesce(ability_worked, $6)
-         where game_id = $1 and phase = $2 and player_id = $3`,
-        // was_drunk: the seat's own character never works (the Drunk).
-        [gameId, phase, seat.playerId, Boolean(stood.poisonedBy), !!moduleOrNull(seat.characterId)?.neverWorks, stood.worked],
+        'update night_actions set was_poisoned = $2, was_drunk = $3, ability_worked = coalesce(ability_worked, $4) where id = $1',
+        [a.id, stood.poisonedBy !== null, drunkAt(state, a.seatId), stood.worked],
       );
     }
 
-    const made = autoEffects(actions, snapshot);
-    const madeOn = (kind: EffectKind, seatId: string): EffectSource | null => {
-      const m = made.find(x => x.effect.effect === kind && x.effect.seatId === seatId);
-      return m ? { seatId: m.effect.sourceSeatId, characterId: m.effect.sourceCharacterId, actionId: m.actionId } : null;
-    };
-    const effect = (seatId: string, kind: EffectKind, source: EffectSource | null) =>
-      tx.query(
-        `insert into status_effects (game_id, phase, player_id, effect, source_player_id, source_character_id, step_action_id)
-         values ($1, $2, $3, $4, $5, $6, $7)`,
-        [gameId, phase, playerOf(seatId), kind, playerOf(source?.seatId ?? null), source?.characterId ?? null, source?.actionId ?? null],
-      );
-    for (const [seatId, by] of Object.entries(facts.poisonedBy)) {
-      await effect(seatId, 'poisoned', poisonSource(made, actions, seatId, by));
+    // Confirmed steps saved their effects already. What is left is what each choice did by itself
+    // (even if its source died later tonight) and the Storyteller's own poison calls.
+    const automatic = automaticEffects(night);
+    const save = (seatId: string, effect: EffectKind, from: Pick<Parameters<typeof writeEffect>[1], 'endsPhase' | 'sourcePlayerId' | 'sourceCharacterId' | 'stepActionId'>) =>
+      writeEffect(tx, { gameId, phase, playerId: players.get(seatId)!, effect, ...from });
+    for (const { effect: e, step } of automatic) {
+      await save(e.seatId, e.effect, {
+        endsPhase: e.endsPhase ?? null, sourcePlayerId: players.get(e.sourceSeatId ?? '') ?? null, sourceCharacterId: e.sourceCharacterId, stepActionId: step.action!.id,
+      });
     }
-    if (facts.protectedSeatId) await effect(facts.protectedSeatId, 'protected', madeOn('protected', facts.protectedSeatId));
-    if (facts.masterSeatId) await effect(facts.masterSeatId, 'master', madeOn('master', facts.masterSeatId));
+    for (const [seatId, poisoned] of Object.entries(night.overrides)) {
+      if (!poisoned || automatic.some(a => a.effect.effect === 'poisoned' && a.effect.seatId === seatId)) continue;
+      await save(seatId, 'poisoned', { endsPhase: null, sourcePlayerId: null, sourceCharacterId: null, stepActionId: null });
+    }
 
     await tx.query(
       'update night_prompts set closed_at = now() where game_id = $1 and phase = $2 and closed_at is null',

@@ -4,6 +4,7 @@
  * themselves come from each character's module.
  */
 import { getCharacter } from '@/lib/characters';
+import { storytellerPoison } from '@/lib/characters/abilities/effects';
 import { isHealthy } from '@/lib/characters/abilities/health';
 import { moduleOrNull } from '@/lib/characters/abilities/registry';
 import type { ActiveEffect, NightState, SeatState } from '@/lib/characters/abilities/types';
@@ -53,9 +54,6 @@ function nightOrder(characterId: string): number {
   }
 }
 
-const stPoison = (seatId: string): ActiveEffect =>
-  ({ seatId, effect: 'poisoned', sourceSeatId: null, sourceCharacterId: null, needsLiveSource: false });
-
 /**
  * Walks tonight's dusk actions in night order. Each acting module with an automatic effect
  * (`resolveAuto`) adds its effects, but only if its seat is healthy when it acts.
@@ -77,7 +75,7 @@ export function nightFacts(seats: FactSeat[], actions: FactAction[], overrides: 
     effects: [],
   };
   for (const [seatId, poisoned] of Object.entries(overrides)) {
-    if (poisoned === true) state.effects.push(stPoison(seatId));
+    if (poisoned === true) state.effects.push(storytellerPoison(seatId));
   }
   const cleared = new Set(Object.entries(overrides).filter(([, poisoned]) => poisoned === false).map(([seatId]) => seatId));
 
@@ -120,6 +118,8 @@ export function nightFacts(seats: FactSeat[], actions: FactAction[], overrides: 
  * play, so once the Poisoner is gone (dead, or no longer the Poisoner) it no longer counts for
  * characters that act after the Demon. Characters that acted before the Demon were still
  * poisoned when they acted. The Storyteller's own poison call never ends this way.
+ * The night screen and dawn now read the night state builder instead; this stays as what the
+ * builder is checked against (state.test.ts), so Trouble Brewing nights never change.
  * @param afterDemon whether this seat's character acts after the Demon in the night order
  */
 export function standingWhenActed(

@@ -79,7 +79,7 @@ describe('a confirmed kill is a step with a source', () => {
       effects: [{ seatId: id('soldier'), effect: 'poisoned', sourceSeatId: id('imp'), sourceCharacterId: 'imp', needsLiveSource: false }],
       roleChanges: [{ seatId: id('poisoner'), toCharacterId: 'imp', toAlignment: 'evil' }],
       revivals: [{ seatId: id('empath') }],
-      choices: [],
+      choices: [], infoFor: [],
       abilityWorked: true, roleChangeCause: 'ability',
     }));
     expect(await seatState('chef')).toMatchObject({ is_alive: false, died_in_phase: 'N2', death_cause: 'demon_kill' });
@@ -122,7 +122,7 @@ describe('undoing a revival', () => {
         { seatId: id('chef'), cause: 'demon_kill', sourceCharacterId: 'imp', sourceSeatId: id('imp') },
         { seatId: id('empath'), cause: 'demon_kill', sourceCharacterId: 'imp', sourceSeatId: id('imp') },
       ],
-      effects: [], roleChanges: [], revivals: [{ seatId: id('empath') }], choices: [],
+      effects: [], roleChanges: [], revivals: [{ seatId: id('empath') }], choices: [], infoFor: [],
       abilityWorked: true, roleChangeCause: 'ability',
     }));
     await db.transaction(tx => undoStep(tx, g.gameId, 'N2', step));

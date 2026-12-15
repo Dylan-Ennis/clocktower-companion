@@ -1,14 +1,20 @@
 /**
- * A confirmed night step: the result the Storyteller confirms for one night action (today, the
- * Demon's kill). Every row it writes (deaths, effects, role changes, revivals) carries the
+ * A confirmed night step: the result the Storyteller confirms for one night action (the Demon's
+ * kill, the Sailor's drink). Every row it writes (deaths, effects, role changes, revivals, info for others) carries the
  * night_actions row as `step_action_id` and the character whose ability caused it as
  * `source_character_id`, so undoing the step removes exactly its own rows and nothing the
  * Storyteller did by hand.
  */
-import type { Resolution } from '@/lib/characters/abilities/types';
+import { moduleOrNull } from '@/lib/characters/abilities/registry';
+import { allowedResults } from '@/lib/characters/abilities/resolution';
+import { buildNightState, sourceCharacterOf } from '@/lib/characters/abilities/state';
+import type { Resolution, StepResult } from '@/lib/characters/abilities/types';
 import type { Db } from '@/server/db';
+import { writeEffect } from '@/server/effects';
 import { AppError } from '@/server/errors';
-import { resolvesStep } from '@/server/night';
+import { logEvent } from '@/server/events';
+import { loadNight, loadSnapshot, lockNightGame, requireNight, usesKillBox, type LoadedNight, type LoadedStep, type Rings } from '@/server/night';
+import { writeStepInfo } from '@/server/nightInfo';
 
 /**
  * Rows the code before steps wrote for a confirmed kill: no `step_action_id`. A night that was
@@ -33,10 +39,10 @@ function stepRowsWhere(oldRule: string | null): string {
 
 /** Whether the step's rows include rows the code before steps wrote (only a kill step has them). */
 function hasOldRows(action: { character_id_used: string } | null): boolean {
-  return !!action && resolvesStep(action.character_id_used);
+  return !!action && usesKillBox(action.character_id_used);
 }
 
-/** Writes a step's result: its outcome, deaths, role changes, effects and revivals, and updates the seats. */
+/** Writes a step's result: its outcome, deaths, role changes, effects, revivals and info for others, and updates the seats. */
 export async function applyResolution(tx: Db, gameId: string, phase: string, stepActionId: string, r: Resolution): Promise<void> {
   const action = await stepAction(tx, gameId, phase, stepActionId);
   if (!action) throw new AppError('NOT_FOUND', 'Night action not found');
@@ -73,10 +79,10 @@ export async function applyResolution(tx: Db, gameId: string, phase: string, ste
     await tx.query('update seats set current_character_id = $2, current_alignment = $3 where id = $1', [c.seatId, c.toCharacterId, c.toAlignment]);
   }
   for (const e of r.effects) {
-    await tx.query(
-      `insert into status_effects (game_id, phase, player_id, effect, source_player_id, source_character_id, step_action_id)
-       values ($1, $2, $3, $4, $5, $6, $7)`,
-      [gameId, phase, playerOf(e.seatId), e.effect, e.sourceSeatId ? playerOf(e.sourceSeatId) : null, e.sourceCharacterId ?? source, stepActionId]);
+    await writeEffect(tx, {
+      gameId, phase, playerId: playerOf(e.seatId), effect: e.effect, endsPhase: e.endsPhase ?? null,
+      sourcePlayerId: e.sourceSeatId ? playerOf(e.sourceSeatId) : null, sourceCharacterId: sourceCharacterOf(e, source), stepActionId,
+    });
   }
   for (const v of r.revivals) {
     await tx.query(
@@ -84,6 +90,7 @@ export async function applyResolution(tx: Db, gameId: string, phase: string, ste
       [gameId, phase, playerOf(v.seatId), source, stepActionId]);
     await tx.query('update seats set is_alive = true, died_in_phase = null, death_cause = null where id = $1', [v.seatId]);
   }
+  await writeStepInfo(tx, { gameId, phase, stepActionId, sourceCharacterId: source }, r.infoFor);
 }
 
 /**
@@ -122,6 +129,7 @@ export async function undoStep(tx: Db, gameId: string, phase: string, stepAction
   }
 
   await tx.query(`delete from status_effects where ${stepRowsWhere(null)}`, params);
+  await tx.query(`delete from info_given where ${stepRowsWhere(null)}`, params);
 
   const { rows: changes } = await tx.query<{ id: string; player_id: string; from_character_id: string; from_alignment: string }>(
     `select id, player_id, from_character_id, from_alignment from role_changes where ${stepRowsWhere(old ? OLD_KILL_CHANGES : null)}`, params);
@@ -132,7 +140,7 @@ export async function undoStep(tx: Db, gameId: string, phase: string, stepAction
     await tx.query('delete from role_changes where id = $1', [c.id]);
   }
 
-  await tx.query('update night_actions set outcome = null, ability_worked = null where id = $1', [stepActionId]);
+  await tx.query('update night_actions set outcome = null, ability_worked = null, prefill_key = null where id = $1', [stepActionId]);
 }
 
 /** Who died and who changed character in a confirmed step (old-code rows included, as undoStep takes them). */
@@ -146,4 +154,138 @@ export async function stepResults(
   const { rows: changes } = await tx.query<{ player_id: string }>(
     `select player_id from role_changes where ${stepRowsWhere(old ? OLD_KILL_CHANGES : null)}`, params);
   return { diedPlayerIds: deaths.map(d => d.player_id), changedPlayerIds: changes.map(c => c.player_id) };
+}
+
+// ---------------------------------------------------------------- the generic step: any character with a `resolve`, the kill box apart
+
+/** What the Storyteller sees of a resolution: the parts, without where they come from. */
+function toStepResult(r: Resolution): StepResult {
+  return {
+    outcome: r.outcome,
+    deaths: r.deaths.map(({ seatId, cause, unstoppable }) => ({ seatId, cause, ...(unstoppable ? { unstoppable } : {}) })),
+    effects: r.effects.map(({ seatId, effect, endsPhase }) => ({ seatId, effect, endsPhase: endsPhase ?? null })),
+    revivals: r.revivals.map(v => v.seatId),
+    roleChanges: r.roleChanges,
+    infoFor: r.infoFor,
+  };
+}
+
+/** A value as JSON with its keys in alphabetical order. */
+function canonical(value: unknown): string {
+  return JSON.stringify(value, (_, v: unknown) =>
+    (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v));
+}
+
+/** A result as text: equal for results that say the same thing, whatever order their lists are in. */
+export function prefillKey(r: StepResult): string {
+  const list = (items: readonly unknown[]) => items.map(canonical).sort();
+  return canonical({
+    outcome: r.outcome,
+    deaths: list(r.deaths.map(d => ({ seatId: d.seatId, cause: d.cause, unstoppable: !!d.unstoppable }))),
+    effects: list(r.effects),
+    revivals: list(r.revivals),
+    roleChanges: list(r.roleChanges),
+    infoFor: list(r.infoFor),
+  });
+}
+
+export interface GenericStep {
+  step: LoadedStep;
+  /** What the character's module suggests as the night stands now. */
+  suggestion: Resolution;
+  prefill: StepResult;
+  confirmed: StepResult | null;
+  /** Confirmed, but the suggestion is no longer the one it was confirmed on. */
+  outOfDate: boolean;
+}
+
+/**
+ * The generic step at this point of the night, or null: a character without one, the kill box, or
+ * a player who is still choosing. The one place that asks a module for its suggestion, so a rule
+ * that changes a whole step (an exorcised Demon's, say) belongs here.
+ */
+export function genericStep(night: LoadedNight, index: number): GenericStep | null {
+  const step = night.steps[index];
+  const resolve = step && !usesKillBox(step.actingAs) ? moduleOrNull(step.actingAs)?.resolve : undefined;
+  if (!resolve || step.waiting) return null;
+  const { seatId, actingAs, action, confirmed } = step;
+  const suggestion = resolve(action ?? { seatId, actingAs, targetSeatIds: [] }, buildNightState(night, index));
+  const prefill = toStepResult(suggestion);
+  const key = action?.prefillKey ?? null;
+  return {
+    step, suggestion, prefill, confirmed: confirmed && toStepResult(confirmed),
+    outOfDate: confirmed !== null && key !== null && key !== prefillKey(prefill),
+  };
+}
+
+/** Whether a confirmed step's suggestion has changed since. Dawn waits until it is confirmed again. */
+export function hasOutOfDateStep(night: LoadedNight): boolean {
+  return night.steps.some((_, i) => genericStep(night, i)?.outOfDate);
+}
+
+/** Locks the night and finds a seat's generic step in it, or refuses. */
+async function lockStep(tx: Db, gameId: string, seatId: string): Promise<{ phase: string; ring: string[]; playerId: string; realPrompt: boolean; found: GenericStep }> {
+  const game = await lockNightGame(tx, gameId);
+  const phase = requireNight(game);
+  const snapshot = await loadSnapshot(tx, gameId, phase);
+  if (snapshot.length === 0) throw new AppError('INVALID_STATE', 'Send the night prompts (Dusk) first');
+  const seat = snapshot.find(s => s.seatId === seatId);
+  if (!seat) throw new AppError('NOT_FOUND', 'Seat not found');
+  const night = await loadNight(tx, gameId, phase, snapshot);
+  const mine = night.steps.flatMap((s, i) => (s.seatId === seatId ? [i] : []));
+  const found = mine.map(i => genericStep(night, i)).find(s => s !== null);
+  if (!found) {
+    const waiting = mine.some(i => night.steps[i].waiting);
+    throw new AppError('INVALID_STATE', waiting ? 'Wait for this player to choose' : 'There is no step to confirm for this player tonight');
+  }
+  return { phase, ring: [game.st_channel_key], playerId: seat.playerId, realPrompt: seat.realPrompt, found };
+}
+
+/**
+ * The Storyteller confirms a step: the suggestion as the night stands now, with any of its choices
+ * made. Anything else is refused, so a screen that is behind can't save a result that no longer
+ * fits. Confirming again replaces the earlier result.
+ */
+export async function confirmStep(db: Db, gameId: string, input: { seatId: string; result: StepResult }): Promise<Rings> {
+  return db.transaction(async tx => {
+    const { phase, ring, playerId, found } = await lockStep(tx, gameId, input.seatId);
+    const wanted = prefillKey(input.result);
+    const chosen = allowedResults(found.suggestion, input.result).find(r => prefillKey(toStepResult(r)) === wanted);
+    if (!chosen) throw new AppError('INVALID_INPUT', 'That does not fit this step as it stands now. Check it again.');
+
+    let actionId = found.step.action?.id;
+    if (actionId) {
+      await undoStep(tx, gameId, phase, actionId);
+    } else {
+      // A step the Storyteller runs alone: the player chose nothing, so it has no action yet.
+      const { rows: [made] } = await tx.query<{ id: string }>(
+        'insert into night_actions (game_id, phase, player_id, character_id_used) values ($1, $2, $3, $4) returning id',
+        [gameId, phase, playerId, found.step.actingAs]);
+      actionId = made.id;
+    }
+
+    // As in the kill box: nobody dies twice. (Checked after the undo, which a refusal rolls back.)
+    const { rows: dead } = await tx.query(
+      'select 1 from seats where game_id = $1 and id = any($2::uuid[]) and not is_alive limit 1', [gameId, chosen.deaths.map(d => d.seatId)]);
+    if (dead.length) throw new AppError('BAD_REQUEST', 'That player is already marked dead. Undo that death first, then confirm this step.');
+
+    await applyResolution(tx, gameId, phase, actionId, chosen);
+    await tx.query('update night_actions set prefill_key = $2 where id = $1', [actionId, prefillKey(found.prefill)]);
+    await logEvent(tx, { gameId, phase, actor: 'st', type: 'step_confirmed', payload: { seatId: input.seatId, result: toStepResult(chosen) } });
+    return { ring };
+  });
+}
+
+/** Takes back a confirmed generic step. Later steps that relied on it keep their rows and go out of date. */
+export async function undoGenericStep(db: Db, gameId: string, seatId: string): Promise<Rings> {
+  return db.transaction(async tx => {
+    const { phase, ring, realPrompt, found } = await lockStep(tx, gameId, seatId);
+    const { action } = found.step;
+    if (!action || action.outcome === null) throw new AppError('INVALID_STATE', 'There is nothing to undo');
+    await undoStep(tx, gameId, phase, action.id);
+    // Confirming made this action, not the player: it goes too.
+    if (!realPrompt) await tx.query('delete from night_actions where id = $1', [action.id]);
+    await logEvent(tx, { gameId, phase, actor: 'st', type: 'step_undone', payload: { seatId } });
+    return { ring };
+  });
 }

@@ -98,6 +98,6 @@ export function suggestKill(impSeatId: string, targetSeatId: string, seats: Fact
     outcome: r.outcome as KillOutcome,
     diedSeatId: r.deaths[0]?.seatId ?? null,
     newImpSeatId: r.roleChanges[0]?.seatId ?? null,
-    mayorTargeted: r.choices.includes('death_redirect'),
+    mayorTargeted: r.choices.some(c => c.kind === 'death_redirect'),
   };
 }

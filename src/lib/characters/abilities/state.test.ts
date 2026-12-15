@@ -1,11 +1,8 @@
 import { getCharacter } from '@/lib/characters';
-import { buildNightChecklist } from '@/lib/rules/nightChecklist';
-import { nightFacts, standingWhenActed, type FactAction, type FactSeat } from '@/lib/rules/nightFacts';
+import { nightFacts, standingWhenActed, type FactAction, type FactSeat, type NightFacts } from '@/lib/rules/nightFacts';
 import type { Db } from '@/server/db';
-import { loadActiveEffects } from '@/server/effects';
-import {
-  actsAfterDemon, becameDemonToday, dawn, demonInPlay, executedToday, liveSourceGone, loadFacts, loadSnapshot, openNight,
-} from '@/server/night';
+import { markDeath } from '@/server/day';
+import { actsAfterDemon, dawn, demonInPlay, loadNight, loadSnapshot, openNight } from '@/server/night';
 import { openPrompt, submitPrompt } from '@/server/nightPhone';
 import { confirmKill } from '@/server/nightSt';
 import { startedGame } from '@/server/nightTestKit';
@@ -13,76 +10,64 @@ import { revealNext } from '@/server/phone';
 import { createTestDb } from '@/server/testDb';
 import { G1, G2, G3, G4, G5, G5b, G6, G7 } from '@/test/golden/scenarios';
 import { moduleFor } from './registry';
-import { buildNightState, standingAt, type NightStep } from './state';
-import type { ActiveEffect, DeathCause, Resolution, SeatState } from './types';
+import { resolution as resolutionOf } from './resolution';
+import { buildNightState, judgedAt, standingAt, type NightStep } from './state';
+import type { ActiveEffect, NightState, Resolution, SeatState } from './types';
 
-const resolution = (r: Partial<Resolution>): Resolution => ({
-  outcome: 'recorded', deaths: [], effects: [], roleChanges: [], revivals: [], choices: [], abilityWorked: true, roleChangeCause: 'ability', ...r,
-});
+const resolution = (r: Partial<Resolution>): Resolution => resolutionOf('recorded', r);
 const orderOn = (night: number, characterId: string): number | null => {
   const c = getCharacter(characterId);
   return night === 1 ? c.firstNightOrder : c.otherNightOrder;
 };
 
 // ------------------------------------------------------------------ parity with nightFacts
+/** Who the Monk protects and who the Butler serves by the end of the night, if the ability worked. */
+const keptBy = (state: NightState) => {
+  const on = (kind: ActiveEffect['effect']) => state.effects.filter(e => e.effect === kind).map(e => e.seatId);
+  return { protected: on('protected'), master: on('master') };
+};
+const keptByFacts = (f: NightFacts) => ({
+  protected: f.protectedSeatId ? [f.protectedSeatId] : [], master: f.masterSeatId ? [f.masterSeatId] : [],
+});
+
 interface Checked { seat: string; night: string; poisonedBy: string | null; worked: boolean }
 let checked: Checked[] = [];
 
+/** Whether tonight's Poisoner is out of play now, as the old code asked it: one Poisoner, judged for the whole night. */
+async function poisonerGone(db: Db, gameId: string, facts: NightFacts): Promise<boolean> {
+  if (facts.poisonerSeatId === null) return false;
+  const { rows: [seat] } = await db.query<{ is_alive: boolean; current_character_id: string }>(
+    'select is_alive, current_character_id from seats where game_id = $1 and id = $2', [gameId, facts.poisonerSeatId]);
+  return !seat.is_alive || seat.current_character_id !== 'poisoner';
+}
+
 /**
  * Compares the two engines for every acting seat of the night in progress, just before its dawn:
- * `standingWhenActed(nightFacts(...))`, as dawn and the checklist use it, and `buildNightState`.
+ * `standingWhenActed(nightFacts(...))`, as dawn and the checklist used it, and `buildNightState`
+ * on the night as the server loads it.
  */
 async function checkNight(db: Db, gameId: string): Promise<void> {
-  const { rows: [game] } = await db.query<{ current_phase: string; script_id: string }>(
-    'select current_phase, script_id from games where id = $1', [gameId]);
-  const phase = game.current_phase;
-  const night = Number(phase.slice(1));
+  const { rows: [{ current_phase: phase }] } = await db.query<{ current_phase: string }>('select current_phase from games where id = $1', [gameId]);
   const snapshot = await loadSnapshot(db, gameId, phase);
-  const { facts, actions, overrides } = await loadFacts(db, gameId, phase, snapshot);
-  const gone = await liveSourceGone(db, gameId, facts, snapshot);
+  const night = await loadNight(db, gameId, phase, snapshot);
+  const { facts, actions, steps } = night;
+  const gone = await poisonerGone(db, gameId, facts);
   const demon = demonInPlay(snapshot);
-  const seatOf = new Map(snapshot.map(s => [s.playerId, s.seatId]));
-  const { rows: died } = await db.query<{ player_id: string; cause: DeathCause; step_action_id: string }>(
-    'select player_id, cause::text as cause, step_action_id from deaths where game_id = $1 and phase = $2', [gameId, phase]);
-  const { rows: changed } = await db.query<{ player_id: string; to_character_id: string; to_alignment: 'good' | 'evil'; step_action_id: string }>(
-    'select player_id, to_character_id, to_alignment, step_action_id from role_changes where game_id = $1 and phase = $2', [gameId, phase]);
-
-  const checklist = buildNightChecklist({
-    scriptId: game.script_id, night, playerCount: snapshot.length, seats: snapshot,
-    executedToday: await executedToday(db, gameId, night), becameDemonTodaySeatId: await becameDemonToday(db, gameId, night),
-  });
-  const steps: NightStep[] = checklist.flatMap(step => {
-    if (step.kind !== 'character') return [];
-    const action = actions.find(a => a.seatId === step.seatId && a.actingAs === step.actingAs) ?? null;
-    return [{
-      seatId: step.seatId, actingAs: step.actingAs, order: orderOn(night, step.actingAs)!, action,
-      confirmed: action?.outcome ? resolution({
-        outcome: action.outcome,
-        deaths: died.filter(d => d.step_action_id === action.id)
-          .map(d => ({ seatId: seatOf.get(d.player_id)!, cause: d.cause, sourceCharacterId: step.actingAs, sourceSeatId: step.seatId })),
-        roleChanges: changed.filter(c => c.step_action_id === action.id)
-          .map(c => ({ seatId: seatOf.get(c.player_id)!, toCharacterId: c.to_character_id, toAlignment: c.to_alignment })),
-      }) : null,
-    }];
-  });
+  const { rows: [{ died }] } = await db.query<{ died: number }>(
+    'select count(*)::int as died from deaths where game_id = $1 and phase = $2', [gameId, phase]);
   // Nothing that happened tonight is missing from the steps.
   expect(steps.filter(s => s.action).length).toBe(actions.length);
-  expect(steps.flatMap(s => s.confirmed?.deaths ?? []).length).toBe(died.length);
+  expect(steps.flatMap(s => s.confirmed?.deaths ?? []).length).toBe(died);
 
-  const input = {
-    night, carried: await loadActiveEffects(db, gameId, phase), overrides, steps,
-    seats: snapshot.map((s): SeatState => ({
-      seatId: s.seatId, seatNumber: s.seatNumber, characterId: s.characterId, shownCharacterId: s.drunkShownCharacterId,
-      alignment: getCharacter(s.characterId).defaultAlignment, aliveAtDusk: s.aliveAtDusk, alive: s.aliveAtDusk,
-    })),
-  };
   steps.forEach((step, i) => {
+    if (step.seatId === '') return; // deaths marked by hand: no seat acts
     const seat = snapshot.find(s => s.seatId === step.seatId)!;
     const old = standingWhenActed(facts, seat, actsAfterDemon(step.actingAs, demon), gone);
     const label = { seat: step.actingAs, night: phase };
-    expect({ ...label, ...standingAt(buildNightState(input, i), step.seatId) }).toEqual({ ...label, ...old });
+    expect({ ...label, ...standingAt(buildNightState(night, judgedAt(steps, i)), step.seatId) }).toEqual({ ...label, ...old });
     checked.push({ ...label, ...old });
   });
+  expect(keptBy(buildNightState(night, steps.length))).toEqual(keptByFacts(facts));
 }
 
 // Every dawn in this file, the golden games' included, first compares the night that is ending.
@@ -129,6 +114,53 @@ describe('parity: a played game stands as nightFacts says, for every acting seat
   });
 });
 
+describe('parity: what the golden games do not cover', () => {
+  const choose = async (db: Db, g: Awaited<ReturnType<typeof startedGame>>, who: string, target: string) => {
+    const p = (await openPrompt(db, g.seatOf(who)))!;
+    await submitPrompt(db, g.seatOf(who), { promptId: p.promptId, targetSeatIds: [g.seatOf(target).id] });
+  };
+  beforeEach(() => { checked = []; });
+
+  // Night 1 has no Demon step, so this is where a death marked by hand is hardest to place.
+  it('a Poisoner marked dead by hand on night one, for every character who acts then', async () => {
+    const db = await createTestDb();
+    const cast = ['washerwoman', 'librarian', 'investigator', 'chef', 'empath', 'fortuneteller', 'soldier', 'butler', 'poisoner', 'spy', 'imp'];
+    const stood: Record<string, string | null> = {};
+    for (const target of cast.filter(c => !['soldier', 'poisoner', 'imp'].includes(c))) {
+      const g = await startedGame(db, cast, { revealRoles: false });
+      await openNight(db, g.gameId);
+      await choose(db, g, 'poisoner', target);
+      await markDeath(db, g.gameId, g.seatOf('poisoner').id);
+      checked = [];
+      await dawn(db, g.gameId);
+      stood[target] = checked.find(c => c.seat === target)!.poisonedBy;
+    }
+    expect(stood).toEqual({
+      washerwoman: 'poisoner', librarian: 'poisoner', investigator: 'poisoner', chef: 'poisoner', // before the Demon's place
+      empath: null, fortuneteller: null, butler: null, spy: null,                                 // after it
+    });
+  });
+
+  it('on a later night: a Poisoner marked dead by hand, and one who picked themself', async () => {
+    const db = await createTestDb();
+    const cast = ['monk', 'empath', 'undertaker', 'fortuneteller', 'soldier', 'chef', 'washerwoman', 'butler', 'poisoner', 'spy', 'imp'];
+    for (const [target, dies] of [['monk', true], ['empath', true], ['butler', true], ['poisoner', false], ['poisoner', true]] as const) {
+      const g = await startedGame(db, cast);
+      await openNight(db, g.gameId);
+      await dawn(db, g.gameId);
+      for (const s of g.seats) await revealNext(db, s);
+      await openNight(db, g.gameId);
+      await choose(db, g, 'poisoner', target);
+      await choose(db, g, 'monk', 'chef');
+      await choose(db, g, 'butler', 'chef');
+      if (dies) await markDeath(db, g.gameId, g.seatOf('poisoner').id);
+      checked = [];
+      await dawn(db, g.gameId);
+      expect(checked.map(c => c.seat)).toEqual(['poisoner', 'monk', 'imp', 'empath', 'fortuneteller', 'butler', 'spy']);
+    }
+  });
+});
+
 describe('parity: every combination of choices', () => {
   const CAST = ['monk', 'drunk', 'empath', 'undertaker', 'butler', 'ravenkeeper', 'spy', 'poisoner', 'scarletwoman', 'imp'];
   const factSeats: FactSeat[] = CAST.map((c, i) => ({
@@ -168,8 +200,13 @@ describe('parity: every combination of choices', () => {
         expect({ ...label, ...now }).toEqual({ ...label, ...old });
       }
     });
+    const [kept, oldKept] = [keptBy(buildNightState({ night, seats, carried: [], overrides, steps }, steps.length)), keptByFacts(facts)];
+    if (JSON.stringify(kept) !== JSON.stringify(oldKept)) expect({ night, poisonerPick, overrides, demon, ...kept }).toEqual(oldKept);
+    if (oldKept.protected.length) seen.add('protected'); else seen.add('not protected');
+    if (oldKept.master.length) seen.add('master'); else seen.add('no master');
     return steps.length;
   }
+  const seen = new Set<string>();
 
   it.each([1, 2])('night %i: the Poisoner’s pick, the Storyteller’s call and what the Demon did', night => {
     const overrideSets: Record<string, boolean | null>[] = [{}, ...CAST.flatMap(c => [{ [c]: true }, { [c]: false }, { [c]: null }])];
@@ -184,6 +221,8 @@ describe('parity: every combination of choices', () => {
     }
     const acting = factSeats.filter(s => orderOn(night, s.actingAs) !== null).length;
     expect(compared).toBe(poisonerPicks.length * overrideSets.length * demonResults.length * acting);
+    // Both answers came up for the Monk and the Butler, so the comparison meant something.
+    if (night === 2) expect([...seen].sort()).toEqual(['master', 'no master', 'not protected', 'protected']);
   });
 
   // The one known difference, pinned: nightFacts has a single answer for the whole night.
@@ -246,6 +285,19 @@ describe('buildNightState', () => {
     expect(standingAt(build(steps, 0, { carried }), 'gambler')).toEqual({ poisonedBy: 'poisoner', worked: false });
     expect(standingAt(build(steps, 1, { carried }), 'gambler')).toEqual({ poisonedBy: null, worked: true });
     expect(standingAt(build(steps, 0, { carried, overrides: { gambler: false } }), 'gambler')).toEqual({ poisonedBy: null, worked: true });
+  });
+
+  it('poison from a confirmed step leaves the Storyteller’s own call in place (ruling B11)', () => {
+    const steps = [confirmed('poisoner', { effects: [{ ...effect('gambler', 'poisoned', 'poisoner'), needsLiveSource: true }] }), confirmed('imp', { deaths: [death('poisoner')] })];
+    const overrides = { gambler: true };
+    expect(standingAt(build(steps, 1, { overrides }), 'gambler')).toEqual({ poisonedBy: 'poisoner', worked: false });
+    // The character's poison went with its source; the Storyteller's has no source to lose.
+    expect(standingAt(build(steps, 2, { overrides }), 'gambler')).toEqual({ poisonedBy: 'storyteller', worked: false });
+  });
+
+  it('a confirmed effect that names no source character takes its flags from the step’s character', () => {
+    const steps = [confirmed('innkeeper', { effects: [{ ...effect('gambler', 'safe', 'innkeeper'), sourceCharacterId: null }] })];
+    expect(build(steps, 1).effects).toEqual([{ ...effect('gambler', 'safe', 'innkeeper'), needsHealthySource: true }]);
   });
 
   it('a role change shows the new character and alignment to later steps', () => {

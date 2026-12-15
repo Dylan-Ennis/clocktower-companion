@@ -7,6 +7,7 @@ import { api } from '@/lib/client/api';
 import { flushSaves } from '@/lib/client/saveQueue';
 import { InfoBox } from './InfoBox';
 import { RavenPreset } from './RavenPreset';
+import { StepBox } from './StepBox';
 import type { KillOutcome, KillSuggestion, NightRowCharacter, NightView, StView } from './types';
 
 type Act = (fn: () => Promise<unknown>) => Promise<void>;
@@ -40,9 +41,11 @@ export function NightPanel({ view, act }: { view: StView; act: Act }) {
 
   async function dawn() {
     const imp = night.rows.find((r): r is NightRowCharacter => r.kind === 'character' && r.kill !== null);
+    const unconfirmed = night.rows.filter(r => r.kind === 'character' && r.step && !r.step.confirmed).length;
     const worries = [
       night.progress.waitingOnSeatIds.length ? `${night.progress.waitingOnSeatIds.length} still choosing` : '',
       imp && !imp.kill?.confirmed ? 'the kill is not confirmed' : '',
+      unconfirmed ? `${unconfirmed} ${unconfirmed === 1 ? 'step is' : 'steps are'} not confirmed` : '',
     ].filter(Boolean);
     const msg = worries.length ? `Dawn now? (${worries.join(', ')}.) Open prompts will close.` : 'Dawn: end the night?';
     // An info change still on its way lands first, so dawn sends what the ST last chose.
@@ -143,7 +146,7 @@ function CharacterRow({ row, nameOf, charName, teamOf, post, act, view }: {
             {!row.kill?.locked && (
               <button className="min-h-12 text-sm text-mist underline-offset-4 hover:text-parchment hover:underline"
                 onClick={async () => {
-                  const undo = row.kill?.confirmed ? ' This also undoes the confirmed kill.' : '';
+                  const undo = row.kill?.confirmed ? ' This also undoes the confirmed kill.' : row.step?.confirmed ? ' This also undoes the confirmed result.' : '';
                   if (await confirm(`Let ${nameOf(row.seatId)} choose again?${undo}`)) act(() => post('reopen', { seatId: row.seatId, kind: 'dusk' }));
                 }}>
                 Reopen
@@ -156,6 +159,7 @@ function CharacterRow({ row, nameOf, charName, teamOf, post, act, view }: {
       </div>
 
       {row.kill && <KillBox row={row} nameOf={nameOf} view={view} act={act} post={post} />}
+      {row.step && <StepBox row={row} actor={charName(row.actingAs)} names={{ nameOf, charName, night: (view.night as NightView).phase }} act={act} post={post} />}
       {/* Their phone still let them choose, so nothing gave the death away; they just learn nothing. */}
       {row.diedTonight && !row.kill && !row.raven && (
         <p className="mt-2 rounded-lg border border-blood-bright/40 bg-ink/60 px-3 py-2 text-sm text-parchment">
