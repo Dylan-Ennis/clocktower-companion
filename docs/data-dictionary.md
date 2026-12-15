@@ -119,7 +119,7 @@ Every seat gets one prompt at dusk, so nobody can tell who really woke.
 | `target_1_id`, `target_2_id` | Who they chose |
 | `was_poisoned`, `was_drunk` | Whether the app counted them as poisoned or drunk that night (see caveat 3) |
 | `ability_worked` | Whether the ability had its effect |
-| `blocked_by_character_id` | The character whose ability stopped this one. Not written yet: Trouble Brewing rows carry the blocker in `outcome` (`blocked_by_monk` / `blocked_by_soldier`), and this column is empty for them |
+| `blocked_by_character_id` | The character whose ability stopped this one's kill, saved with the step the Storyteller confirmed. Trouble Brewing rows carry the blocker in `outcome` (`blocked_by_monk` / `blocked_by_soldier`), and this column is empty for them |
 | `outcome` | For the Demon's kill: `kill_succeeded`, `blocked_by_monk`, `blocked_by_soldier`, `mayor_redirect`, `poisoned_no_effect`, and for more scripts `blocked` (another ability stopped it), `exorcised` (the Exorcist stopped it) and `no_action` (the character did nothing that night); otherwise `recorded` or `not_triggered` |
 
 ### `suspicion_picks.csv`: who players suspected

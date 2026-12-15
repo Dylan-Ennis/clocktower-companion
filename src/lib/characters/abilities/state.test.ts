@@ -297,7 +297,7 @@ describe('buildNightState', () => {
 
   it('a confirmed effect that names no source character takes its flags from the step’s character', () => {
     const steps = [confirmed('innkeeper', { effects: [{ ...effect('gambler', 'safe', 'innkeeper'), sourceCharacterId: null }] })];
-    expect(build(steps, 1).effects).toEqual([{ ...effect('gambler', 'safe', 'innkeeper'), needsHealthySource: true }]);
+    expect(build(steps, 1).effects).toEqual([{ ...effect('gambler', 'safe', 'innkeeper'), needsLiveSource: true, needsHealthySource: true }]);
   });
 
   it('a role change shows the new character and alignment to later steps', () => {

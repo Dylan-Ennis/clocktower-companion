@@ -10,7 +10,7 @@ type Post = (path: string, body?: unknown) => Promise<unknown>;
 const EFFECT: Record<EffectKind, string> = {
   poisoned: 'is poisoned',
   drunk: 'is drunk',
-  protected: 'is protected from the Demon',
+  protected: 'is protected',
   safe: 'cannot die',
   master: 'is the master',
   red_herring: 'is the red herring',
@@ -33,14 +33,16 @@ interface Names { nameOf: (seatId: string | null) => string; charName: (characte
 /** A step's result as plain sentences: "Ann is drunk until dusk." */
 function sentences(r: StepResult, actor: string, { nameOf, charName, night }: Names): string[] {
   const said = [
+    ...(r.blockedBy ? [`The ${charName(r.blockedBy)}’s ability stops the kill.`] : []),
     ...r.deaths.map(d => `${nameOf(d.seatId)} dies.`),
     ...r.revivals.map(id => `${nameOf(id)} comes back to life.`),
     ...r.roleChanges.map(c => `${nameOf(c.seatId)} becomes the ${charName(c.toCharacterId)}.`),
     ...r.effects.map(e => `${nameOf(e.seatId)} ${EFFECT[e.effect]}${until(e.endsPhase, night)}.`),
     ...r.infoFor.map(i => `${nameOf(i.seatId)} learns something at dawn.`),
   ];
-  if (said.length) return said;
-  return [r.outcome === 'poisoned_no_effect' ? `The ${actor} is poisoned or drunk: nothing happens.` : 'Nothing happens.'];
+  // A poisoned or drunk player may still use up an ability, so there can be more to say.
+  if (r.outcome === 'poisoned_no_effect') said.unshift(`The ${actor} is poisoned or drunk: ${said.length ? 'the ability fails' : 'nothing happens'}.`);
+  return said.length ? said : ['Nothing happens.'];
 }
 
 /** What the Storyteller picked for each choice. */

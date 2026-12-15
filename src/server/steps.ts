@@ -89,8 +89,10 @@ export async function applyResolution(tx: Db, gameId: string, phase: string, ste
     return p;
   };
 
-  await tx.query('update night_actions set outcome = $2, ability_worked = $3 where id = $1',
-    [stepActionId, r.outcome, r.abilityWorked]);
+  // The Storyteller's own protection is no character, so the column stays empty for it.
+  const blockedBy = r.blockedBy !== undefined && moduleOrNull(r.blockedBy) ? r.blockedBy : null;
+  await tx.query('update night_actions set outcome = $2, ability_worked = $3, blocked_by_character_id = $4 where id = $1',
+    [stepActionId, r.outcome, r.abilityWorked, blockedBy]);
   for (const d of r.deaths) {
     await tx.query(
       `insert into deaths (game_id, phase, player_id, cause, caused_by_player_id, source_character_id, step_action_id)
@@ -152,7 +154,7 @@ export async function undoStep(tx: Db, gameId: string, phase: string, stepAction
     await tx.query('delete from role_changes where id = $1', [c.id]);
   }
 
-  await tx.query('update night_actions set outcome = null, ability_worked = null, prefill_key = null where id = $1', [stepActionId]);
+  await tx.query('update night_actions set outcome = null, ability_worked = null, blocked_by_character_id = null, prefill_key = null where id = $1', [stepActionId]);
 }
 
 /** Who died and who changed character in a confirmed step (old-code rows included, as undoStep takes them). */
@@ -179,6 +181,7 @@ function toStepResult(r: Resolution): StepResult {
     revivals: r.revivals.map(v => v.seatId),
     roleChanges: r.roleChanges,
     infoFor: r.infoFor,
+    ...(r.blockedBy ? { blockedBy: r.blockedBy } : {}),
   };
 }
 
@@ -198,6 +201,7 @@ export function prefillKey(r: StepResult): string {
     revivals: list(r.revivals),
     roleChanges: list(r.roleChanges),
     infoFor: list(r.infoFor),
+    blockedBy: r.blockedBy ?? null,
   });
 }
 

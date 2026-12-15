@@ -1,4 +1,4 @@
-import { deathBlockedBy, deathRedirectAllowed, starpassTo } from '../deaths';
+import { deathOutcome, deathRedirectAllowed, starpassTo } from '../deaths';
 import { isHealthy } from '../health';
 import { resolution } from '../resolution';
 import type { CharacterModule, PlannedDeath } from '../types';
@@ -23,11 +23,12 @@ export const imp: CharacterModule = {
     const death: PlannedDeath = {
       seatId: target.seatId, cause: self ? 'starpass_self_kill' : 'demon_kill', sourceCharacterId: 'imp', sourceSeatId: me.seatId,
     };
-    const blocker = deathBlockedBy(death, state);
-    if (blocker) {
-      const named = `blocked_by_${blocker}`;
-      return resolution(NAMED_BLOCKS.has(named) ? named : 'blocked');
+    const { lands, blockedBy, extraEffects } = deathOutcome(death, state);
+    if (blockedBy !== null) {
+      const named = `blocked_by_${blockedBy}`;
+      return resolution(NAMED_BLOCKS.has(named) ? named : 'blocked', { effects: extraEffects, blockedBy });
     }
+    if (!lands) return resolution('recorded'); // died earlier tonight
 
     if (self) {
       const next = starpassTo(state, me.seatId);

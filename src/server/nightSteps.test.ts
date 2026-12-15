@@ -1,6 +1,7 @@
 import { moduleFor } from '@/lib/characters/abilities/registry';
+import { deathOutcome } from '@/lib/characters/abilities/deaths';
 import { resolution } from '@/lib/characters/abilities/resolution';
-import type { CharacterModule, StepResult } from '@/lib/characters/abilities/types';
+import type { CharacterModule, PlannedDeath, StepResult } from '@/lib/characters/abilities/types';
 import { dayView, markDeath, undoDeath } from '@/server/day';
 import type { Db } from '@/server/db';
 import { dawn, openNight } from '@/server/night';
@@ -342,6 +343,96 @@ describe('steps the Storyteller runs alone, and the other choices', () => {
     expect((await infoRows()).map(r => r.released)).toEqual([true]);
     expect(await revealNext(db, g.seatOf('fool'))).toMatchObject({ kind: 'info', text: expect.stringContaining('Sailor') });
     expect(await revealNext(db, g.seatOf('fool'))).toBeNull();
+  });
+});
+
+describe('a death that something stops', () => {
+  // No Bad Moon Rising Demon has behaviour yet, so the Zombuul is lent the plainest kill there is.
+  const zombuul = moduleFor('zombuul');
+  beforeEach(async () => {
+    zombuul.resolve = (action, state) => {
+      const death: PlannedDeath = { seatId: action.targetSeatIds[0], cause: 'demon_kill', sourceCharacterId: 'zombuul', sourceSeatId: action.seatId };
+      const { lands, blockedBy, extraEffects } = deathOutcome(death, state);
+      if (lands) return resolution('kill_succeeded', { deaths: [death] });
+      return resolution(blockedBy ? 'blocked' : 'recorded', { effects: extraEffects, blockedBy: blockedBy ?? undefined });
+    };
+    await nightTwo(SEVEN, 'bad-moon-rising');
+  });
+  afterEach(() => { delete zombuul.resolve; });
+  const blockedBy = async (phase = 'N2') =>
+    (await db.query<{ blocked_by_character_id: string | null }>(
+      'select blocked_by_character_id from night_actions where game_id = $1 and phase = $2 and player_id = $3', [g.gameId, phase, player('zombuul')])).rows[0].blocked_by_character_id;
+  const alive = async (who: string) => (await db.query<{ is_alive: boolean }>('select is_alive from seats where id = $1', [id(who)])).rows[0].is_alive;
+  const used = () => ({ seatId: id('fool'), effect: 'used' as const, endsPhase: null });
+
+  it('a Demon kill the Sailor survives saves who stopped it, and undo clears that', async () => {
+    await submit('zombuul', 'sailor');
+    expect(await prefill('zombuul')).toMatchObject({ outcome: 'blocked', blockedBy: 'sailor', deaths: [] });
+    await confirm('zombuul');
+    expect(await blockedBy()).toBe('sailor');
+    expect(await alive('sailor')).toBe(true);
+    expect((await row('zombuul')).step).toMatchObject({ outOfDate: false, confirmed: { outcome: 'blocked', blockedBy: 'sailor' } });
+    await undo('zombuul');
+    expect(await blockedBy()).toBeNull();
+  });
+
+  it('a kill that lands names nobody', async () => {
+    await submit('zombuul', 'mastermind');
+    await confirm('zombuul');
+    expect(await blockedBy()).toBeNull();
+    expect(await alive('mastermind')).toBe(false);
+  });
+
+  it('when something else stops it instead, the step is out of date, though nobody dies either way', async () => {
+    // Seats in order: Sailor, Innkeeper, Tea Lady, Pacifist, … : the Tea Lady keeps the Pacifist too.
+    await submit('innkeeper', 'pacifist', 'fool');
+    await submit('zombuul', 'pacifist');
+    await confirm('innkeeper', { ...(await prefill('innkeeper')), effects: [
+      { seatId: id('pacifist'), effect: 'safe', endsPhase: 'N2' }, { seatId: id('fool'), effect: 'safe', endsPhase: 'N2' },
+      { seatId: id('fool'), effect: 'drunk', endsPhase: 'D2' },
+    ] });
+    await confirm('zombuul');
+    expect(await blockedBy()).toBe('innkeeper');
+    await undo('innkeeper');
+    expect((await row('zombuul')).step).toMatchObject({ outOfDate: true, prefill: { outcome: 'blocked', blockedBy: 'tealady' } });
+  });
+
+  it('the Fool’s use is part of what the Storyteller confirms, goes with the step, and counts the next night', async () => {
+    await submit('zombuul', 'fool');
+    const p = await prefill('zombuul');
+    expect(p).toMatchObject({ outcome: 'blocked', blockedBy: 'fool', deaths: [], effects: [used()] });
+    expect((await errOf(confirm('zombuul', { ...p, effects: [] })))?.code).toBe('INVALID_INPUT');
+    await confirm('zombuul');
+    const step = (await action('zombuul')).id;
+    const fools = [{ effect: 'used', player_id: player('fool'), source_player_id: player('fool'), source_character_id: 'fool', ends_phase: null, step_action_id: step }];
+    expect(await effects()).toMatchObject(fools);
+    expect((await row('zombuul')).step!.outOfDate).toBe(false);
+    await undo('zombuul');
+    expect(await effects()).toEqual([]);
+    await confirm('zombuul');
+
+    await dawn(db, g.gameId);
+    for (const s of g.seats) await revealNext(db, s);
+    await openNight(db, g.gameId);
+    await submit('zombuul', 'fool');
+    expect(await prefill('zombuul')).toMatchObject({ outcome: 'kill_succeeded', deaths: [{ seatId: id('fool') }], effects: [] });
+    await confirm('zombuul');
+    expect(await alive('fool')).toBe(false);
+    expect(await effects()).toHaveLength(1);
+  });
+
+  it('a player already dead gets no second death row', async () => {
+    await markDeath(db, g.gameId, id('mastermind'));
+    await dawn(db, g.gameId);
+    for (const s of g.seats) await revealNext(db, s);
+    await openNight(db, g.gameId);
+    await db.query(
+      `insert into night_actions (game_id, phase, player_id, character_id_used, target_1_id) values ($1, 'N3', $2, 'zombuul', $3)`,
+      [g.gameId, player('zombuul'), player('mastermind')]);
+    expect(await prefill('zombuul')).toMatchObject({ outcome: 'recorded', deaths: [] });
+    await confirm('zombuul');
+    expect((await db.query('select 1 from deaths where game_id = $1', [g.gameId])).rows).toHaveLength(1);
+    expect(await blockedBy('N3')).toBeNull();
   });
 });
 

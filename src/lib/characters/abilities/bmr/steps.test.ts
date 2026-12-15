@@ -69,8 +69,8 @@ describe('the Innkeeper', () => {
     expect(new Set(picks)).toEqual(new Set(['fool', 'tealady']));
   });
 
-  it('the protection needs a healthy Innkeeper; the drunkenness does not', () => {
-    expect(moduleFor('innkeeper').effectTraits).toEqual({ safe: { needsHealthySource: true } });
+  it('the protection needs a living, healthy Innkeeper; the drunkenness does not', () => {
+    expect(moduleFor('innkeeper').effectTraits).toEqual({ safe: { needsLiveSource: true, needsHealthySource: true } });
   });
 
   it('a poisoned Innkeeper does nothing', () => {

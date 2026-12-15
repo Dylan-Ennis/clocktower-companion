@@ -50,13 +50,18 @@ export const wholeIn = (n: unknown, max: number) => typeof n === 'number' && Num
 
 /** The nearest living seat in each direction around the circle (not the receiver). */
 export function livingNeighbours(ctx: InfoContext): InfoSeat[] {
-  const n = ctx.seats.length;
-  const at = ctx.seats.findIndex(s => s.seatId === ctx.receiverSeatId);
-  const found: InfoSeat[] = [];
+  return nearestLiving(ctx.seats, ctx.receiverSeatId, s => s.aliveNow);
+}
+
+/** The nearest living seat on each side of a seat: two, or one when it is the same seat both ways. `seats` in seat order. */
+export function nearestLiving<S extends { seatId: string }>(seats: S[], seatId: string, isAlive: (seat: S) => boolean): S[] {
+  const n = seats.length;
+  const at = seats.findIndex(s => s.seatId === seatId);
+  const found: S[] = [];
   for (const step of [-1, 1]) {
     for (let k = 1; k < n; k++) {
-      const s = ctx.seats[(((at + step * k) % n) + n) % n];
-      if (s.aliveNow) {
+      const s = seats[(((at + step * k) % n) + n) % n];
+      if (isAlive(s)) {
         if (!found.includes(s)) found.push(s);
         break;
       }

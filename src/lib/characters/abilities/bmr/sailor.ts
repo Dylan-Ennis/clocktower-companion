@@ -6,6 +6,8 @@ import type { CharacterModule } from '../types';
 
 export const sailor: CharacterModule = {
   id: 'sailor',
+  /** A sober Sailor cannot die, whatever the cause. */
+  preventsDeath: (death, holder, state) => (death.seatId === holder.seatId && isHealthy(holder, state.effects) ? 'prevented' : null),
   /**
    * The Sailor drinks with a player, and one of the two is drunk until dusk. A chosen Townsfolk is
    * suggested, and the Sailor when they chose anyone else; the Storyteller may say the other. A

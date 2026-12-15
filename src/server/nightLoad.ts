@@ -94,6 +94,8 @@ export type LoadedAction = FactAction & {
   /** Set once the Storyteller has confirmed the step. */
   outcome: string | null;
   abilityWorked: boolean | null;
+  /** The character whose ability stopped it, as confirmed. */
+  blockedBy: string | null;
   /** What was suggested when the step was confirmed; null for a kill, and for rows from before steps had one. */
   prefillKey: string | null;
 };
@@ -105,10 +107,10 @@ export async function loadFacts(
   const seatOfPlayer = new Map(snapshot.map(s => [s.playerId, s.seatId]));
   const { rows } = await tx.query<{
     id: string; player_id: string; character_id_used: string; target_1_id: string | null; target_2_id: string | null;
-    submitted_at: string; outcome: string | null; ability_worked: boolean | null; prefill_key: string | null;
+    submitted_at: string; outcome: string | null; ability_worked: boolean | null; blocked_by_character_id: string | null; prefill_key: string | null;
   }>(
     `select id, player_id, character_id_used, target_1_id, target_2_id, submitted_at::text as submitted_at, outcome::text as outcome,
-            ability_worked, prefill_key
+            ability_worked, blocked_by_character_id, prefill_key
      from night_actions where game_id = $1 and phase = $2 order by submitted_at`,
     [gameId, phase],
   );
@@ -125,6 +127,7 @@ export async function loadFacts(
       submittedAt: r.submitted_at,
       outcome: r.outcome,
       abilityWorked: r.ability_worked,
+      blockedBy: r.blocked_by_character_id,
       prefillKey: r.prefill_key,
     }];
   });
@@ -250,7 +253,9 @@ async function savedResults(tx: Db, gameId: string, phase: string, actions: Load
   const seatOfPlayer = new Map(snapshot.map(s => [s.playerId, s.seatId]));
   const seatOf = (playerId: string | null) => (playerId ? (seatOfPlayer.get(playerId) ?? null) : null);
   const ofAction = new Map<string, Resolution>();
-  for (const a of actions) if (a.outcome !== null) ofAction.set(a.id, resolution(a.outcome, { abilityWorked: a.abilityWorked ?? true }));
+  for (const a of actions) {
+    if (a.outcome !== null) ofAction.set(a.id, resolution(a.outcome, { abilityWorked: a.abilityWorked ?? true, blockedBy: a.blockedBy ?? undefined }));
+  }
   // A kill the code before steps wrote has no step either: it stands at the same point of the night.
   const byHand = resolution('recorded');
   const resultOf = (stepActionId: string | null) => (stepActionId === null ? byHand : ofAction.get(stepActionId));

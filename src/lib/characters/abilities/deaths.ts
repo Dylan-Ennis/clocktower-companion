@@ -5,10 +5,10 @@
  * hands it the hook lookup instead.
  */
 import { getCharacter } from '@/lib/characters';
-import { isHealthy } from './health';
-import type { CharacterModule, NightState, PlannedDeath, SeatState } from './types';
+import { effectCounts, isHealthy } from './health';
+import type { ActiveEffect, CharacterModule, DeathAnswer, NightState, PlannedDeath, SeatState } from './types';
 
-type DeathHooks = Pick<CharacterModule, 'preventsDeath' | 'onDemonDeath'>;
+type DeathHooks = Pick<CharacterModule, 'blocksDeath' | 'preventsDeath' | 'onDemonDeath'>;
 
 let hooksOf: ((characterId: string) => DeathHooks | undefined) | null = null;
 
@@ -22,11 +22,19 @@ function hooks(characterId: string): DeathHooks | undefined {
   return hooksOf(characterId);
 }
 
-/** Deaths the Demon causes, which a `protected` effect stops. */
-const DEMON_CAUSES: readonly PlannedDeath['cause'][] = ['demon_kill', 'starpass_self_kill'];
+/** Whether the Demon causes this death, its own included: what the Monk's protection stops. */
+export function isDemonDeath(death: PlannedDeath): boolean {
+  return death.cause === 'demon_kill' || death.cause === 'starpass_self_kill';
+}
 
-function hookAnswers(death: PlannedDeath, state: NightState): { seat: SeatState; answer: 'prevented' | 'redirect_allowed' }[] {
-  const answers: { seat: SeatState; answer: 'prevented' | 'redirect_allowed' }[] = [];
+/** Whether an effect on the dying seat stops this death, as its source character says. The Storyteller's own protection works like the Monk's. */
+function effectBlocks(e: ActiveEffect, death: PlannedDeath): boolean {
+  if (e.sourceCharacterId === null) return e.effect === 'protected' && isDemonDeath(death);
+  return hooks(e.sourceCharacterId)?.blocksDeath?.(e, death) ?? false;
+}
+
+function hookAnswers(death: PlannedDeath, state: NightState): { seat: SeatState; answer: DeathAnswer }[] {
+  const answers: { seat: SeatState; answer: DeathAnswer }[] = [];
   for (const seat of state.seats) {
     const answer = hooks(seat.characterId)?.preventsDeath?.(death, seat, state) ?? null;
     if (answer) answers.push({ seat, answer });
@@ -34,22 +42,48 @@ function hookAnswers(death: PlannedDeath, state: NightState): { seat: SeatState;
   return answers;
 }
 
+export interface DeathOutcome {
+  lands: boolean;
+  /** The character whose ability stopped it ('storyteller' for the Storyteller's own protection). Null if it lands, or if the seat is already dead. */
+  blockedBy: string | null;
+  /** What the stopped death leaves behind: the Fool's ability is used. Part of the result the Storyteller confirms. */
+  extraEffects: ActiveEffect[];
+}
+
 /**
- * The character whose ability stops this death, or null if it lands. A `protected` effect on
- * the dying seat (the Monk's) stops any death the Demon causes, the Demon's own included; then
- * every seat's `preventsDeath` hook is asked (the Soldier stops a Demon kill on themself).
+ * The one check every death goes through, by night and by day: does it land, and if not, who
+ * stopped it. `state` is the moment just before the death, its effects the ones that still hold.
+ * Effects on the seat come first, then abilities that always prevent, and abilities that work only
+ * once come last, so they are never spent when something else already saved the player.
  */
-export function deathBlockedBy(death: PlannedDeath, state: NightState): string | null {
-  if (DEMON_CAUSES.includes(death.cause)) {
-    const shield = state.effects.find(e => e.seatId === death.seatId && e.effect === 'protected');
-    if (shield) return shield.sourceCharacterId ?? 'storyteller';
+export function deathOutcome(death: PlannedDeath, state: NightState): DeathOutcome {
+  const stopped = (blockedBy: string | null, extraEffects: ActiveEffect[] = []): DeathOutcome => ({ lands: false, blockedBy, extraEffects });
+  // The dead may be chosen, but they don't die again.
+  if (!state.seats.find(s => s.seatId === death.seatId)?.alive) return stopped(null);
+  if (!death.unstoppable) {
+    const shield = state.effects.find(e => e.seatId === death.seatId && effectCounts(e, state.effects) && effectBlocks(e, death));
+    if (shield) return stopped(shield.sourceCharacterId ?? 'storyteller');
+    const answers = hookAnswers(death, state);
+    const always = answers.find(a => a.answer === 'prevented');
+    if (always) return stopped(always.seat.characterId);
+    const once = answers.find(a => a.answer === 'prevented_once')?.seat;
+    if (once) {
+      return stopped(once.characterId, [{
+        seatId: once.seatId, effect: 'used', sourceSeatId: once.seatId, sourceCharacterId: once.characterId, needsLiveSource: false, endsPhase: null,
+      }]);
+    }
   }
-  return hookAnswers(death, state).find(a => a.answer === 'prevented')?.seat.characterId ?? null;
+  return { lands: true, blockedBy: null, extraEffects: [] };
+}
+
+/** The character whose ability stops this death, or null: `deathOutcome` when only that matters. */
+export function deathBlockedBy(death: PlannedDeath, state: NightState): string | null {
+  return deathOutcome(death, state).blockedBy;
 }
 
 /** Whether the Storyteller may make someone else die instead (the Mayor). */
 export function deathRedirectAllowed(death: PlannedDeath, state: NightState): boolean {
-  return hookAnswers(death, state).some(a => a.answer === 'redirect_allowed');
+  return !death.unstoppable && hookAnswers(death, state).some(a => a.answer === 'redirect_allowed');
 }
 
 /**

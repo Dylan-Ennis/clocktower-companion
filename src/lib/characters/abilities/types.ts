@@ -32,7 +32,19 @@ export interface NightState {
 }
 export interface ActionInput { seatId: string; actingAs: string; targetSeatIds: string[] }
 
-export interface PlannedDeath { seatId: string; cause: DeathCause; sourceCharacterId: string; sourceSeatId: string | null; unstoppable?: boolean }
+export interface PlannedDeath {
+  seatId: string; cause: DeathCause; sourceCharacterId: string; sourceSeatId: string | null;
+  /** Nothing protects from it, and nothing moves it to someone else (the Assassin's kill). */
+  unstoppable?: boolean;
+}
+
+/**
+ * What a seat's ability does about a planned death. 'prevented': it never happens.
+ * 'prevented_once': the same, and the ability is then used up (the Fool); asked last, so it is kept
+ * when something else saves them. 'appears_dead': they only seem to die. 'redirect_allowed': the
+ * Storyteller may choose someone else (the Mayor).
+ */
+export type DeathAnswer = 'prevented' | 'prevented_once' | 'appears_dead' | 'redirect_allowed';
 
 /** Something the Storyteller may change in a step's suggestion before confirming it. */
 export type StepChoice =
@@ -53,6 +65,8 @@ export interface StepResult {
   roleChanges: { seatId: string; toCharacterId: string; toAlignment: Alignment }[];
   /** Info this step sends someone else at dawn. */
   infoFor: { seatId: string; draft: InfoDraft }[];
+  /** The character whose ability stopped this step's death. */
+  blockedBy?: string;
 }
 export interface Resolution {
   outcome: string;                   // a night_outcome value
@@ -68,6 +82,8 @@ export interface Resolution {
   abilityWorked: boolean;
   /** Why the role changes happened: the Demon passing itself on, the Scarlet Woman, or an ability. */
   roleChangeCause: 'starpass' | 'scarlet_woman' | 'ability';
+  /** The character whose ability stopped the death (`deathOutcome`), or 'storyteller'; saved as the action's `blocked_by_character_id`. */
+  blockedBy?: string;
 }
 
 export interface WakeContext { night: number; seat: SeatState; executedToday: boolean; becameDemonTodaySeatId: string | null }
@@ -103,7 +119,10 @@ export interface CharacterModule {
   resolve?(action: ActionInput, state: NightState): Resolution;
   /** 'kill': the Storyteller confirms `resolve` in the kill box (the Imp). Every other `resolve` gets the generic step. */
   stepBox?: 'kill';
-  preventsDeath?(death: PlannedDeath, holder: SeatState, state: NightState): 'prevented' | 'redirect_allowed' | null; // Soldier, Mayor
+  /** Whether an effect this character put on the dying seat stops the death. Asked only while the effect counts. */
+  blocksDeath?(effect: ActiveEffect, death: PlannedDeath): boolean; // Monk, Innkeeper
+  /** What this seat's own ability does about a death, anyone's. Asked of every seat: check that the holder is alive and healthy. */
+  preventsDeath?(death: PlannedDeath, holder: SeatState, state: NightState): DeathAnswer | null; // Soldier, Mayor, Tea Lady
   info?: InfoHooks;
   onDemonDeath?(holder: SeatState, aliveBeforeDeath: number, healthy: boolean, deadDemon: SeatState): { becomesCharacterId: string } | null; // Scarlet Woman
   onNominated?(holder: SeatState, nominator: SeatState, healthy: boolean, nominatedBefore: boolean): { nominatorExecuted: boolean; registrationPossible: boolean } | null; // Virgin

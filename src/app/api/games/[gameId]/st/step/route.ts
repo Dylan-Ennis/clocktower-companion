@@ -25,6 +25,7 @@ function stepResult(v: unknown): StepResult {
       seatId: seatId(c), toCharacterId: str(c, 'toCharacterId', 64), toAlignment: str(c, 'toAlignment', 8) as Alignment,
     })),
     infoFor: list(o.infoFor, 'infoFor', i => ({ seatId: seatId(i), draft: infoDraft(i.draft) })),
+    blockedBy: optStr(o, 'blockedBy', 64) ?? undefined,
   };
 }
 
