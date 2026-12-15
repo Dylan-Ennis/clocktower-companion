@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { Button, Input } from '@/components/ui';
+import { mayChoose } from '@/lib/rules/prompts';
 import type { PromptView } from '@/server/nightPhone';
 
 export type { PromptView };
@@ -13,11 +14,10 @@ const choiceClass = (on: boolean) =>
                   ${on ? 'border-gold bg-blood/40 shadow-[0_0_18px_-6px_rgb(201_162_39/0.8)]' : 'border-gold/20 bg-dusk/50'}`;
 const Dot = ({ on }: { on: boolean }) => <span aria-hidden className={`h-5 w-5 rounded-full border ${on ? 'border-gold bg-gold' : 'border-gold/40'}`} />;
 
-/** Whether the prompt lets this player be chosen. The server checks it again. */
-function canPick(prompt: PromptView, p: PromptView['players'][number]): boolean {
-  return (prompt.allowSelf || !p.isYou)
-    && (prompt.targets === 'any' || p.alive === (prompt.targets === 'alive'))
-    && !prompt.notSeatIds.includes(p.seatId);
+/** The characters whose names fit the search, and always the chosen one: what Confirm would send stays in sight. */
+export function charactersToList<C extends { id: string; name: string }>(characters: C[], search: string, chosenId: string | null): C[] {
+  const wanted = search.trim().toLowerCase();
+  return characters.filter(c => c.id === chosenId || c.name.toLowerCase().includes(wanted));
 }
 
 /**
@@ -33,7 +33,8 @@ export function PromptPicker({ prompt, onSubmit, busy }: {
   const [character, setCharacter] = useState<string | null>(null);
   const [nobody, setNobody] = useState(false);
   const [search, setSearch] = useState('');
-  const characters = (prompt.characters ?? []).filter(c => c.name.toLowerCase().includes(search.trim().toLowerCase()));
+  const characters = charactersToList(prompt.characters ?? [], search, character);
+  const me = prompt.players.find(p => p.isYou)?.seatId ?? '';
   const ready = nobody || (picked.length === prompt.count && (!prompt.chooseCharacter || character !== null));
   const hint = [HINT[prompt.count], prompt.chooseCharacter ? 'Choose a character.' : '', prompt.optional ? 'Or choose nobody.' : ''].filter(Boolean).join(' ');
 
@@ -74,7 +75,7 @@ export function PromptPicker({ prompt, onSubmit, busy }: {
 
       {prompt.count > 0 && <ul className={`flex flex-col gap-2 ${prompt.chooseCharacter ? 'pb-6' : 'pb-28'}`} aria-label="Players">
         {prompt.players.map(p => {
-          const disabled = !canPick(prompt, p);
+          const disabled = !mayChoose(prompt, me, { seatId: p.seatId, aliveAtDusk: p.alive });
           const on = picked.includes(p.seatId);
           return (
             <li key={p.seatId}>

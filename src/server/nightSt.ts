@@ -82,10 +82,10 @@ export interface NightView {
   /** Dusk prompts only (real and decoy alike). */
   progress: { submitted: number; total: number; waitingOnSeatIds: string[] };
   /**
-   * Prompts that had to wait for another player's choice (the Demon's, for the Lunatic) and are not
-   * answered yet. Dawn waits for them. `released` false: the phone shows nothing yet.
+   * Prompts still hidden because they wait for another player's choice (the Demon's, for the
+   * Lunatic). Dawn waits until they are released.
    */
-  held: { seatId: string; waitsForSeatId: string; released: boolean }[];
+  held: { seatId: string; waitsForSeatId: string }[];
   rows: NightRow[];
 }
 
@@ -245,8 +245,7 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
   }));
 
   const duskPrompts = snapshot.map(s => prompts.find(p => p.seat_id === s.seatId && p.kind === 'dusk'));
-  const held = prompts.flatMap(p => (p.waits_for_seat_id && !p.submitted_at
-    ? [{ seatId: p.seat_id, waitsForSeatId: p.waits_for_seat_id, released: p.released_at !== null }] : []));
+  const held = prompts.flatMap(p => (p.waits_for_seat_id && !p.released_at ? [{ seatId: p.seat_id, waitsForSeatId: p.waits_for_seat_id }] : []));
   return {
     phase,
     isNight: true,
@@ -327,8 +326,9 @@ export async function reopenPrompt(db: Db, gameId: string, seatId: string, kind:
 }
 
 /**
- * The ST lets a waiting prompt through by hand, when the player it waits for won't choose in time.
- * `seatId` is the player whose prompt waits (the Demon). One that is already through stays as it is.
+ * The ST stops waiting for a player who won't choose in time (the Lunatic). `seatId` is a player
+ * whose prompt waits for them (the Demon); every prompt that waits for the same player is let
+ * through with it. Prompts already let through stay as they are.
  */
 export async function releasePrompt(db: Db, gameId: string, seatId: string): Promise<Rings> {
   return db.transaction(async tx => {

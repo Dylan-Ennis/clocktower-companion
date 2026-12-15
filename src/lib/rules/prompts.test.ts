@@ -64,7 +64,7 @@ describe('too few players to choose from (ruling B6)', () => {
   const table = (...alive: boolean[]): NightSeat[] =>
     alive.map((a, i) => seat(i === 0 ? 'chambermaid' : 'fool', { seatId: `s${i}`, aliveAtDusk: a }));
   const ask = (characterId: string, seats: NightSeat[]) =>
-    duskPromptFor({ ...seats[0], characterId }, 2, null, { seats, lastNight: null, used: false });
+    duskPromptFor({ ...seats[0], characterId }, 2, null, { seats, lastNight: null, lastActed: null, used: false });
 
   it('two others must be alive for the Chambermaid', () => {
     expect(ask('chambermaid', table(true, true, true, false)).recordAs).toBe('night_action');
@@ -77,8 +77,8 @@ describe('too few players to choose from (ruling B6)', () => {
   it('last night’s target does not count', () => {
     const seats = table(true, true, false);
     const lastNight = { targetSeatIds: ['s1'], characterId: null, choseNobody: false };
-    expect(duskPromptFor({ ...seats[0], characterId: 'devilsadvocate' }, 2, null, { seats, lastNight, used: false }).recordAs).toBe('night_action'); // themself
-    expect(duskPromptFor({ ...seats[0], characterId: 'devilsadvocate' }, 2, null, { seats: [seats[0]], lastNight: { ...lastNight, targetSeatIds: ['s0'] }, used: false }))
+    expect(duskPromptFor({ ...seats[0], characterId: 'devilsadvocate' }, 2, null, { seats, lastNight, lastActed: lastNight, used: false }).recordAs).toBe('night_action'); // themself
+    expect(duskPromptFor({ ...seats[0], characterId: 'devilsadvocate' }, 2, null, { seats: [seats[0]], lastNight: { ...lastNight, targetSeatIds: ['s0'] }, lastActed: null, used: false }))
       .toEqual(DECOY_PROMPT);
   });
   it('a prompt for a character alone needs nobody', () => {

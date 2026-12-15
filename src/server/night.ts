@@ -1,6 +1,6 @@
 import type { Db } from '@/server/db';
 import { automaticEffects, buildNightState, drunkAt, judgedAt, standingAt } from '@/lib/characters/abilities/state';
-import type { EffectKind } from '@/lib/characters/abilities/types';
+import type { EffectKind, PastChoice } from '@/lib/characters/abilities/types';
 import { getCharacter } from '@/lib/characters';
 import { moduleFor } from '@/lib/characters/abilities/registry';
 import { actingCharacterFor, type NightSeat } from '@/lib/rules/nightChecklist';
@@ -10,8 +10,8 @@ import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
 import { autoSendInfoAtDawn, dropInfoForTheDeadAtDawn, recheckInfoAtDawn } from '@/server/nightInfo';
 import { becameDemonToday, loadNight, loadSnapshot, lockNightGame, nightNumber, requireNight, type NightGame, type Rings } from '@/server/nightLoad';
-import { HELD_PROMPT, writePrompt } from '@/server/nightPhone';
-import { hasOutOfDateStep } from '@/server/steps';
+import { HIDDEN_PROMPT, writePrompt } from '@/server/nightPhone';
+import { genericStep, hasOutOfDateStep } from '@/server/steps';
 
 // The rest of the server reads these from here.
 export {
@@ -33,11 +33,9 @@ async function everyone(tx: Db, game: NightGame): Promise<string[]> {
 }
 
 /**
- * What each seat's prompt depends on from before tonight: the choice it made last night, and
- * whether its once-per-game ability is spent.
- *
- * Last night's choice is one the player made on a real prompt as the same character. A night they
- * were exorcised is passed over, so the night before it counts (the Po keeps what it had earned).
+ * What each seat's prompt depends on from before tonight: the choice it made last night, the last
+ * one it made at all, and whether its once-per-game ability is spent. A choice is one the player
+ * made on a real prompt as the same character, on a night they were not exorcised.
  */
 async function loadPromptHistory(tx: Db, gameId: string, phase: string): Promise<(seat: NightSeat) => Omit<PromptHistory, 'seats'>> {
   const { rows: choices } = await tx.query<{
@@ -58,12 +56,16 @@ async function loadPromptHistory(tx: Db, gameId: string, phase: string): Promise
 
   return seat => {
     const acting = actingCharacterFor(seat).id;
-    let last = nightNumber(phase) - 1;
-    while (exorcisms.some(e => e.seat_id === seat.seatId && e.phase === `N${last}`)) last--;
-    const made = choices.find(c => c.seat_id === seat.seatId && c.phase === `N${last}` && c.acting_character_id === acting);
-    const targetSeatIds = made ? [made.t1, made.t2, made.t3].filter((t): t is string => t !== null) : [];
+    const made = choices
+      .filter(c => c.seat_id === seat.seatId && c.acting_character_id === acting && !exorcisms.some(e => e.seat_id === seat.seatId && e.phase === c.phase))
+      .map((c): PastChoice & { night: number } => {
+        const targetSeatIds = [c.t1, c.t2, c.t3].filter((t): t is string => t !== null);
+        return { night: nightNumber(c.phase), targetSeatIds, characterId: c.target_character_id, choseNobody: targetSeatIds.length === 0 && c.target_character_id === null };
+      })
+      .sort((a, b) => a.night - b.night);
     return {
-      lastNight: made ? { targetSeatIds, characterId: made.target_character_id, choseNobody: targetSeatIds.length === 0 && made.target_character_id === null } : null,
+      lastNight: made.find(c => c.night === nightNumber(phase) - 1) ?? null,
+      lastActed: made.at(-1) ?? null,
       used: carried.some(e => e.effect === 'used' && e.seatId === seat.seatId && e.sourceCharacterId === acting),
     };
   };
@@ -103,10 +105,11 @@ export async function openNight(db: Db, gameId: string): Promise<Rings> {
     }));
     const historyOf = await loadPromptHistory(tx, gameId, phase);
     const asked = seats.map(seat => ({ seat, prompt: duskPromptFor(seat, night, becameDemonTodaySeatId, { seats, ...historyOf(seat) }) }));
-    // The Demon's prompt stays hidden until this seat (the Lunatic, if they really choose tonight) has chosen.
+    // A Demon who is asked something tonight sees it only after this seat (the Lunatic, if they really
+    // choose tonight) has chosen. The decoy never waits: it is no choice the Lunatic's could matter to.
     const demonWaitsFor = asked.find(a => a.prompt.recordAs === 'night_action' && moduleFor(a.seat.characterId).demonWaitsForMe)?.seat.seatId ?? null;
     for (const { seat, prompt } of asked) {
-      const waits = seat.aliveAtDusk && getCharacter(seat.characterId).team === 'demon';
+      const waits = prompt.recordAs === 'night_action' && getCharacter(seat.characterId).team === 'demon';
       await writePrompt(tx, {
         gameId, phase, seatId: seat.seatId, kind: 'dusk', characterId: seat.characterId, actingCharacterId: actingCharacterFor(seat).id,
         aliveAtDusk: seat.aliveAtDusk, prompt, waitsForSeatId: waits ? demonWaitsFor : null,
@@ -154,8 +157,8 @@ export async function dawn(db: Db, gameId: string): Promise<Rings> {
     const phase = requireNight(game);
     const snapshot = await loadSnapshot(tx, gameId, phase);
     if (snapshot.length === 0) throw new AppError('INVALID_STATE', 'Send the night prompts (Dusk) first');
-    const { rows: held } = await tx.query(`select 1 from night_prompts np where np.game_id = $1 and np.phase = $2 and ${HELD_PROMPT} limit 1`, [gameId, phase]);
-    if (held.length) throw new AppError('INVALID_STATE', 'The Demon has not chosen yet: their prompt had to wait for another player');
+    const { rows: held } = await tx.query(`select 1 from night_prompts np where np.game_id = $1 and np.phase = $2 and ${HIDDEN_PROMPT} limit 1`, [gameId, phase]);
+    if (held.length) throw new AppError('INVALID_STATE', 'The Demon’s prompt is still hidden. Release it first.');
     const night = await loadNight(tx, gameId, phase, snapshot);
     if (hasOutOfDateStep(night)) throw new AppError('INVALID_STATE', 'Check the steps marked out of date');
     const players = new Map(snapshot.map(s => [s.seatId, s.playerId]));
@@ -183,6 +186,17 @@ export async function dawn(db: Db, gameId: string): Promise<Rings> {
     for (const [seatId, poisoned] of Object.entries(night.overrides)) {
       if (!poisoned || automatic.some(a => a.effect.effect === 'poisoned' && a.effect.seatId === seatId)) continue;
       await save(seatId, 'poisoned', { endsPhase: null, sourcePlayerId: null, sourceCharacterId: null, stepActionId: null });
+    }
+
+    // Choosing is what spends a once-per-game ability, so an unconfirmed step still does that, and
+    // only that. Not someone else's (the Fool's, whom an unconfirmed kill would have hit).
+    for (const index of night.steps.keys()) {
+      const g = genericStep(night, index);
+      if (!g?.step.action || g.confirmed) continue;
+      const { seatId, action } = g.step;
+      for (const e of g.suggestion.effects.filter(x => x.effect === 'used' && x.seatId === seatId && x.sourceSeatId === seatId)) {
+        await save(seatId, 'used', { endsPhase: null, sourcePlayerId: players.get(seatId)!, sourceCharacterId: e.sourceCharacterId, stepActionId: action!.id });
+      }
     }
 
     await tx.query(

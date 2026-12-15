@@ -8,14 +8,14 @@ const CAST = ['gambler', 'courtier', 'professor', 'exorcist', 'fool', 'goon', 'l
 const SEATS: NightSeat[] = CAST.map(c => ({ seatId: c, characterId: c, drunkShownCharacterId: c === 'lunatic' ? 'pukka' : null, aliveAtDusk: c !== 'fool' }));
 const ask = (characterId: string, night: number, o: Partial<PromptContext> = {}) =>
   duskPromptFor({ seatId: characterId, characterId, drunkShownCharacterId: null, aliveAtDusk: true }, night, null,
-    { seats: SEATS, lastNight: o.lastNight ?? null, used: o.used ?? false });
+    { seats: SEATS, lastNight: o.lastNight ?? null, lastActed: o.lastActed ?? null, used: o.used ?? false });
 const chose = (...targetSeatIds: string[]): PromptContext['lastNight'] =>
   ({ targetSeatIds, characterId: null, choseNobody: targetSeatIds.length === 0 });
 
 describe('what the phone asks', () => {
   it('the Po asks for three players after a night of choosing nobody, and then "nobody" is no answer', () => {
-    expect(ask('po', 3, { lastNight: chose() })).toMatchObject({ count: 3, optional: false, title: 'Choose three players to kill', recordAs: 'night_action' });
-    expect(ask('po', 3, { lastNight: chose('fool') })).toMatchObject({ count: 1, optional: true });
+    expect(ask('po', 3, { lastActed: chose() })).toMatchObject({ count: 3, optional: false, title: 'Choose three players to kill', recordAs: 'night_action' });
+    expect(ask('po', 3, { lastActed: chose('fool') })).toMatchObject({ count: 1, optional: true });
   });
   it('the Po asks for one player on night 2: the first night was no choice', () => {
     expect(ask('po', 1)).toEqual(DECOY_PROMPT);
@@ -23,7 +23,7 @@ describe('what the phone asks', () => {
   });
   it.each(['exorcist', 'devilsadvocate'])('the %s cannot choose last night’s player again', who => {
     expect(ask(who, 3, { lastNight: chose('goon') }).notSeatIds).toEqual(['goon']);
-    expect(ask(who, 3).notSeatIds).toEqual([]);
+    expect(ask(who, 3, { lastActed: chose('goon') }).notSeatIds).toEqual([]); // the night before last
   });
   it.each(['courtier', 'professor', 'assassin'])('a %s who has used their ability gets the decoy', who => {
     expect(ask(who, 2).recordAs).toBe('night_action');
@@ -154,6 +154,6 @@ describe('the Lunatic', () => {
     const lunatic = (shown: string): NightSeat => ({ seatId: 'x', characterId: 'lunatic', drunkShownCharacterId: shown, aliveAtDusk: true });
     expect(duskPromptFor(lunatic('pukka'), 1, null)).toMatchObject({ title: getCharacter('pukka').promptTitle, recordAs: 'night_action' });
     expect(duskPromptFor(lunatic('po'), 1, null)).toEqual(DECOY_PROMPT);
-    expect(duskPromptFor(lunatic('po'), 3, null, { seats: SEATS, lastNight: chose(), used: false })).toMatchObject({ count: 3 });
+    expect(duskPromptFor(lunatic('po'), 3, null, { seats: SEATS, lastNight: null, lastActed: chose(), used: false })).toMatchObject({ count: 3 });
   });
 });

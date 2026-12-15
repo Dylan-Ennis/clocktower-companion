@@ -1,6 +1,7 @@
 import { getCharacter } from '@/lib/characters';
 import type { Db } from '@/server/db';
 import { markDeath } from '@/server/day';
+import { listSeats, releaseSeat } from '@/server/games';
 import { dawn, openNight } from '@/server/night';
 import { openPrompt, submitPrompt } from '@/server/nightPhone';
 import { nightView, releasePrompt, reopenPrompt, type NightRowCharacter } from '@/server/nightSt';
@@ -112,16 +113,56 @@ describe('Review Focus 4: the Demon waits for the Lunatic', () => {
     expect(await prompt('po')).toMatchObject({ header: 'The Lunatic chose P3, P6' });
   });
 
-  it('the Storyteller sees what it waits for, and dawn has to wait too', async () => {
-    const held = { seatId: id('po'), waitsForSeatId: id('lunatic') };
-    expect(await nightView(db, g.gameId)).toMatchObject({ canDawn: false, held: [{ ...held, released: false }] });
-    expect(await errOf(dawn(db, g.gameId))).toMatchObject({ code: 'INVALID_STATE' });
-    await submit('lunatic', 'fool', 'goon');
-    expect(await nightView(db, g.gameId)).toMatchObject({ canDawn: false, held: [{ ...held, released: true }] });
-    expect(await errOf(dawn(db, g.gameId))).toMatchObject({ code: 'INVALID_STATE' });
-    await submit('po');
-    expect(await nightView(db, g.gameId)).toMatchObject({ canDawn: true, held: [] });
-    await dawn(db, g.gameId);
+  describe('dawn waits only for a prompt that is still hidden (ruling B20)', () => {
+    const HIDDEN = { canDawn: false };
+    const FREE = { canDawn: true, held: [] };
+
+    it('refused until it is released; after that the Demon is only one of those still choosing', async () => {
+      const view = await nightView(db, g.gameId);
+      expect(view).toMatchObject(HIDDEN);
+      expect(view.held).toEqual([{ seatId: id('po'), waitsForSeatId: id('lunatic') }]);
+      expect(await errOf(dawn(db, g.gameId))).toMatchObject({ code: 'INVALID_STATE', message: expect.stringContaining('Release') });
+      await releasePrompt(db, g.gameId, id('po'));
+      const after = await nightView(db, g.gameId);
+      expect(after).toMatchObject(FREE);
+      expect(after.progress.waitingOnSeatIds).toContain(id('po'));
+      await dawn(db, g.gameId);
+    });
+
+    it('works with the Demon’s seat freed after the release', async () => {
+      await submit('lunatic', 'fool', 'goon');
+      await releaseSeat(db, g.gameId, id('po'));
+      expect((await listSeats(db, g.gameId)).find(s => s.id === id('po'))!.releasedAt).not.toBeNull();
+      expect(await nightView(db, g.gameId)).toMatchObject(FREE);
+      await dawn(db, g.gameId);
+    });
+
+    it('works when the Demon’s answer was reopened', async () => {
+      await submit('lunatic', 'fool', 'goon');
+      await submit('po');
+      await reopenPrompt(db, g.gameId, id('po'), 'dusk');
+      expect(await screen('po')).toBe('prompt_ready');
+      expect(await nightView(db, g.gameId)).toMatchObject(FREE);
+      await dawn(db, g.gameId);
+    });
+  });
+
+  it('every prompt that waits for the Lunatic is released together, by hand or by their choice', async () => {
+    // No script has two Demons at dusk, so a second waiting prompt is made by hand.
+    const second = () => db.query(
+      `update night_prompts set waits_for_seat_id = $3 where game_id = $1 and seat_id = $2 and phase = (select current_phase from games where id = $1)`,
+      [g.gameId, id('mastermind'), id('lunatic')]);
+    await second();
+    expect(await prompt('mastermind')).toBeNull();
+    const r = await releasePrompt(db, g.gameId, id('po'));
+    expect(r.ring).toEqual(expect.arrayContaining([channel('po'), channel('mastermind')]));
+    for (const who of ['po', 'mastermind']) expect(await prompt(who)).toMatchObject({ header: 'The Lunatic has not chosen' });
+    expect(await releasePrompt(db, g.gameId, id('mastermind'))).toEqual({ ring: [] });
+
+    await nextNight();
+    await second();
+    expect((await submit('lunatic', 'fool', 'goon')).ring).toEqual(expect.arrayContaining([channel('po'), channel('mastermind')]));
+    for (const who of ['po', 'mastermind']) expect(await prompt(who)).toMatchObject({ header: 'The Lunatic chose P3, P6' });
   });
 
   it('a dead Lunatic keeps nobody waiting', async () => {
@@ -154,12 +195,13 @@ describe('only on nights the shown Demon would choose', () => {
     expect(await prompt('lunatic')).toMatchObject({ count: 3 });
   });
 
-  it('a shown Pukka chooses on night 1: the Demon, with nothing to do itself, still waits and is told', async () => {
+  it('a shown Pukka chooses on night 1, but the Demon is asked nothing then: its decoy does not wait (ruling B20)', async () => {
     await start('pukka', 1);
-    expect(await prompt('po')).toBeNull();
-    expect((await nightView(db, g.gameId)).held).toEqual([{ seatId: id('po'), waitsForSeatId: id('lunatic'), released: false }]);
-    await submit('lunatic', 'fool');
-    expect(await prompt('po')).toMatchObject({ title: 'Pick the player you suspect most', header: 'The Lunatic chose P3' });
+    expect(await prompt('lunatic')).toMatchObject({ title: getCharacter('pukka').promptTitle });
+    expect(await nightView(db, g.gameId)).toMatchObject({ canDawn: true, held: [] });
+    expect((await submit('lunatic', 'fool')).ring).not.toContain(channel('po'));
+    expect(await prompt('po')).toMatchObject({ title: 'Pick the player you suspect most', header: null });
+    await dawn(db, g.gameId);
   });
 });
 

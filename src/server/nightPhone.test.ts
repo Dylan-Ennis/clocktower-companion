@@ -299,6 +299,18 @@ describe('the prompts of Bad Moon Rising', () => {
     expect(await promptOf('po')).toMatchObject({ count: 1 });
   });
 
+  it('an unanswered night does not lose the three the Po had earned (ruling B22)', async () => {
+    await choose('po', []);
+    await nextNight();
+    expect(await promptOf('po')).toMatchObject({ count: 3 });
+    await nextNight();
+    expect(await promptOf('po')).toMatchObject({ count: 3, optional: false });
+    await nextNight();
+    await choose('po', ['fool', 'sailor', 'gambler']);
+    await nextNight();
+    expect(await promptOf('po')).toMatchObject({ count: 1 });
+  });
+
   it('an exorcised night changes nothing for the Po (ruling B3)', async () => {
     const exorcise = async () => {
       await choose('exorcist', ['po']);

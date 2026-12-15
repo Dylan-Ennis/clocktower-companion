@@ -59,10 +59,10 @@ const PROMPT_COLUMNS = ['id', 'phase', 'kind', 'acting_character_id', 'title', '
 const IS_OPEN = 'np.submitted_at is null and np.closed_at is null and (np.waits_for_seat_id is null or np.released_at is not null)';
 
 /**
- * A prompt that had to wait for another player and is not answered yet, released or not. Dawn waits
- * for it: the Demon must not lose its night to a wait it knows nothing about.
+ * A prompt still hidden because it waits for another player. Dawn waits for it: the Demon must not
+ * lose its night to a wait it knows nothing about. Once released it is like any other prompt.
  */
-export const HELD_PROMPT = 'np.waits_for_seat_id is not null and np.submitted_at is null';
+export const HIDDEN_PROMPT = 'np.waits_for_seat_id is not null and np.released_at is null';
 
 const OPEN_PROMPT = `
   select ${PROMPT_COLUMNS}, g.script_id

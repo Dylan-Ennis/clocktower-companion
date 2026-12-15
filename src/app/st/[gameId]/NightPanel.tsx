@@ -95,7 +95,7 @@ export function NightPanel({ view, act }: { view: StView; act: Act }) {
         </div>
       </div>
 
-      {/* A Demon with nothing on tonight's list has no row to say it in. */}
+      {/* Dawn waits for these, so one without a row of its own must still be releasable. */}
       {night.held.filter(h => !night.rows.some(r => r.kind === 'character' && r.seatId === h.seatId)).map(h => (
         <HeldPrompt key={h.seatId} held={h} view={view} nameOf={nameOf} charName={charName} act={act} post={post} />
       ))}
@@ -187,20 +187,17 @@ function CharacterRow({ row, nameOf, charName, teamOf, post, act, view }: {
   );
 }
 
-/** A prompt that had to wait for another player (the Demon's, for the Lunatic): what it waits for, and the way to let it through. */
+/** A prompt hidden until another player has chosen (the Demon's, for the Lunatic): what it waits for, and the way to let it through. */
 function HeldPrompt({ held, view, nameOf, charName, act, post }: {
   held: NightView['held'][number]; view: StView; nameOf: (id: string | null) => string; charName: (id: string) => string; act: Act;
   post: (path: string, body?: unknown) => Promise<unknown>;
 }) {
-  if (held.released) {
-    return <p className="mt-2 text-mist">Waiting for {nameOf(held.seatId)} to choose. Dawn has to wait for this one.</p>;
-  }
   const first = view.seats.find(s => s.id === held.waitsForSeatId);
   return (
     <div className="mt-2 rounded-lg border border-ember/60 bg-ember/10 p-3">
       <p>
         {nameOf(held.seatId)}’s prompt is hidden until {nameOf(held.waitsForSeatId)} (the {charName(first?.currentCharacterId ?? '')}) has chosen.
-        Dawn has to wait too.
+        Release it to go on without them: dawn waits until then.
       </p>
       <Button className="mt-2" block={false} variant="ghost" onClick={() => act(() => post('release', { seatId: held.seatId }))}>
         Release the Demon’s prompt

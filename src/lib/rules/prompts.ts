@@ -60,7 +60,7 @@ function basePrompt(c: Character): PlayerPrompt {
 }
 
 /** What a prompt depends on besides the seat itself. `seats`: everyone at dusk, in seat order. */
-export interface PromptHistory extends Pick<PromptContext, 'lastNight' | 'used'> {
+export interface PromptHistory extends Pick<PromptContext, 'lastNight' | 'lastActed' | 'used'> {
   seats: NightSeat[];
 }
 
@@ -87,7 +87,9 @@ export function duskPromptFor(seat: NightSeat, night: number, becameDemonTodaySe
   const base = basePrompt(acting);
   const ask = moduleFor(acting.id).prompt;
   const at = history?.seats.findIndex(s => s.seatId === seat.seatId) ?? 0;
-  const prompt = ask ? ask(base, { night, seat: asSeat(seat, at), lastNight: history?.lastNight ?? null, used: history?.used ?? false }) : base;
+  const prompt = ask ? ask(base, {
+    night, seat: asSeat(seat, at), lastNight: history?.lastNight ?? null, lastActed: history?.lastActed ?? null, used: history?.used ?? false,
+  }) : base;
   if (!prompt) return DECOY_PROMPT;
   // Nobody can answer a prompt with too few players to choose from.
   if (history && history.seats.filter(s => mayChoose(prompt, seat.seatId, s)).length < prompt.count) return DECOY_PROMPT;

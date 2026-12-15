@@ -95,16 +95,20 @@ export interface Resolution {
 
 export interface WakeContext { night: number; seat: SeatState; executedToday: boolean; becameDemonTodaySeatId: string | null }
 
+/** A choice from an earlier night. */
+export interface PastChoice { targetSeatIds: string[]; characterId: string | null; choseNobody: boolean }
+
 /** What a character's phone prompt may depend on, at dusk. */
 export interface PromptContext {
   night: number;
   seat: SeatState;
   /**
-   * What the seat chose last night as this character. Null when they made no real choice then
-   * (the first night for most, or a prompt they never answered). A night the seat was exorcised
-   * is skipped: the night before it stands in for it.
+   * What the seat chose as this character on the very last night. Null when they made no real
+   * choice then: nothing to choose, a prompt they never answered, or a night they were exorcised.
    */
-  lastNight: { targetSeatIds: string[]; characterId: string | null; choseNobody: boolean } | null;
+  lastNight: PastChoice | null;
+  /** The same for the last night they did make a real choice, however long ago (what the Po has earned). */
+  lastActed: PastChoice | null;
   /** Their once-per-game ability is spent. */
   used: boolean;
 }

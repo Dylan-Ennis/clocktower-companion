@@ -594,6 +594,65 @@ describe('the choices of the once-per-game characters and the Exorcist', () => {
     expect(await asked('professor')).toBe(DECOY);
   });
 
+  describe('a once-per-game choice still unconfirmed at dawn (ruling B21)', () => {
+    const spent = async (who: string) => (await effects()).filter(e => e.player_id === player(who));
+    const usedRow = async (who: string, phase: string): Promise<EffectRow> => ({
+      phase, player_id: player(who), effect: 'used', ends_phase: null, source_player_id: player(who), source_character_id: who,
+      step_action_id: (await action(who, phase)).id,
+    });
+
+    it('is spent, and nothing else of the step happens: a poisoned Assassin, a Courtier, a Professor', async () => {
+      await dawn(db, g.gameId); // someone must be dead for the Professor
+      await markDeath(db, g.gameId, id('fool'));
+      for (const s of g.seats) await revealNext(db, s);
+      await openNight(db, g.gameId);
+      await setPoisonOverride(db, g.gameId, id('assassin'), true);
+      await pick('assassin', ['sailor']);
+      await pick('courtier', [], 'po');
+      await pick('professor', ['fool']);
+      await dawn(db, g.gameId);
+      for (const who of ['assassin', 'courtier', 'professor']) {
+        const own = (await spent(who)).filter(e => e.effect === 'used');
+        expect(own).toEqual([await usedRow(who, 'N3')]);
+        expect(await action(who, 'N3')).toMatchObject({ outcome: null, prefill_key: null });
+      }
+      expect((await effects()).map(e => e.effect).sort()).toEqual(['poisoned', 'used', 'used', 'used']);
+      const { rows } = await db.query<{ id: string }>('select id from seats where game_id = $1 and not is_alive', [g.gameId]);
+      expect(rows).toEqual([{ id: id('fool') }]);
+      for (const s of g.seats) await revealNext(db, s);
+      await openNight(db, g.gameId);
+      for (const who of ['assassin', 'courtier', 'professor']) expect(await asked(who)).toBe(DECOY);
+    });
+
+    it('is spent by a Courtier who named a character not in play', async () => {
+      await pick('courtier', [], 'shabaloth');
+      await nextNight();
+      expect(await effects()).toEqual([await usedRow('courtier', 'N2')]);
+      expect(await asked('courtier')).toBe(DECOY);
+    });
+
+    it('choosing nobody spends nothing, and a confirmed step is spent once', async () => {
+      await pick('courtier', []);
+      await pick('assassin', ['sailor']);
+      await confirm('assassin');
+      await nextNight();
+      expect(await spent('courtier')).toEqual([]);
+      expect(await spent('assassin')).toHaveLength(1);
+      expect(await asked('courtier')).not.toBe(DECOY);
+    });
+
+    it('an unconfirmed kill does not spend the ability of the player it would have hit', async () => {
+      po.resolve = (a, state) => {
+        const { extraEffects } = deathOutcome({ seatId: a.targetSeatIds[0], cause: 'demon_kill', sourceCharacterId: 'po', sourceSeatId: a.seatId }, state);
+        return resolution('blocked', { effects: extraEffects, blockedBy: 'fool' });
+      };
+      await pick('po', ['fool']);
+      expect((await prefill('po')).effects).toEqual([{ seatId: id('fool'), effect: 'used', endsPhase: null }]);
+      await dawn(db, g.gameId);
+      expect(await spent('fool')).toEqual([]);
+    });
+  });
+
   describe('an exorcised Demon (ruling B2)', () => {
     // The Po's own behaviour comes later. Lent one that kills its picks and, like the Pukka, has a death left from last night.
     const seen: unknown[] = [];
