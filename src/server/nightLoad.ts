@@ -311,25 +311,37 @@ async function savedResults(tx: Db, gameId: string, phase: string, actions: Load
 }
 
 /** The columns of an info row that say what it shows. */
-export interface ShownRow { info_type: string; p1: string | null; p2: string | null; shown_character_id: string | null; shown_number: number | null }
+export interface ShownRow {
+  info_type: string; p1: string | null; p2: string | null; shown_character_id: string | null; shown_number: number | null;
+  /** The whole lists (`seat_ids`, `character_ids`), as `SHOWN_LISTS_SQL` selects them; null when the row has none. */
+  seat_ids: string[] | null; character_ids: string[] | null;
+}
+
+/** The columns of an `info_given` row `i` that hold its whole lists, with the players as seat ids in order. Add to a select that has `i`. */
+export const SHOWN_LISTS_SQL = `
+  (select array_agg(s.id order by u.ord) from unnest(i.shown_player_ids) with ordinality as u(pid, ord)
+     join seats s on s.game_id = i.game_id and s.player_id = u.pid) as seat_ids,
+  i.shown_character_ids as character_ids`;
 
 /** The answer an info row holds (`shownIn` in nightInfo.ts the other way round). */
 export function draftOf(r: ShownRow): InfoDraft {
   if (r.info_type === 'two_players_one_character') return { type: r.info_type, playerSeatIds: [r.p1 ?? '', r.p2 ?? ''], characterId: r.shown_character_id ?? '' };
   if (r.info_type === 'number') return { type: 'number', number: r.shown_number ?? 0 };
   if (r.info_type === 'character') return { type: 'character', characterId: r.shown_character_id ?? '', ...(r.p1 ? { playerSeatId: r.p1 } : {}) };
-  // A list keeps only its first entries in the row's columns (`loggedDrafts` in nightInfo.ts has the rest).
-  if (r.info_type === 'characters') return { type: 'characters', characterIds: r.shown_character_id ? [r.shown_character_id] : [] };
+  if (r.info_type === 'characters') return { type: 'characters', characterIds: r.character_ids ?? [] };
   if (r.info_type === 'players') {
-    return { type: 'players', playerSeatIds: [r.p1, r.p2].filter((p): p is string => !!p), ...(r.shown_character_id ? { characterId: r.shown_character_id } : {}) };
+    return { type: 'players', playerSeatIds: r.seat_ids ?? [], ...(r.shown_character_id ? { characterId: r.shown_character_id } : {}) };
   }
+  // A fake Demon info (the Lunatic's) has both lists; the real one has neither.
+  if (r.info_type === 'demon_info' && r.seat_ids && r.character_ids) return { type: 'demon_info', minionSeatIds: r.seat_ids, bluffIds: r.character_ids };
   return { type: r.info_type as 'minion_info' | 'demon_info' | 'grimoire' };
 }
 
 /** Info that confirmed steps send other players tonight, with the step each came from. */
 async function stepInfoFor(tx: Db, gameId: string, phase: string): Promise<{ stepActionId: string; seatId: string; draft: InfoDraft }[]> {
   const { rows } = await tx.query<ShownRow & { step_action_id: string; seat_id: string }>(
-    `select i.step_action_id, s.id as seat_id, i.info_type::text as info_type, s1.id as p1, s2.id as p2, i.shown_character_id, i.shown_number
+    `select i.step_action_id, s.id as seat_id, i.info_type::text as info_type, s1.id as p1, s2.id as p2, i.shown_character_id, i.shown_number,
+            ${SHOWN_LISTS_SQL}
      from info_given i
      join seats s on s.game_id = i.game_id and s.player_id = i.player_id
      left join seats s1 on s1.game_id = i.game_id and s1.player_id = i.shown_player_1_id

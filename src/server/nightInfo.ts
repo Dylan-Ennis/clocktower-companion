@@ -14,7 +14,7 @@ import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
 import { buildNightChecklist } from '@/lib/rules/nightChecklist';
 import {
-  becameDemonToday, draftOf, executedToday, loadNight, loadSnapshot, lockNightGame, nightNumber, requireNight,
+  becameDemonToday, draftOf, executedToday, loadNight, loadSnapshot, lockNightGame, nightNumber, requireNight, SHOWN_LISTS_SQL,
   type LoadedNight, type Rings, type ShownRow, type SnapshotSeat,
 } from '@/server/nightLoad';
 
@@ -149,6 +149,8 @@ export async function writeInfo(
   row: {
     gameId: string; phase: string; playerId: string; infoType: string; text: string; truth: string; note: string | null;
     shownPlayer1: string | null; shownPlayer2: string | null; shownCharacter: string | null; shownNumber: number | null; release: boolean;
+    /** The whole lists, for the info types that have them. */
+    shownPlayerIds?: string[] | null; shownCharacterIds?: string[] | null;
     stepActionId?: string;
   },
 ): Promise<void> {
@@ -158,19 +160,21 @@ export async function writeInfo(
     [row.gameId, row.phase, row.playerId, row.infoType, row.stepActionId ?? null]);
   await tx.query(
     `insert into info_given (game_id, phase, player_id, info_type, shown_player_1_id, shown_player_2_id, shown_character_id,
-                             shown_number, info_text, info_is_true, registered_as_note, released_at, step_action_id)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, case when $12::boolean then now() end, $13)`,
+                             shown_number, info_text, info_is_true, registered_as_note, released_at, step_action_id,
+                             shown_player_ids, shown_character_ids)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, case when $12::boolean then now() end, $13, $14::uuid[], $15::text[])`,
     [row.gameId, row.phase, row.playerId, row.infoType, row.shownPlayer1, row.shownPlayer2, row.shownCharacter,
-      row.shownNumber, row.text, row.truth, row.note, row.release, row.stepActionId ?? null]);
+      row.shownNumber, row.text, row.truth, row.note, row.release, row.stepActionId ?? null,
+      row.shownPlayerIds ?? null, row.shownCharacterIds ?? null]);
 }
 
 /** The answers a player's own character gives (one at a time); team info and role cards are separate. */
 const OWN_TYPES = `'two_players_one_character', 'number', 'character', 'characters', 'grimoire'`;
 
 /**
- * What an answer shows, as the columns of its info row. The columns hold two players, one character
- * and a number: a list keeps its first entries there, and the whole draft is in the event log
- * (`loggedDrafts`).
+ * What an answer shows, as the columns of its info row. The first two players and the first
+ * character go in the single columns; the whole lists of a `characters`, a `players` and a fake
+ * `demon_info` also go in `shownPlayerIds` and `shownCharacterIds` (null for everything else).
  */
 function shownIn(draft: InfoDraft, snapshot: Pick<SnapshotSeat, 'seatId' | 'playerId'>[]) {
   const playerOf = (id: string | undefined) => (id ? (snapshot.find(s => s.seatId === id)?.playerId ?? null) : null);
@@ -182,37 +186,25 @@ function shownIn(draft: InfoDraft, snapshot: Pick<SnapshotSeat, 'seatId' | 'play
       : draft.type === 'two_players_one_character' || draft.type === 'character' ? draft.characterId
         : draft.type === 'players' ? (draft.characterId ?? null) : null,
     shownNumber: draft.type === 'number' ? draft.number : null,
+    ...listsIn(draft, snapshot),
   };
 }
 
-/**
- * Drafts that did not fit the info row's columns, from the log of what the Storyteller sent (the
- * latest per seat and kind of answer), for this phase.
- */
-async function loggedDrafts(db: Db, gameId: string, phase: string): Promise<Map<string, InfoDraft>> {
-  const { rows } = await db.query<{ seat_id: string | null; draft: InfoDraft | null }>(
-    `select payload->>'seatId' as seat_id, payload->'draft' as draft from events
-     where game_id = $1 and phase = $2 and type = 'info_sent' and payload ? 'draft' order by id`, [gameId, phase]);
-  const out = new Map<string, InfoDraft>();
-  for (const r of rows) if (r.seat_id && r.draft?.type) out.set(`${r.seat_id}:${r.draft.type}`, r.draft);
-  return out;
+/** The whole lists of an answer that has them, with the players as player ids. */
+function listsIn(draft: InfoDraft, snapshot: Pick<SnapshotSeat, 'seatId' | 'playerId'>[]): { shownPlayerIds: string[] | null; shownCharacterIds: string[] | null } {
+  const playersOf = (seatIds: string[]) => seatIds.flatMap(id => snapshot.find(s => s.seatId === id)?.playerId ?? []);
+  if (draft.type === 'characters') return { shownPlayerIds: null, shownCharacterIds: draft.characterIds };
+  if (draft.type === 'players') return { shownPlayerIds: playersOf(draft.playerSeatIds), shownCharacterIds: null };
+  if (draft.type === 'demon_info' && draft.minionSeatIds && draft.bluffIds) return { shownPlayerIds: playersOf(draft.minionSeatIds), shownCharacterIds: draft.bluffIds };
+  return { shownPlayerIds: null, shownCharacterIds: null };
 }
 
-/** The draft an info row holds: from its columns, or from the log when it is a list. */
-function draftWithLog(r: ShownRow & { seat_id: string }, logged: Map<string, InfoDraft>): InfoDraft {
-  return logged.get(`${r.seat_id}:${r.info_type}`) ?? draftOf(r);
-}
-const LISTED_TYPES = ['characters', 'players', 'demon_info'];
 
 /** Info a confirmed step sends other players, held until dawn. `sourceCharacterId` is the step's character. */
 export async function writeStepInfo(
   tx: Db, step: { gameId: string; phase: string; stepActionId: string; sourceCharacterId: string }, infoFor: { seatId: string; draft: InfoDraft }[],
 ): Promise<void> {
   if (infoFor.length === 0) return;
-  // A list wider than the info row's columns could not be read back.
-  if (infoFor.some(i => i.draft.type === 'characters' || (i.draft.type === 'players' && i.draft.playerSeatIds.length > 2))) {
-    throw new AppError('BAD_REQUEST', 'A step cannot send a list that long');
-  }
   const { gameId, phase, stepActionId, sourceCharacterId } = step;
   const snapshot = await loadSnapshot(tx, gameId, phase);
   const contextFor = await loadInfoGrimoire(tx, gameId, phase);
@@ -463,7 +455,7 @@ async function wakesTonight(tx: Db, gameId: string, phase: string, snapshot: Sna
 export async function recheckInfoAtDawn(tx: Db, gameId: string, phase: string): Promise<void> {
   const { rows } = await tx.query<ShownRow & { id: string; seat_id: string; acting: string | null; truth: string }>(
     `select i.id, i.info_type, s.id as seat_id, np.acting_character_id as acting, s1.id as p1, s2.id as p2,
-            i.shown_character_id, i.shown_number, i.info_is_true::text as truth
+            i.shown_character_id, i.shown_number, i.info_is_true::text as truth, ${SHOWN_LISTS_SQL}
      from info_given i
      join seats s on s.game_id = i.game_id and s.player_id = i.player_id
      left join night_prompts np on np.seat_id = s.id and np.phase = i.phase and np.kind = 'dusk'
@@ -474,11 +466,10 @@ export async function recheckInfoAtDawn(tx: Db, gameId: string, phase: string): 
        and i.info_type in ('two_players_one_character', 'number', 'character', 'characters')`,
     [gameId, phase]);
   const contextFor = rows.length ? await loadInfoGrimoire(tx, gameId, phase) : null;
-  const logged = rows.length ? await loggedDrafts(tx, gameId, phase) : new Map<string, InfoDraft>();
   for (const r of rows) {
     const kind = r.acting ? infoKindFor(r.acting) : null;
     if (!kind) continue;
-    const draft = draftWithLog(r, logged);
+    const draft = draftOf(r);
     const ctx = contextFor!(r.seat_id);
     // What the answer brings with it follows the final grimoire too (a Grandmother made drunk after she was told).
     if (infoHasEffects(kind)) {
@@ -502,7 +493,8 @@ export async function sentInfoFor(db: Db, gameId: string, phase: string): Promis
     seat_id: string; info_text: string; info_is_true: 'true' | 'false' | 'n_a'; released: boolean; counted: boolean;
   }>(
     `select s.id as seat_id, i.info_type, i.info_text, i.info_is_true, i.released_at is not null as released,
-            i.registered_as_note is not null as counted, s1.id as p1, s2.id as p2, i.shown_character_id, i.shown_number
+            i.registered_as_note is not null as counted, s1.id as p1, s2.id as p2, i.shown_character_id, i.shown_number,
+            ${SHOWN_LISTS_SQL}
      from info_given i
      join seats s on s.game_id = i.game_id and s.player_id = i.player_id
      left join seats s1 on s1.game_id = i.game_id and s1.player_id = i.shown_player_1_id
@@ -512,10 +504,9 @@ export async function sentInfoFor(db: Db, gameId: string, phase: string): Promis
     [gameId, phase],
   );
   const out = new Map<string, SentInfo[]>();
-  const logged = rows.some(r => LISTED_TYPES.includes(r.info_type)) ? await loggedDrafts(db, gameId, phase) : new Map<string, InfoDraft>();
   for (const r of rows) {
     const list = out.get(r.seat_id) ?? [];
-    list.push({ infoType: r.info_type, text: r.info_text, truth: r.info_is_true, released: r.released, draft: LISTED_TYPES.includes(r.info_type) ? draftWithLog(r, logged) : draftOf(r), counted: r.counted });
+    list.push({ infoType: r.info_type, text: r.info_text, truth: r.info_is_true, released: r.released, draft: draftOf(r), counted: r.counted });
     out.set(r.seat_id, list);
   }
   return out;

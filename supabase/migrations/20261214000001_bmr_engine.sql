@@ -38,3 +38,11 @@ alter table night_actions add column if not exists prefill_key text;
 
 -- Which confirmed night step wrote the info row (so undoing the step removes it).
 alter table info_given add column if not exists step_action_id uuid references night_actions (id);
+
+-- The full lists an info row shows, in order. They hold the whole answer for info types
+-- characters (shown_character_ids), players (shown_player_ids, with shown_character_id for the
+-- character they are told about) and a fake demon_info (shown_player_ids: the Minions shown,
+-- shown_character_ids: the bluffs shown). Null for every other row. shown_player_1_id,
+-- shown_player_2_id and shown_character_id keep the first entries.
+alter table info_given add column if not exists shown_player_ids uuid[];
+alter table info_given add column if not exists shown_character_ids text[];

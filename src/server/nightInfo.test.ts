@@ -2,7 +2,8 @@ import { createTestDb } from '@/server/testDb';
 import { suggestInfo, type RavenPreset } from '@/lib/rules/info';
 import { markDeath } from '@/server/day';
 import { dawn, openNight } from '@/server/night';
-import { loadInfoContext, sendInfo, sendTeamInfo, sentInfoFor, setRavenPreset } from '@/server/nightInfo';
+import { loadInfoContext, sendInfo, sendTeamInfo, sentInfoFor, setRavenPreset, writeStepInfo } from '@/server/nightInfo';
+import { draftOf, SHOWN_LISTS_SQL } from '@/server/nightLoad';
 import { nightView, setPoisonOverride, type NightRowCharacter } from '@/server/nightSt';
 import { openPrompt, submitPrompt } from '@/server/nightPhone';
 import { confirmKill, reopenPrompt, sendTrigger } from '@/server/nightSt';
@@ -448,6 +449,64 @@ describe('Bad Moon Rising info', () => {
     it('reaches his phone at dawn', async () => {
       await dawn(db, g.gameId);
       expect(await revealNext(db, g.seatOf('godfather'))).toEqual({ kind: 'info', text: 'The Outsiders in play: Lunatic, Goon.' });
+    });
+  });
+
+  describe('whole lists in the row', () => {
+    beforeEach(async () => {
+      g = await startedGame(db, FIRST, { scriptId: BMR });
+      await openNight(db, g.gameId);
+    });
+    const listColumns = async (infoType: string, who: string) =>
+      (await db.query<{ shown_player_ids: string[] | null; shown_character_ids: string[] | null; shown_character_id: string | null }>(
+        `select shown_player_ids, shown_character_ids, shown_character_id from info_given
+         where game_id = $1 and player_id = $2 and info_type = $3`, [g.gameId, g.seatOf(who).playerId, infoType])).rows;
+
+    it("a Godfather's list is saved whole, in order, and read back from the row alone", async () => {
+      await sendInfo(db, g.gameId, id('godfather'), { draft: { type: 'characters', characterIds: ['goon', 'lunatic', 'tinker'] } });
+      expect(await listColumns('characters', 'godfather')).toEqual([{ shown_player_ids: null, shown_character_ids: ['goon', 'lunatic', 'tinker'], shown_character_id: 'goon' }]);
+      await db.query(`delete from events where game_id = $1 and type = 'info_sent'`, [g.gameId]);
+      expect((await sentInfoFor(db, g.gameId, 'N1')).get(id('godfather'))!.find(i => i.infoType === 'characters')!.draft)
+        .toEqual({ type: 'characters', characterIds: ['goon', 'lunatic', 'tinker'] });
+    });
+
+    it('an empty list is a list, not nothing', async () => {
+      await sendInfo(db, g.gameId, id('godfather'), { draft: { type: 'characters', characterIds: [] } });
+      expect((await listColumns('characters', 'godfather'))[0]).toMatchObject({ shown_character_ids: [] });
+      expect((await sentInfoFor(db, g.gameId, 'N1')).get(id('godfather'))!.find(i => i.infoType === 'characters')!.draft).toEqual({ type: 'characters', characterIds: [] });
+    });
+
+    it("the Lunatic's minions shown and bluffs shown are saved whole; the real Demon info and the Demon's players row have their own", async () => {
+      const draft = { type: 'demon_info' as const, minionSeatIds: [id('sailor'), id('goon')], bluffIds: ['monk', 'mayor', 'soldier'] };
+      await sendInfo(db, g.gameId, id('lunatic'), { draft });
+      expect(await listColumns('demon_info', 'lunatic')).toEqual([{
+        shown_player_ids: [g.seatOf('sailor').playerId, g.seatOf('goon').playerId], shown_character_ids: ['monk', 'mayor', 'soldier'], shown_character_id: null,
+      }]);
+      expect((await sentInfoFor(db, g.gameId, 'N1')).get(id('lunatic'))![0].draft).toEqual(draft);
+      // The real Demon's info and "Your Lunatic is" are rows too: the first has no lists, the second its player.
+      expect(await listColumns('demon_info', 'pukka')).toEqual([{ shown_player_ids: null, shown_character_ids: null, shown_character_id: null }]);
+      expect(await listColumns('players', 'pukka')).toEqual([{ shown_player_ids: [g.seatOf('lunatic').playerId], shown_character_ids: null, shown_character_id: 'lunatic' }]);
+    });
+
+    it('rows with no list leave both columns null', async () => {
+      await sendInfo(db, g.gameId, id('chambermaid'), { draft: { type: 'number', number: 0 } });
+      const { rows } = await db.query(`select 1 from info_given where game_id = $1 and info_type in ('number', 'role', 'minion_info', 'nothing') and (shown_player_ids is not null or shown_character_ids is not null)`, [g.gameId]);
+      expect(rows).toEqual([]);
+    });
+
+    it('a step may send a list of characters and three or more players', async () => {
+      const { rows: [a] } = await db.query<{ id: string }>(
+        `insert into night_actions (game_id, phase, player_id, character_id_used) values ($1, 'N1', $2, 'sailor') returning id`, [g.gameId, g.seatOf('sailor').playerId]);
+      const players = { type: 'players' as const, playerSeatIds: [id('sailor'), id('goon'), id('tealady')], characterId: 'goon' };
+      const characters = { type: 'characters' as const, characterIds: ['goon', 'lunatic', 'tinker'] };
+      await writeStepInfo(db, { gameId: g.gameId, phase: 'N1', stepActionId: a.id, sourceCharacterId: 'sailor' }, [
+        { seatId: id('chambermaid'), draft: players }, { seatId: id('grandmother'), draft: characters }]);
+      const { rows } = await db.query<Parameters<typeof draftOf>[0] & { seat_id: string }>(
+        `select s.id as seat_id, i.info_type::text as info_type, null as p1, null as p2, i.shown_character_id, i.shown_number, ${SHOWN_LISTS_SQL}
+         from info_given i join seats s on s.game_id = i.game_id and s.player_id = i.player_id
+         where i.game_id = $1 and i.step_action_id = $2`, [g.gameId, a.id]);
+      const byType = Object.fromEntries(rows.map(r => [r.info_type, draftOf(r)]));
+      expect(byType).toEqual({ players, characters });
     });
   });
 

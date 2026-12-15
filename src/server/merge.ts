@@ -32,6 +32,11 @@ export const PLAYER_REFERENCES: readonly { table: string; column: string }[] = [
   { table: 'chat_messages', column: 'sender_player_id' },
 ];
 
+/** Columns that hold a list of player ids. They have no foreign key, so a test checks this list against the columns' types. */
+export const PLAYER_LIST_REFERENCES: readonly { table: string; column: string }[] = [
+  { table: 'info_given', column: 'shown_player_ids' },
+];
+
 /** Games a player took part in: seated, or as the Storyteller. */
 const GAMES_OF = `
   select g.id, g.status from games g
@@ -64,6 +69,9 @@ export async function mergePlayers(db: Db, groupId: string, input: { fromPlayerI
     for (const { table, column } of PLAYER_REFERENCES) {
       // Identifiers come from the fixed list above, never from input.
       await tx.query(`update ${table} set ${column} = $2 where ${column} = $1`, [from, keep]);
+    }
+    for (const { table, column } of PLAYER_LIST_REFERENCES) {
+      await tx.query(`update ${table} set ${column} = array_replace(${column}, $1::uuid, $2::uuid) where $1::uuid = any(${column})`, [from, keep]);
     }
     for (const g of fromGames) {
       await logEvent(tx, { gameId: g.id, phase: null, actor: 'system', type: 'player_merged', payload: { fromPlayerId: from, keepPlayerId: keep } });
