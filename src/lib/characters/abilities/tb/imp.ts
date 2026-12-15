@@ -5,8 +5,8 @@ import type { CharacterModule, PlannedDeath, Resolution } from '../types';
 /** Outcomes the night_outcome type names after a character; any other blocker is plain 'blocked'. */
 const NAMED_BLOCKS = new Set(['blocked_by_monk', 'blocked_by_soldier']);
 
-const nothing = (outcome: string): Resolution =>
-  ({ outcome, deaths: [], effects: [], roleChanges: [], revivals: [], choices: [] });
+const nothing = (outcome: string, abilityWorked = true): Resolution =>
+  ({ outcome, deaths: [], effects: [], roleChanges: [], revivals: [], choices: [], abilityWorked, roleChangeCause: 'ability' });
 
 export const imp: CharacterModule = {
   id: 'imp',
@@ -16,7 +16,7 @@ export const imp: CharacterModule = {
    */
   resolve(action, state) {
     const me = state.seats.find(s => s.seatId === action.seatId);
-    if (!me || !isHealthy(me, state.effects)) return nothing('poisoned_no_effect');
+    if (!me || !isHealthy(me, state.effects)) return nothing('poisoned_no_effect', false);
     const target = state.seats.find(s => s.seatId === action.targetSeatIds[0]);
     if (!target || !target.aliveAtDusk) return nothing('recorded');
 
@@ -37,6 +37,7 @@ export const imp: CharacterModule = {
         deaths: [death],
         roleChanges: next ? [{ seatId: next, toCharacterId: 'imp', toAlignment: 'evil' }] : [],
         choices: ['new_demon'],
+        roleChangeCause: 'starpass',
       };
     }
     return {

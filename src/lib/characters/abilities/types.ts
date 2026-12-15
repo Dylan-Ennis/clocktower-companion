@@ -34,6 +34,10 @@ export interface Resolution {
   revivals: { seatId: string }[];
   /** What the ST may change before confirming. */
   choices: ('death_redirect' | 'new_demon')[];
+  /** Whether the ability worked (false when poisoned or drunk); saved as the action's `ability_worked`. */
+  abilityWorked: boolean;
+  /** Why the role changes happened: the Demon passing itself on, the Scarlet Woman, or an ability. */
+  roleChangeCause: 'starpass' | 'scarlet_woman' | 'ability';
 }
 
 export interface WakeContext { night: number; seat: SeatState; executedToday: boolean; becameDemonTodaySeatId: string | null }
@@ -56,6 +60,8 @@ export interface CharacterModule {
   registersAs?: { teams: Team[]; alignment?: Alignment }; // Spy, Recluse
   wakes?(ctx: WakeContext): boolean;     // default: has a night order for ctx.night
   resolveAuto?(action: ActionInput, state: NightState): ActiveEffect[]; // Poisoner, Monk, Butler
+  /** The effect `resolveAuto` makes, and whether it needs a live source; declared with `resolveAuto`. */
+  autoEffect?: { effect: EffectKind; needsLiveSource: boolean };
   resolve?(action: ActionInput, state: NightState): Resolution;         // Imp
   preventsDeath?(death: PlannedDeath, holder: SeatState, state: NightState): 'prevented' | 'redirect_allowed' | null; // Soldier, Mayor
   info?: InfoHooks;

@@ -31,11 +31,14 @@ async function lockGame(tx: Db, gameId: string): Promise<GameState> {
 const showsAnother = (characterId: string) => moduleFor(characterId).showsAs !== undefined;
 
 /**
- * The Outsider shift this setup used: the one of the in-play characters' shifts its counts match
- * (in Trouble Brewing the Baron's 2, or 0), else null (unknown: e.g. a 3–4 player game's free mix).
+ * The Outsider shift this setup used: 0 when no character in play can shift the Outsiders, else the one
+ * of their possible shifts that the counts match (in Trouble Brewing the Baron's 2), else null (unknown: e.g. a
+ * 3–4 player game's free mix with a shifter).
  */
 function outsiderShiftOf(playerCount: number, characterIds: string[], counts: Record<'townsfolk' | 'outsider' | 'minion' | 'demon', number>): number | null {
   const shifts = outsiderShiftsFor(characterIds);
+  // No character in play can shift the Outsiders: the shift is known, and it is 0.
+  if (shifts.length === 1 && shifts[0] === 0) return 0;
   return shifts.find(s => {
     const want = distributionFor(playerCount, { outsiderShift: s });
     return want.townsfolk === counts.townsfolk && want.outsider === counts.outsider;

@@ -5,8 +5,8 @@
  */
 import { getCharacter } from '@/lib/characters';
 import { starpassTo } from '@/lib/characters/abilities/deaths';
-import { moduleFor } from '@/lib/characters/abilities/registry';
-import type { ActiveEffect, CharacterModule, NightState, SeatState } from '@/lib/characters/abilities/types';
+import { moduleFor, moduleOrNull } from '@/lib/characters/abilities/registry';
+import type { ActiveEffect, NightState, SeatState } from '@/lib/characters/abilities/types';
 import type { FactSeat, NightFacts } from '@/lib/rules/nightFacts';
 
 export { deathBlockedBy } from '@/lib/characters/abilities/deaths';
@@ -62,11 +62,6 @@ function stateFrom(seats: FactSeat[], unhealthy: (seatId: string) => boolean, ef
  */
 export function starpassCandidate(seats: FactSeat[], impSeatId: string, worked: Record<string, boolean> = {}): string | null {
   return starpassTo(stateFrom(seats, id => worked[id] === false), impSeatId);
-}
-
-/** The character's module, or null for an id with none. */
-function moduleOrNull(characterId: string): CharacterModule | null {
-  try { return moduleFor(characterId); } catch { return null; }
 }
 
 /** Whether this character is a Demon whose module resolves a kill. */

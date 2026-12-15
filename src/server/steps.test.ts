@@ -80,6 +80,7 @@ describe('a confirmed kill is a step with a source', () => {
       roleChanges: [{ seatId: id('poisoner'), toCharacterId: 'imp', toAlignment: 'evil' }],
       revivals: [{ seatId: id('empath') }],
       choices: [],
+      abilityWorked: true, roleChangeCause: 'ability',
     }));
     expect(await seatState('chef')).toMatchObject({ is_alive: false, died_in_phase: 'N2', death_cause: 'demon_kill' });
     expect(await seatState('poisoner')).toMatchObject({ current_character_id: 'imp', current_alignment: 'evil' });
@@ -108,6 +109,28 @@ describe('a confirmed kill is a step with a source', () => {
 });
 
 // Review Focus 1: a night started on the old code, whose kill was confirmed before the deploy.
+describe('undoing a revival', () => {
+  it('restores the seat from its own latest death, not one the same step wrote', async () => {
+    await submit('imp', 'chef');
+    const step = await actionId('imp');
+    // Empath died earlier (N1, by hand); the step kills the Chef and revives and re-kills the Empath.
+    await db.query(`insert into deaths (game_id, phase, player_id, cause) values ($1, 'N1', $2, 'other')`, [g.gameId, player('empath')]);
+    await db.query(`update seats set is_alive = false, died_in_phase = 'N1', death_cause = 'other' where id = $1`, [id('empath')]);
+    await db.transaction(tx => applyResolution(tx, g.gameId, 'N2', step, {
+      outcome: 'kill_succeeded',
+      deaths: [
+        { seatId: id('chef'), cause: 'demon_kill', sourceCharacterId: 'imp', sourceSeatId: id('imp') },
+        { seatId: id('empath'), cause: 'demon_kill', sourceCharacterId: 'imp', sourceSeatId: id('imp') },
+      ],
+      effects: [], roleChanges: [], revivals: [{ seatId: id('empath') }], choices: [],
+      abilityWorked: true, roleChangeCause: 'ability',
+    }));
+    await db.transaction(tx => undoStep(tx, g.gameId, 'N2', step));
+    expect(await seatState('chef')).toMatchObject({ is_alive: true, died_in_phase: null, death_cause: null });
+    expect(await seatState('empath')).toMatchObject({ is_alive: false, died_in_phase: 'N1', death_cause: 'other' });
+  });
+});
+
 describe('a game in progress during the deploy', () => {
   /** What the old confirmKill wrote: no step and no source on any row. */
   const oldStarpass = async () => {

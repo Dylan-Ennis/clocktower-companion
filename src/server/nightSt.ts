@@ -363,6 +363,8 @@ export async function confirmKill(db: Db, gameId: string, input: ConfirmedKill):
       roleChanges: starpass && newImpSeatId ? [{ seatId: newImpSeatId, toCharacterId: demon, toAlignment: 'evil' }] : [],
       revivals: [],
       choices: [],
+      abilityWorked: outcome !== 'poisoned_no_effect',
+      roleChangeCause: starpass ? 'starpass' : 'ability',
     });
     await logEvent(tx, { gameId, phase, actor: 'st', type: 'kill_confirmed', payload: { outcome, diedSeatId, newImpSeatId } });
     return { ring: [game.st_channel_key] };

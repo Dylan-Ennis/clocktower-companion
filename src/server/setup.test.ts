@@ -155,4 +155,19 @@ describe('the Outsider shift is only saved when it happened', () => {
       'select outsider_shift, baron_in_play from game_setup where game_id = $1', [gameId]);
     expect(gs).toEqual({ outsider_shift: 2, baron_in_play: true });
   });
+  it('3–4 player game with no Outsider shifter saves outsider_shift 0', async () => {
+    const { groupId } = await createGroup(db, 'Small');
+    const g = await createGame(db, { groupId, scriptId: 'trouble-brewing', playerCount: 3, storyteller: { newName: 'ST' }, isPractice: true });
+    for (const n of ['A', 'B', 'C']) await joinGame(db, { roomCode: g.roomCode, player: { newName: n } });
+    const seats = (await listSeats(db, g.gameId)).map(s => s.id);
+    await saveSetup(db, g.gameId, {
+      assignments: ['washerwoman', 'poisoner', 'imp'].map((characterId, i) => ({ seatId: seats[i], characterId })),
+      drunkShownCharacterId: null,
+      bluffs: ['chef', 'mayor', 'soldier'],
+      redHerringSeatId: null,
+    });
+    const { rows: [gs] } = await db.query<{ outsider_shift: number | null; baron_in_play: boolean }>(
+      'select outsider_shift, baron_in_play from game_setup where game_id = $1', [g.gameId]);
+    expect(gs).toEqual({ outsider_shift: 0, baron_in_play: false });
+  });
 });

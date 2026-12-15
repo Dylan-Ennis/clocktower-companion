@@ -75,7 +75,7 @@ One row per player per finished game, already joined. Enough for most win-rate q
 | `red_herring_player_id` | The Fortune Teller's red herring |
 | `drunk_shown_character_id` | The Townsfolk the Drunk thinks they are |
 | `baron_in_play` | True if the Baron was dealt |
-| `outsider_shift` | How many Outsiders the setup actually moved (in Trouble Brewing 2 with the Baron, otherwise 0); empty when unknown (older games of 3–4 players, or games with no shift that fits) |
+| `outsider_shift` | How many Outsiders the setup actually moved (in Trouble Brewing 2 with the Baron, otherwise 0). 0 whenever no character in play can shift the Outsiders, even in a 3–4 player game; empty only when unknown (a game with a shifting character whose counts match none of its shifts, and older 3–4 player games) |
 
 ### `seats.csv`: one row per player per game
 
@@ -155,7 +155,7 @@ caused by `source_player_id`. `source_character_id` is the character whose abili
 
 `player_id` died in `phase` of `cause` (`demon_kill`, `execution`, `slayer_shot`,
 `starpass_self_kill`, `virgin_trigger`, `other`, or for more scripts `ability`); `caused_by_player_id` where known.
-`source_character_id` is the character whose ability killed them (`imp`, `slayer`, `virgin`; filled in for older games too). It is empty for an execution or `other`, and for a Demon kill saved by day when there was not exactly one living Demon. `step_action_id` is the confirmed night step that wrote the row.
+`source_character_id` is the character whose ability killed them (`imp`, `slayer`, `virgin`; filled in for older games too). It is empty for an execution or `other`, and for a Demon kill saved by day when there was not exactly one living Demon (older rows were all filled in as `imp`, so for those it is not empty). `step_action_id` is the confirmed night step that wrote the row.
 
 ### `game_characters.csv`: which characters were in each game's pool
 

@@ -50,7 +50,7 @@ export async function applyResolution(tx: Db, gameId: string, phase: string, ste
   };
 
   await tx.query('update night_actions set outcome = $2, ability_worked = $3 where id = $1',
-    [stepActionId, r.outcome, r.outcome !== 'poisoned_no_effect']);
+    [stepActionId, r.outcome, r.abilityWorked]);
   for (const d of r.deaths) {
     await tx.query(
       `insert into deaths (game_id, phase, player_id, cause, caused_by_player_id, source_character_id, step_action_id)
@@ -59,8 +59,7 @@ export async function applyResolution(tx: Db, gameId: string, phase: string, ste
     await tx.query(
       'update seats set is_alive = false, died_in_phase = $2, death_cause = $3 where id = $1', [d.seatId, phase, d.cause]);
   }
-  // A Demon who kills themself passes the Demon on: that role change is a starpass.
-  const cause = r.deaths.some(d => d.cause === 'starpass_self_kill') ? 'starpass' : 'ability';
+  const cause = r.roleChangeCause;
   for (const c of r.roleChanges) {
     const { rows: [from] } = await tx.query<{ current_character_id: string; current_alignment: string }>(
       'select current_character_id, current_alignment from seats where id = $1 and game_id = $2', [c.seatId, gameId]);
@@ -96,6 +95,17 @@ export async function undoStep(tx: Db, gameId: string, phase: string, stepAction
   const old = hasOldRows(await stepAction(tx, gameId, phase, stepActionId));
   const params = [gameId, phase, stepActionId];
 
+  // The step's deaths go first, so a revived seat's latest death below is never one this step wrote.
+  const { rows: deaths } = await tx.query<{ id: string; player_id: string }>(
+    `select id, player_id from deaths where ${stepRowsWhere(old ? OLD_KILL_DEATHS : null)}`, params);
+  for (const d of deaths) {
+    await tx.query(
+      'update seats set is_alive = true, died_in_phase = null, death_cause = null where game_id = $1 and player_id = $2',
+      [gameId, d.player_id]);
+    await tx.query('delete from deaths where id = $1', [d.id]);
+  }
+  const diedInStep = new Set(deaths.map(d => d.player_id));
+
   const { rows: revived } = await tx.query<{ id: string; player_id: string }>(
     `select id, player_id from revivals where ${stepRowsWhere(null)}`, params);
   for (const v of revived) {
@@ -104,6 +114,8 @@ export async function undoStep(tx: Db, gameId: string, phase: string, stepAction
     const { rows: [death] } = await tx.query<{ phase: string; cause: string }>(
       `select phase, cause::text as cause from deaths where game_id = $1 and player_id = $2
        order by substring(phase from 2)::int desc, (phase like 'D%') desc limit 1`, [gameId, v.player_id]);
+    // Killed in this step and no death before it: they were alive before the step.
+    if (!death && diedInStep.has(v.player_id)) continue;
     await tx.query(
       'update seats set is_alive = false, died_in_phase = $3, death_cause = $4 where game_id = $1 and player_id = $2',
       [gameId, v.player_id, death?.phase ?? null, death?.cause ?? null]);
@@ -118,15 +130,6 @@ export async function undoStep(tx: Db, gameId: string, phase: string, stepAction
       'update seats set current_character_id = $3, current_alignment = $4 where game_id = $1 and player_id = $2',
       [gameId, c.player_id, c.from_character_id, c.from_alignment]);
     await tx.query('delete from role_changes where id = $1', [c.id]);
-  }
-
-  const { rows: deaths } = await tx.query<{ id: string; player_id: string }>(
-    `select id, player_id from deaths where ${stepRowsWhere(old ? OLD_KILL_DEATHS : null)}`, params);
-  for (const d of deaths) {
-    await tx.query(
-      'update seats set is_alive = true, died_in_phase = null, death_cause = null where game_id = $1 and player_id = $2',
-      [gameId, d.player_id]);
-    await tx.query('delete from deaths where id = $1', [d.id]);
   }
 
   await tx.query('update night_actions set outcome = null, ability_worked = null where id = $1', [stepActionId]);

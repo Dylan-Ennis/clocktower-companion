@@ -50,7 +50,17 @@ const MODULES: CharacterModule[] = [
   imp,
 ];
 
-const BY_ID = new Map<string, CharacterModule>(MODULES.map((m) => [m.id, m]));
+/** Indexes modules by id; two modules with one id is a mistake, not an override. */
+export function buildModuleIndex(modules: readonly CharacterModule[]): Map<string, CharacterModule> {
+  const index = new Map<string, CharacterModule>();
+  for (const m of modules) {
+    if (index.has(m.id)) throw new Error(`Duplicate ability module "${m.id}"`);
+    index.set(m.id, m);
+  }
+  return index;
+}
+
+const BY_ID = buildModuleIndex(MODULES);
 
 // Injected, not imported: modules may import these helpers, so importing this file there would make a module <-> registry cycle.
 setRegistrationLookup((characterId) => BY_ID.get(characterId)?.registersAs);
@@ -69,4 +79,9 @@ export function moduleFor(characterId: string): CharacterModule {
 
 export function allModules(): CharacterModule[] {
   return [...MODULES];
+}
+
+/** The character's module, or null for an id with none (so an odd id never throws). */
+export function moduleOrNull(characterId: string): CharacterModule | null {
+  return BY_ID.get(characterId) ?? null;
 }

@@ -90,7 +90,7 @@ describe('imp.resolve', () => {
 
   it('an unhealthy Imp kills nobody', () => {
     expect(resolve('empath', [poisoned('imp')])).toEqual({
-      outcome: 'poisoned_no_effect', deaths: [], effects: [], roleChanges: [], revivals: [], choices: [],
+      outcome: 'poisoned_no_effect', deaths: [], effects: [], roleChanges: [], revivals: [], choices: [], abilityWorked: false, roleChangeCause: 'ability',
     });
   });
 

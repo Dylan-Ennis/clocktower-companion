@@ -1,7 +1,7 @@
 import type { Db } from '@/server/db';
 import { getCharacter } from '@/lib/characters';
-import { moduleFor } from '@/lib/characters/abilities/registry';
-import type { ActiveEffect, CharacterModule, EffectKind, NightState } from '@/lib/characters/abilities/types';
+import { moduleOrNull } from '@/lib/characters/abilities/registry';
+import type { ActiveEffect, EffectKind, NightState } from '@/lib/characters/abilities/types';
 import { actingCharacterFor, type NightSeat } from '@/lib/rules/nightChecklist';
 import { nightFacts, standingWhenActed, type FactAction, type FactSeat, type NightFacts } from '@/lib/rules/nightFacts';
 import { duskPromptFor } from '@/lib/rules/prompts';
@@ -179,29 +179,15 @@ export function actsAfterDemon(characterId: string, demonCharacterId: string | n
   return order !== null && demon !== null && order > demon;
 }
 
-/** The character's module, or null for an id with none. */
-function moduleOrNull(characterId: string): CharacterModule | null {
-  try { return moduleFor(characterId); } catch { return null; }
-}
-
 /** Whether this character's module resolves a step the Storyteller confirms (the Demon's kill). */
 export function resolvesStep(characterId: string): boolean {
   return !!moduleOrNull(characterId)?.resolve;
 }
 
-/**
- * Whether the effect this character makes needs a live source (the Poisoner's poison does): asks
- * the character's module what its automatic effect on a seat would be.
- */
+/** Whether the effect this character makes needs a live source (the Poisoner's poison does): its module says. */
 function needsLiveSource(characterId: string, effect: EffectKind): boolean {
-  const auto = moduleOrNull(characterId)?.resolveAuto;
-  if (!auto) return false;
-  const seat = (seatId: string, id: string) => ({
-    seatId, seatNumber: 0, characterId: id, shownCharacterId: null, alignment: getCharacter(id).defaultAlignment, aliveAtDusk: true,
-  });
-  const state: NightState = { night: 0, seats: [seat('source', characterId)], effects: [] };
-  return auto({ seatId: 'source', actingAs: characterId, targetSeatIds: ['target'] }, state)
-    .some(e => e.effect === effect && e.needsLiveSource);
+  const auto = moduleOrNull(characterId)?.autoEffect;
+  return !!auto && auto.effect === effect && auto.needsLiveSource;
 }
 
 /**
@@ -255,6 +241,28 @@ function autoEffects(actions: LoadedAction[], snapshot: SnapshotSeat[]): { effec
     const made = moduleOrNull(a.actingAs)?.resolveAuto?.({ seatId: a.seatId, actingAs: a.actingAs, targetSeatIds: a.targetSeatIds }, state) ?? [];
     return made.map(effect => ({ effect, actionId: a.id }));
   });
+}
+
+/** Where an effect row came from: the seat, character and action (step) that made it. */
+export type EffectSource = { seatId: string | null; characterId: string | null; actionId: string | null };
+
+/**
+ * The source of a poison row at dawn. `by` is the character `nightFacts` says poisoned the seat
+ * ('storyteller' for the Storyteller's own call, which has no source). It is matched against what
+ * each action makes, so every poison names its own source; if nothing matches, the character that
+ * acted still names the poison.
+ */
+export function poisonSource(
+  made: { effect: ActiveEffect; actionId: string }[],
+  actions: Pick<LoadedAction, 'id' | 'seatId' | 'actingAs'>[],
+  seatId: string,
+  by: string,
+): EffectSource | null {
+  if (by === 'storyteller') return null;
+  const m = made.find(x => x.effect.effect === 'poisoned' && x.effect.seatId === seatId && x.effect.sourceCharacterId === by);
+  if (m) return { seatId: m.effect.sourceSeatId, characterId: m.effect.sourceCharacterId, actionId: m.actionId };
+  const a = actions.find(x => x.actingAs === by);
+  return { seatId: a?.seatId ?? null, characterId: by, actionId: a?.id ?? null };
 }
 
 async function startPhase(tx: Db, gameId: string, from: string, to: string): Promise<void> {
@@ -372,25 +380,19 @@ export async function dawn(db: Db, gameId: string): Promise<Rings> {
       );
     }
 
-    // Each effect row names the seat, character and action (step) it came from.
-    type Source = { seatId: string | null; characterId: string | null; actionId: string | null };
     const made = autoEffects(actions, snapshot);
-    const madeOn = (kind: EffectKind, seatId: string, sourceSeatId?: string | null): Source | null => {
-      const m = made.find(x => x.effect.effect === kind && x.effect.seatId === seatId
-        && (sourceSeatId === undefined || x.effect.sourceSeatId === sourceSeatId));
+    const madeOn = (kind: EffectKind, seatId: string): EffectSource | null => {
+      const m = made.find(x => x.effect.effect === kind && x.effect.seatId === seatId);
       return m ? { seatId: m.effect.sourceSeatId, characterId: m.effect.sourceCharacterId, actionId: m.actionId } : null;
     };
-    const effect = (seatId: string, kind: EffectKind, source: Source | null) =>
+    const effect = (seatId: string, kind: EffectKind, source: EffectSource | null) =>
       tx.query(
         `insert into status_effects (game_id, phase, player_id, effect, source_player_id, source_character_id, step_action_id)
          values ($1, $2, $3, $4, $5, $6, $7)`,
         [gameId, phase, playerOf(seatId), kind, playerOf(source?.seatId ?? null), source?.characterId ?? null, source?.actionId ?? null],
       );
     for (const [seatId, by] of Object.entries(facts.poisonedBy)) {
-      const source = by !== 'storyteller'
-        ? (madeOn('poisoned', seatId, facts.poisonerSeatId) ?? { seatId: facts.poisonerSeatId, characterId: null, actionId: null })
-        : null;
-      await effect(seatId, 'poisoned', source);
+      await effect(seatId, 'poisoned', poisonSource(made, actions, seatId, by));
     }
     if (facts.protectedSeatId) await effect(facts.protectedSeatId, 'protected', madeOn('protected', facts.protectedSeatId));
     if (facts.masterSeatId) await effect(facts.masterSeatId, 'master', madeOn('master', facts.masterSeatId));

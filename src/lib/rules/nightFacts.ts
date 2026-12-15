@@ -5,8 +5,8 @@
  */
 import { getCharacter } from '@/lib/characters';
 import { isHealthy } from '@/lib/characters/abilities/health';
-import { moduleFor } from '@/lib/characters/abilities/registry';
-import type { ActiveEffect, CharacterModule, NightState, SeatState } from '@/lib/characters/abilities/types';
+import { moduleOrNull } from '@/lib/characters/abilities/registry';
+import type { ActiveEffect, NightState, SeatState } from '@/lib/characters/abilities/types';
 
 export interface FactSeat {
   seatId: string;
@@ -38,11 +38,6 @@ export interface NightFacts {
   masterSeatId: string | null;
   /** Who poisoned tonight (for status_effects.source), if their ability worked. */
   poisonerSeatId: string | null;
-}
-
-/** The character's module, or null for an id with none (so an odd action never throws). */
-function moduleOrNull(characterId: string): CharacterModule | null {
-  try { return moduleFor(characterId); } catch { return null; }
 }
 
 /**
