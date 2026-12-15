@@ -7,8 +7,12 @@ const realMinions = (ctx: InfoContext) => ctx.seats.filter(s => teamOf(s) === 'm
 
 export const lunatic: CharacterModule = {
   id: 'lunatic',
-  /** The real Demon is told who the Lunatic is, with its own Minion and Demon info. */
+  /** They believe they are a Demon and choose like one, but nothing comes of it. */
+  showsAs: 'demon',
+  neverWorks: true,
+  /** The real Demon is told who the Lunatic is, with its own Minion and Demon info, and each night whom they chose. */
   toldToDemon: true,
+  demonWaitsForMe: true,
   info: {
     atStart: true,
     firstNightOnly: true,

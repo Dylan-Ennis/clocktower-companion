@@ -120,7 +120,7 @@ function walkNight(input: NightInput, beforeIndex: number): { state: NightState;
       for (const r of confirmed.revivals) {
         // What they did before they died has ended. Coming back does not bring it back.
         const wasDead = seats.some(s => s.seatId === r.seatId && !s.alive);
-        if (wasDead) effects = effects.filter(e => !(e.needsLiveSource && e.sourceSeatId === r.seatId));
+        if (wasDead) effects = effects.filter(e => !endedByRevival(e, r.seatId));
         change(r.seatId, { alive: true });
       }
     }
@@ -131,6 +131,14 @@ function walkNight(input: NightInput, beforeIndex: number): { state: NightState;
 /** The character a step's effect comes from: the one it names, or else the step's own. The saved row uses the same rule. */
 export function sourceCharacterOf(e: Pick<ActiveEffect, 'sourceCharacterId'>, actingAs: string): string {
   return e.sourceCharacterId ?? actingAs;
+}
+
+/**
+ * Whether an effect from before this seat came back to life is over: what they did to others ended
+ * when they died, and their own once-per-game ability is theirs to use again (wiki, Professor).
+ */
+export function endedByRevival(e: ActiveEffect, revivedSeatId: string): boolean {
+  return (e.needsLiveSource && e.sourceSeatId === revivedSeatId) || (e.effect === 'used' && e.seatId === revivedSeatId);
 }
 
 const withSourceNeeds = (e: ActiveEffect): ActiveEffect => ({ ...e, ...sourceNeeds(e.sourceCharacterId, e.effect) });

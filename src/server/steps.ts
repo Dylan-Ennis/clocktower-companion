@@ -7,15 +7,17 @@
  */
 import { getCharacter } from '@/lib/characters';
 import { phaseRank } from '@/lib/characters/abilities/effects';
+import { effectCounts } from '@/lib/characters/abilities/health';
 import { moduleOrNull } from '@/lib/characters/abilities/registry';
 import { allowedResults, resolution } from '@/lib/characters/abilities/resolution';
 import { buildNightState, sourceCharacterOf } from '@/lib/characters/abilities/state';
-import type { Resolution, StepResult } from '@/lib/characters/abilities/types';
+import type { ActionInput, NightState, Resolution, StepResult } from '@/lib/characters/abilities/types';
+import { choosesByPrompt } from '@/lib/rules/prompts';
 import type { Db } from '@/server/db';
-import { writeEffect } from '@/server/effects';
+import { stepOrder, writeEffect } from '@/server/effects';
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
-import { loadNight, loadSnapshot, lockNightGame, nightNumber, requireNight, usesKillBox, type LoadedNight, type LoadedStep, type Rings } from '@/server/nightLoad';
+import { loadNight, loadSnapshot, lockNightGame, requireNight, usesKillBox, type LoadedNight, type LoadedStep, type Rings } from '@/server/nightLoad';
 import { writeStepInfo } from '@/server/nightInfo';
 
 /**
@@ -60,13 +62,8 @@ async function settleSeats(tx: Db, gameId: string, playerIds: string[]): Promise
      select r.player_id, r.phase, null, a.character_id_used
      from revivals r left join night_actions a on a.id = r.step_action_id where r.game_id = $1 and r.player_id = any($2::uuid[])`,
     [gameId, playerIds]);
-  const stepOrder = (r: { phase: string; acting: string | null }): number => {
-    if (r.acting === null) return -1;
-    const c = getCharacter(r.acting);
-    return (nightNumber(r.phase) === 1 ? c.firstNightOrder : c.otherNightOrder) ?? Number.MAX_SAFE_INTEGER;
-  };
   rows.sort((a, b) =>
-    phaseRank(a.phase) - phaseRank(b.phase) || stepOrder(a) - stepOrder(b) || Number(a.cause === null) - Number(b.cause === null));
+    phaseRank(a.phase) - phaseRank(b.phase) || stepOrder(a.phase, a.acting) - stepOrder(b.phase, b.acting) || Number(a.cause === null) - Number(b.cause === null));
   for (const playerId of new Set(playerIds)) {
     const last = rows.findLast(r => r.player_id === playerId);
     const death = last && last.cause !== null ? last : null;
@@ -216,19 +213,32 @@ export interface GenericStep {
 }
 
 /**
- * The generic step at this point of the night, or null: a character without one, the kill box, or
- * a player who is still choosing. The one place that asks a module for its suggestion, so a rule
- * that changes a whole step (an exorcised Demon's, say) belongs here.
+ * What the step would do now: the module's answer, with the two rules that hold for every
+ * character. The dead lose their ability at once, whatever they chose while alive. An exorcised
+ * player's choice tonight counts for nothing, but what their ability does without one (a death
+ * left from last night, someone coming back to life) still happens.
+ */
+function suggestionFor(action: ActionInput, state: NightState, resolve: (action: ActionInput, state: NightState) => Resolution): Resolution {
+  const { seatId, actingAs } = action;
+  const acts = moduleOrNull(actingAs)?.actsWhenDead || state.seats.some(s => s.seatId === seatId && s.alive);
+  if (!acts) return resolution('no_action', { abilityWorked: false });
+  const exorcised = state.effects.some(e => e.seatId === seatId && e.effect === 'exorcised' && effectCounts(e, state.effects));
+  if (!exorcised) return resolve(action, state);
+  return { ...resolve({ ...action, targetSeatIds: [], targetCharacterId: null }, state), outcome: 'exorcised', abilityWorked: false };
+}
+
+/**
+ * The generic step at this point of the night, or null: a character without one, the kill box, a
+ * player who is still choosing, or one who acts by choosing but was asked nothing tonight (their
+ * once-per-game ability is spent). The one place that asks a module for its suggestion.
  */
 export function genericStep(night: LoadedNight, index: number): GenericStep | null {
   const step = night.steps[index];
   const resolve = step && !usesKillBox(step.actingAs) ? moduleOrNull(step.actingAs)?.resolve : undefined;
   if (!resolve || step.waiting) return null;
   const { seatId, actingAs, action, confirmed } = step;
-  const state = buildNightState(night, index);
-  // The dead lose their ability at once, whatever they chose while alive.
-  const acts = moduleOrNull(actingAs)?.actsWhenDead || state.seats.some(s => s.seatId === seatId && s.alive);
-  const suggestion = acts ? resolve(action ?? { seatId, actingAs, targetSeatIds: [] }, state) : resolution('no_action', { abilityWorked: false });
+  if (!action && choosesByPrompt(getCharacter(actingAs))) return null;
+  const suggestion = suggestionFor(action ?? { seatId, actingAs, targetSeatIds: [] }, buildNightState(night, index), resolve);
   const prefill = toStepResult(suggestion);
   const key = action?.prefillKey ?? null;
   return {

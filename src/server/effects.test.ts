@@ -34,9 +34,14 @@ describe('loadActiveEffects', () => {
 
   it('gives each row as an effect: seats for players, its end, and only the flags its character sets', async () => {
     await write({ phase: 'N2', on: 'chef', effect: 'drunk', ends: 'D4', by: 'empath', character: 'courtier' });
-    expect(await loadActiveEffects(db, g.gameId, 'N3')).toEqual([{
+    await write({ phase: 'N2', on: 'empath', effect: 'used', by: 'empath', character: 'courtier' });
+    const found = await loadActiveEffects(db, g.gameId, 'N3');
+    expect(found.sort((a, b) => (a.effect < b.effect ? -1 : 1))).toEqual([{
       seatId: g.seatOf('chef').id, effect: 'drunk', sourceSeatId: g.seatOf('empath').id, sourceCharacterId: 'courtier',
-      endsPhase: 'D4', needsLiveSource: false, needsHealthySource: false,
+      endsPhase: 'D4', needsLiveSource: true, needsHealthySource: true,
+    }, {
+      seatId: g.seatOf('empath').id, effect: 'used', sourceSeatId: g.seatOf('empath').id, sourceCharacterId: 'courtier',
+      endsPhase: null, needsLiveSource: false, needsHealthySource: false,
     }]);
   });
 
@@ -90,6 +95,29 @@ describe('an effect whose source died and was revived', () => {
     await write({ phase: 'N4', on: 'chef', effect: 'drunk', ends: 'D4', by: 'empath', character: 'sailor' });
     expect(await kindsIn('D4')).toEqual(['drunk', 'used']);
   });
+
+  it('follows the night order when the effect and the revival come in the same night', async () => {
+    const step = async (c: string, as: string) =>
+      (await db.query<{ id: string }>(`insert into night_actions (game_id, phase, player_id, character_id_used) values ($1, 'N3', $2, $3) returning id`,
+        [g.gameId, g.seatOf(c).playerId, as])).rows[0].id;
+    const drunkBy = async (as: string, who: string) => db.query(
+      `insert into status_effects (game_id, phase, player_id, effect, ends_phase, source_player_id, source_character_id, step_action_id)
+       values ($1, 'N3', $2, 'drunk', 'D3', $3, 'sailor', $4)`, [g.gameId, g.seatOf('chef').playerId, g.seatOf('empath').playerId, await step(who, as)]);
+    await drunkBy('sailor', 'empath'); // before the Shabaloth brought them back: ended with their death
+    await drunkBy('assassin', 'chef'); // after it: theirs again
+    await db.query(`insert into revivals (game_id, phase, player_id, source_character_id, step_action_id) values ($1, 'N3', $2, 'shabaloth', $3)`,
+      [g.gameId, g.seatOf('empath').playerId, await step('imp', 'shabaloth')]);
+    expect(await kindsIn('D3')).toEqual(['drunk']);
+  });
+
+  it('a revived player has their once-per-game ability back (wiki, Professor)', async () => {
+    await write({ phase: 'N2', on: 'empath', effect: 'used', by: 'empath', character: 'courtier' });
+    await write({ phase: 'N2', on: 'chef', effect: 'used', by: 'chef', character: 'fool' });
+    await revive('N3', 'empath');
+    expect((await loadActiveEffects(db, g.gameId, 'D3')).map(e => e.seatId)).toEqual([g.seatOf('chef').id]);
+    await write({ phase: 'N4', on: 'empath', effect: 'used', by: 'empath', character: 'courtier' });
+    expect(await kindsIn('D4')).toEqual(['used', 'used']);
+  });
 });
 
 describe('daySeats', () => {
@@ -97,7 +125,7 @@ describe('daySeats', () => {
 
   it('carries the day’s effects, without the poison of a Poisoner who has died', async () => {
     await write({ phase: 'N2', on: 'chef', effect: 'poisoned', by: 'poisoner', character: 'poisoner' });
-    await write({ phase: 'N1', on: 'empath', effect: 'drunk', ends: 'D2', by: 'chef', character: 'courtier' });
+    await write({ phase: 'N1', on: 'empath', effect: 'drunk', ends: 'D2' });
     expect((await seatOn(2, 'chef')).impaired).toBe(true);
     expect((await seatOn(2, 'empath')).impaired).toBe(true); // drunk
     expect((await seatOn(2, 'chef')).effects.map(e => e.effect)).toEqual(['drunk', 'poisoned']);

@@ -1,13 +1,16 @@
 import type { Db } from '@/server/db';
 import { automaticEffects, buildNightState, drunkAt, judgedAt, standingAt } from '@/lib/characters/abilities/state';
 import type { EffectKind } from '@/lib/characters/abilities/types';
+import { getCharacter } from '@/lib/characters';
+import { moduleFor } from '@/lib/characters/abilities/registry';
 import { actingCharacterFor, type NightSeat } from '@/lib/rules/nightChecklist';
-import { duskPromptFor } from '@/lib/rules/prompts';
-import { writeEffect } from '@/server/effects';
+import { duskPromptFor, type PromptHistory } from '@/lib/rules/prompts';
+import { loadCarriedEffects, writeEffect } from '@/server/effects';
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
 import { autoSendInfoAtDawn, dropInfoForTheDeadAtDawn, recheckInfoAtDawn } from '@/server/nightInfo';
 import { becameDemonToday, loadNight, loadSnapshot, lockNightGame, nightNumber, requireNight, type NightGame, type Rings } from '@/server/nightLoad';
+import { HELD_PROMPT, writePrompt } from '@/server/nightPhone';
 import { hasOutOfDateStep } from '@/server/steps';
 
 // The rest of the server reads these from here.
@@ -27,6 +30,43 @@ async function everyone(tx: Db, game: NightGame): Promise<string[]> {
   const { rows } = await tx.query<{ channel_key: string }>(
     'select channel_key from seats where game_id = $1 order by seat_number', [game.id]);
   return [...rows.map(r => r.channel_key), game.st_channel_key, game.table_channel_key];
+}
+
+/**
+ * What each seat's prompt depends on from before tonight: the choice it made last night, and
+ * whether its once-per-game ability is spent.
+ *
+ * Last night's choice is one the player made on a real prompt as the same character. A night they
+ * were exorcised is passed over, so the night before it counts (the Po keeps what it had earned).
+ */
+async function loadPromptHistory(tx: Db, gameId: string, phase: string): Promise<(seat: NightSeat) => Omit<PromptHistory, 'seats'>> {
+  const { rows: choices } = await tx.query<{
+    seat_id: string; phase: string; acting_character_id: string; t1: string | null; t2: string | null; t3: string | null; target_character_id: string | null;
+  }>(
+    `select np.seat_id, np.phase, np.acting_character_id, t1.id as t1, t2.id as t2, t3.id as t3, a.target_character_id
+     from night_prompts np
+     join seats s on s.id = np.seat_id
+     join night_actions a on a.game_id = np.game_id and a.phase = np.phase and a.player_id = s.player_id and a.character_id_used = np.acting_character_id
+     left join seats t1 on t1.game_id = np.game_id and t1.player_id = a.target_1_id
+     left join seats t2 on t2.game_id = np.game_id and t2.player_id = a.target_2_id
+     left join seats t3 on t3.game_id = np.game_id and t3.player_id = a.target_3_id
+     where np.game_id = $1 and np.kind = 'dusk' and np.record_as = 'night_action' and np.submitted_at is not null`, [gameId]);
+  const { rows: exorcisms } = await tx.query<{ seat_id: string; phase: string }>(
+    `select s.id as seat_id, e.phase from status_effects e join seats s on s.game_id = e.game_id and s.player_id = e.player_id
+     where e.game_id = $1 and e.effect = 'exorcised'`, [gameId]);
+  const carried = await loadCarriedEffects(tx, gameId, phase);
+
+  return seat => {
+    const acting = actingCharacterFor(seat).id;
+    let last = nightNumber(phase) - 1;
+    while (exorcisms.some(e => e.seat_id === seat.seatId && e.phase === `N${last}`)) last--;
+    const made = choices.find(c => c.seat_id === seat.seatId && c.phase === `N${last}` && c.acting_character_id === acting);
+    const targetSeatIds = made ? [made.t1, made.t2, made.t3].filter((t): t is string => t !== null) : [];
+    return {
+      lastNight: made ? { targetSeatIds, characterId: made.target_character_id, choseNobody: targetSeatIds.length === 0 && made.target_character_id === null } : null,
+      used: carried.some(e => e.effect === 'used' && e.seatId === seat.seatId && e.sourceCharacterId === acting),
+    };
+  };
 }
 
 /** The ST's Dusk: every seat gets exactly one prompt, all at once. */
@@ -52,24 +92,25 @@ export async function openNight(db: Db, gameId: string): Promise<Rings> {
 
     const becameDemonTodaySeatId = await becameDemonToday(tx, gameId, night);
 
-    const { rows: seats } = await tx.query<{
+    const { rows } = await tx.query<{
       id: string; current_character_id: string; drunk_shown_character_id: string | null; is_alive: boolean;
     }>(
       'select id, current_character_id, drunk_shown_character_id, is_alive from seats where game_id = $1 order by seat_number',
       [gameId],
     );
-    for (const s of seats) {
-      const seat: NightSeat = {
-        seatId: s.id, characterId: s.current_character_id, drunkShownCharacterId: s.drunk_shown_character_id, aliveAtDusk: s.is_alive,
-      };
-      const prompt = duskPromptFor(seat, night, becameDemonTodaySeatId);
-      await tx.query(
-        `insert into night_prompts (game_id, phase, seat_id, kind, character_id, acting_character_id, alive_at_dusk,
-                                    title, header, choose_count, allow_self, record_as)
-         values ($1, $2, $3, 'dusk', $4, $5, $6, $7, $8, $9, $10, $11)`,
-        [gameId, phase, s.id, s.current_character_id, actingCharacterFor(seat).id, s.is_alive,
-          prompt.title, prompt.header, prompt.count, prompt.allowSelf, prompt.recordAs],
-      );
+    const seats = rows.map((s): NightSeat => ({
+      seatId: s.id, characterId: s.current_character_id, drunkShownCharacterId: s.drunk_shown_character_id, aliveAtDusk: s.is_alive,
+    }));
+    const historyOf = await loadPromptHistory(tx, gameId, phase);
+    const asked = seats.map(seat => ({ seat, prompt: duskPromptFor(seat, night, becameDemonTodaySeatId, { seats, ...historyOf(seat) }) }));
+    // The Demon's prompt stays hidden until this seat (the Lunatic, if they really choose tonight) has chosen.
+    const demonWaitsFor = asked.find(a => a.prompt.recordAs === 'night_action' && moduleFor(a.seat.characterId).demonWaitsForMe)?.seat.seatId ?? null;
+    for (const { seat, prompt } of asked) {
+      const waits = seat.aliveAtDusk && getCharacter(seat.characterId).team === 'demon';
+      await writePrompt(tx, {
+        gameId, phase, seatId: seat.seatId, kind: 'dusk', characterId: seat.characterId, actingCharacterId: actingCharacterFor(seat).id,
+        aliveAtDusk: seat.aliveAtDusk, prompt, waitsForSeatId: waits ? demonWaitsFor : null,
+      });
     }
     await logEvent(tx, { gameId, phase, actor: 'st', type: 'night_opened' });
     return { ring: await everyone(tx, game) };
@@ -113,6 +154,8 @@ export async function dawn(db: Db, gameId: string): Promise<Rings> {
     const phase = requireNight(game);
     const snapshot = await loadSnapshot(tx, gameId, phase);
     if (snapshot.length === 0) throw new AppError('INVALID_STATE', 'Send the night prompts (Dusk) first');
+    const { rows: held } = await tx.query(`select 1 from night_prompts np where np.game_id = $1 and np.phase = $2 and ${HELD_PROMPT} limit 1`, [gameId, phase]);
+    if (held.length) throw new AppError('INVALID_STATE', 'The Demon has not chosen yet: their prompt had to wait for another player');
     const night = await loadNight(tx, gameId, phase, snapshot);
     if (hasOutOfDateStep(night)) throw new AppError('INVALID_STATE', 'Check the steps marked out of date');
     const players = new Map(snapshot.map(s => [s.seatId, s.playerId]));

@@ -1,5 +1,6 @@
+import { getCharacter } from '@/lib/characters';
 import { effectActiveIn, phaseRank } from '@/lib/characters/abilities/effects';
-import { sourceNeeds } from '@/lib/characters/abilities/state';
+import { endedByRevival, sourceNeeds } from '@/lib/characters/abilities/state';
 import type { ActiveEffect, EffectKind } from '@/lib/characters/abilities/types';
 import type { Db } from '@/server/db';
 
@@ -7,8 +8,8 @@ import type { Db } from '@/server/db';
  * The game's `status_effects` rows that are active in a phase, oldest phase first. Active only
  * means the phase is within the effect's lifetime: the poison of a dead Poisoner is still here,
  * and `liveEffects` and `isHealthy` (health.ts) decide what counts. One thing they can't see from
- * the living is left out here: an effect that ended because its source died, when the source has been revived since. During a night this includes
- * rows that tonight's confirmed steps have already written.
+ * the living is left out here: an effect that a revival since then has ended (`endedByRevival`).
+ * During a night this includes rows that tonight's confirmed steps have already written.
  */
 export async function loadActiveEffects(tx: Db, gameId: string, phase: string): Promise<ActiveEffect[]> {
   return (await activeRows(tx, gameId, phase, phaseRank(phase))).map(r => r.effect);
@@ -34,34 +35,50 @@ export async function writeEffect(tx: Db, e: {
 }
 
 /**
+ * Where in its phase a row was made: the night order of the character whose step wrote it. A row
+ * with no step (made by hand, or by the code before steps) comes before that phase's steps.
+ */
+export function stepOrder(phase: string, actingCharacterId: string | null): number {
+  if (actingCharacterId === null) return -1;
+  const c = getCharacter(actingCharacterId);
+  return (phase === 'N1' ? c.firstNightOrder : c.otherNightOrder) ?? Number.MAX_SAFE_INTEGER;
+}
+
+/**
  * A row saved before sources were recorded has a source player but no source character: its source
  * is the character that player had at that night's dusk. Revivals count through phase rank
- * `revivedBy`: the state builder handles tonight's own.
+ * `revivedBy` (the state builder handles tonight's own), and only for effects made before them.
  */
 async function activeRows(tx: Db, gameId: string, phase: string, revivedBy: number): Promise<{ phase: string; effect: ActiveEffect }[]> {
   const { rows } = await tx.query<{
     phase: string; effect: EffectKind; ends_phase: string | null; seat_id: string; source_seat_id: string | null; source_character_id: string | null;
-    source_revived_in: string[];
+    acting: string | null; revivals: { phase: string; seat_id: string; acting: string | null }[];
   }>(
     `select e.phase, e.effect::text as effect, e.ends_phase, s.id as seat_id, src.id as source_seat_id,
-            coalesce(e.source_character_id, np.character_id) as source_character_id,
-            array(select r.phase::text from revivals r where r.game_id = e.game_id and r.player_id = e.source_player_id) as source_revived_in
+            coalesce(e.source_character_id, np.character_id) as source_character_id, a.character_id_used as acting,
+            (select coalesce(json_agg(json_build_object('phase', r.phase, 'seat_id', rs.id, 'acting', ra.character_id_used)), '[]'::json)
+             from revivals r join seats rs on rs.game_id = r.game_id and rs.player_id = r.player_id
+             left join night_actions ra on ra.id = r.step_action_id
+             where r.game_id = e.game_id and r.player_id in (e.player_id, e.source_player_id)) as revivals
      from status_effects e
+     left join night_actions a on a.id = e.step_action_id
      join seats s on s.game_id = e.game_id and s.player_id = e.player_id
      left join seats src on src.game_id = e.game_id and src.player_id = e.source_player_id
      left join night_prompts np on np.game_id = e.game_id and np.phase = e.phase and np.seat_id = src.id and np.kind = 'dusk'
      where e.game_id = $1
      order by substring(e.phase from 2)::int, e.phase like 'D%', e.id`,
     [gameId]);
+  const madeBefore = (made: { phase: string; acting: string | null }, revival: { phase: string; acting: string | null }) =>
+    (phaseRank(made.phase) - phaseRank(revival.phase) || stepOrder(made.phase, made.acting) - stepOrder(revival.phase, revival.acting)) <= 0;
   return rows
     .filter(r => effectActiveIn({ phase: r.phase, effect: r.effect, endsPhase: r.ends_phase }, phase))
-    .filter(r => !(sourceNeeds(r.source_character_id, r.effect).needsLiveSource
-      && r.source_revived_in.some(p => phaseRank(p) >= phaseRank(r.phase) && phaseRank(p) <= revivedBy)))
     .map(r => ({
-      phase: r.phase,
+      row: r,
       effect: {
         seatId: r.seat_id, effect: r.effect, sourceSeatId: r.source_seat_id, sourceCharacterId: r.source_character_id,
         endsPhase: r.ends_phase, ...sourceNeeds(r.source_character_id, r.effect),
       },
-    }));
+    }))
+    .filter(({ row, effect }) => !row.revivals.some(v => phaseRank(v.phase) <= revivedBy && madeBefore(row, v) && endedByRevival(effect, v.seat_id)))
+    .map(({ row, effect }) => ({ phase: row.phase, effect }));
 }

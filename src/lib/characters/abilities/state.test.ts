@@ -312,6 +312,13 @@ describe('buildNightState', () => {
     expect(at(build(steps, 1, { seats: dead }), 'gambler')).toMatchObject({ alive: true, aliveAtDusk: false });
   });
 
+  it('a revived player has their once-per-game ability back; nobody else does', () => {
+    const dead = seats.map(s => (s.seatId === 'gambler' ? { ...s, aliveAtDusk: false, alive: false } : s));
+    const carried = [effect('gambler', 'used', 'gambler'), effect('imp', 'used', 'imp')];
+    const steps = [confirmed('professor', { revivals: [{ seatId: 'gambler' }] })];
+    expect(build(steps, 1, { seats: dead, carried }).effects.map(e => e.seatId)).toEqual(['imp']);
+  });
+
   it('never changes what it was given', () => {
     const input = {
       night: 2, seats, carried: [effect('imp', 'used', 'imp')], overrides: { sailor: true },

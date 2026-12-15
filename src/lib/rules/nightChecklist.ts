@@ -32,10 +32,10 @@ export type ChecklistStep =
       hints: string[];
     };
 
-/** Whether this seat's character believes they are another one (the Drunk). */
+/** Whether this seat's character believes they are another one (the Drunk, the Lunatic). */
 const showsAnother = (seat: NightSeat) => moduleFor(seat.characterId).showsAs !== undefined;
 
-/** The character whose ability a seat uses at night (the Drunk uses their shown Townsfolk). */
+/** The character whose ability a seat uses at night (the Drunk uses their shown Townsfolk, the Lunatic their shown Demon). */
 export function actingCharacterFor(seat: NightSeat): Character {
   if (showsAnother(seat)) {
     if (!seat.drunkShownCharacterId) throw new Error(`${getCharacter(seat.characterId).name} seat ${seat.seatId} needs a shown character`);
@@ -45,7 +45,7 @@ export function actingCharacterFor(seat: NightSeat): Character {
 }
 
 /** The seat as the character modules read it (seat order stands in for the seat number; alignment is the character's own). */
-const asSeat = (seat: NightSeat, index: number): SeatState => ({
+export const asSeat = (seat: NightSeat, index: number): SeatState => ({
   seatId: seat.seatId, seatNumber: index + 1, characterId: seat.characterId, shownCharacterId: seat.drunkShownCharacterId,
   alignment: getCharacter(seat.characterId).defaultAlignment, aliveAtDusk: seat.aliveAtDusk, alive: seat.aliveAtDusk,
 });
@@ -89,6 +89,11 @@ export function buildNightChecklist(ctx: NightContext): ChecklistStep[] {
       for (const c of takesOver) if (c.id !== acting.id && wakes(c, wake)) entries.push({ order: orderOf(c)!, step: characterStep(seat, c) });
     }
     if (wakes(acting, wake)) entries.push({ order: orderOf(acting)!, step: characterStep(seat, acting) });
+    // Told something at Start (the Lunatic): on the first night they have a row even if the Demon they think they are does nothing then.
+    else if (firstNight && moduleFor(seat.characterId).info?.atStart) {
+      const own = getCharacter(seat.characterId);
+      if (orderOf(own) !== null) entries.push({ order: orderOf(own)!, step: characterStep(seat, acting) });
+    }
   });
 
   // Array.prototype.sort is stable, so equal orders keep seat order.

@@ -7,6 +7,8 @@ const outsidersInPlay = (ctx: InfoContext) => ctx.seats.filter(s => teamOf(s) ==
 
 export const godfather: CharacterModule = {
   id: 'godfather',
+  /** On the first night he only learns the Outsiders. */
+  prompt: (base, { night }) => (night === 1 ? null : base),
   info: {
     firstNightOnly: true,
     /** First night: the real Outsiders in play, in seat order (the Drunk shows as the Drunk). Empty when there are none. */

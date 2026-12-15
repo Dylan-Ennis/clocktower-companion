@@ -67,8 +67,8 @@ export async function loadInfoGrimoire(tx: Db, gameId: string, phase: string, lo
   }>('select red_herring_player_id, demon_bluff_1, demon_bluff_2, demon_bluff_3 from game_setup where game_id = $1', [gameId]);
 
   // Each seat's own choice tonight, under the character they act as.
-  const { rows: choices } = await tx.query<{ seat_id: string; target_1_id: string | null; target_2_id: string | null }>(
-    `select np.seat_id, a.target_1_id, a.target_2_id
+  const { rows: choices } = await tx.query<{ seat_id: string; target_1_id: string | null; target_2_id: string | null; target_3_id: string | null }>(
+    `select np.seat_id, a.target_1_id, a.target_2_id, a.target_3_id
      from night_prompts np
      join seats s on s.id = np.seat_id
      join night_actions a on a.game_id = np.game_id and a.phase = np.phase and a.player_id = s.player_id
@@ -79,7 +79,7 @@ export async function loadInfoGrimoire(tx: Db, gameId: string, phase: string, lo
   const picksOf = new Map<string, string[]>();
   for (const c of choices) {
     if (picksOf.has(c.seat_id)) continue;
-    picksOf.set(c.seat_id, [c.target_1_id, c.target_2_id].filter((t): t is string => !!t).map(t => seatOfPlayer.get(t) ?? t));
+    picksOf.set(c.seat_id, [c.target_1_id, c.target_2_id, c.target_3_id].filter((t): t is string => !!t).map(t => seatOfPlayer.get(t) ?? t));
   }
 
   const night = nightNumber(phase);
@@ -131,7 +131,8 @@ export async function loadInfoGrimoire(tx: Db, gameId: string, phase: string, lo
     return wokenSeats(tonight.steps.slice(0, upTo).flatMap((s, i) => {
       if (s.seatId === '') return [];
       if (triggeredSeats.has(s.seatId)) return [{ seatId: s.seatId, woke: true }];
-      const kind = infoKindFor(s.actingAs) ?? startInfoKindFor(s.actingAs);
+      // Info told at Start belongs to who they really are (the Lunatic acts as a Demon).
+      const kind = infoKindFor(s.actingAs) ?? startInfoKindFor(tonight.seats.find(x => x.seatId === s.seatId)?.characterId ?? s.actingAs);
       // Their own info counts only when there is some tonight (the Grandmother gets none after the first night).
       const ownInfo = !!kind && !answersOnTrigger(kind)
         && suggestInfo(kind, { ...shared, receiverSeatId: s.seatId, picks: picksOf.get(s.seatId) ?? [], wokeTonightSeatIds: [] }) !== null;
@@ -220,7 +221,8 @@ export async function writeStepInfo(
     if (!receiver) throw new AppError('NOT_FOUND', 'Seat not found');
     const ctx = contextFor(seatId);
     await writeInfo(tx, {
-      gameId, phase, playerId: receiver.playerId, infoType: draft.type, text: renderInfo(sourceCharacterId, draft, ctx),
+      gameId, phase, playerId: receiver.playerId, infoType: draft.type,
+      text: moduleOrNull(sourceCharacterId)?.stepInfoText?.(draft, ctx) ?? renderInfo(sourceCharacterId, draft, ctx),
       truth: checkInfo(sourceCharacterId, draft, ctx).truth, note: null, ...shownIn(draft, snapshot), release: false, stepActionId,
     });
   }

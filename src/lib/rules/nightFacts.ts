@@ -23,6 +23,8 @@ export interface FactAction {
   seatId: string;
   actingAs: string;
   targetSeatIds: string[];
+  /** The character they named, for those who name one. */
+  targetCharacterId?: string | null;
 }
 
 export interface NightFacts {

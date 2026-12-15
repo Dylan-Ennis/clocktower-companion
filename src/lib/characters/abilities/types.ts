@@ -1,5 +1,6 @@
 import type { Alignment, Team } from '@/lib/characters';
 import type { InfoContext, InfoDraft } from '@/lib/rules/info';
+import type { PlayerPrompt } from '@/lib/rules/prompts';
 
 export type EffectKind = 'poisoned' | 'drunk' | 'protected' | 'safe' | 'master' | 'red_herring'
   | 'appears_dead' | 'grandchild' | 'used' | 'exorcised';
@@ -30,7 +31,13 @@ export interface NightState {
   /** This game and night (game id and phase), to seed a "random" suggestion: add the seat id and pass it to `seededPick`. */
   seed?: string;
 }
-export interface ActionInput { seatId: string; actingAs: string; targetSeatIds: string[] }
+export interface ActionInput {
+  seatId: string; actingAs: string;
+  /** Empty when the player chose nobody. */
+  targetSeatIds: string[];
+  /** The character the player named, for those who name one (the Gambler, the Courtier). */
+  targetCharacterId?: string | null;
+}
 
 export interface PlannedDeath {
   seatId: string; cause: DeathCause; sourceCharacterId: string; sourceSeatId: string | null;
@@ -88,6 +95,20 @@ export interface Resolution {
 
 export interface WakeContext { night: number; seat: SeatState; executedToday: boolean; becameDemonTodaySeatId: string | null }
 
+/** What a character's phone prompt may depend on, at dusk. */
+export interface PromptContext {
+  night: number;
+  seat: SeatState;
+  /**
+   * What the seat chose last night as this character. Null when they made no real choice then
+   * (the first night for most, or a prompt they never answered). A night the seat was exorcised
+   * is skipped: the night before it stands in for it.
+   */
+  lastNight: { targetSeatIds: string[]; characterId: string | null; choseNobody: boolean } | null;
+  /** Their once-per-game ability is spent. */
+  used: boolean;
+}
+
 export interface InfoHooks {
   /** Given at Start with the role card, like the Demon's own info, not at night (the Lunatic's fake Demon info). */
   atStart?: true;
@@ -109,12 +130,16 @@ export interface InfoHooks {
 export interface CharacterModule {
   id: string;
   outsiderShifts?: readonly number[];   // Baron [2]; default [0]
-  showsAs?: Team;                        // Drunk: 'townsfolk'
+  showsAs?: Team;                        // Drunk: 'townsfolk'; Lunatic: 'demon'
   needsRedHerring?: boolean;             // Fortune Teller
-  neverWorks?: boolean;                  // Drunk
+  neverWorks?: boolean;                  // Drunk, Lunatic
   /** The real Demon is told who holds this character, with its own Demon info (the Lunatic). */
   toldToDemon?: true;
   registersAs?: { teams: Team[]; alignment?: Alignment }; // Spy, Recluse
+  /** The real Demon's prompt stays hidden until this player has chosen, then says whom they chose (the Lunatic). */
+  demonWaitsForMe?: true;
+  /** The phone's question tonight: `base` (from the character's data) as it is or changed, or null for the decoy. */
+  prompt?(base: PlayerPrompt, ctx: PromptContext): PlayerPrompt | null;
   wakes?(ctx: WakeContext): boolean;     // default: has a night order for ctx.night
   resolveAuto?(action: ActionInput, state: NightState): ActiveEffect[]; // Poisoner, Monk, Butler
   /** The effect `resolveAuto` makes, and whether it needs a live source; declared with `resolveAuto`. */
@@ -130,6 +155,8 @@ export interface CharacterModule {
   effectTraits?: Partial<Record<EffectKind, { needsLiveSource?: boolean; needsHealthySource?: boolean }>>;
   /** The suggested result of this character's night step, which the Storyteller confirms. `state` is the night just before it. */
   resolve?(action: ActionInput, state: NightState): Resolution;
+  /** The sentence someone else reads when this character's step sends them info (default: the plain one for that kind of info). */
+  stepInfoText?(draft: InfoDraft, ctx: InfoContext): string;
   /** This character acts because they died (the Moonchild). Everyone else who is dead when their step comes does nothing. */
   actsWhenDead?: true;
   /** 'kill': the Storyteller confirms `resolve` in the kill box (the Imp). Every other `resolve` gets the generic step. */

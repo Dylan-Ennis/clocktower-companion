@@ -12,12 +12,19 @@ import { logEvent } from '@/server/events';
 import {
   loadFacts, loadNight, loadSnapshot, lockNightGame, nightNumber, requireNight, usesKillBox, type LoadedAction, type Rings, type SnapshotSeat,
 } from '@/server/nightLoad';
+import { releaseWaiting, writePrompt } from '@/server/nightPhone';
 import { answersOnTrigger, loadInfoGrimoire, sentInfoFor, type SentInfo } from '@/server/nightInfo';
 import { isUuid } from '@/server/sql';
 import { applyResolution, genericStep, stepResults, undoStep } from '@/server/steps';
 
 export type TriggerState = 'not_triggered' | 'ready' | 'sent' | 'submitted';
-export interface Submission { targetSeatIds: string[]; at: string }
+export interface Submission {
+  /** Empty when they chose nobody. */
+  targetSeatIds: string[];
+  at: string;
+  /** The character they named, if they named one. */
+  characterId?: string;
+}
 export interface ConfirmedKill { outcome: KillOutcome; diedSeatId: string | null; newImpSeatId: string | null }
 
 export interface NightRowCharacter {
@@ -74,6 +81,11 @@ export interface NightView {
   canDawn: boolean;
   /** Dusk prompts only (real and decoy alike). */
   progress: { submitted: number; total: number; waitingOnSeatIds: string[] };
+  /**
+   * Prompts that had to wait for another player's choice (the Demon's, for the Lunatic) and are not
+   * answered yet. Dawn waits for them. `released` false: the phone shows nothing yet.
+   */
+  held: { seatId: string; waitsForSeatId: string; released: boolean }[];
   rows: NightRow[];
 }
 
@@ -81,11 +93,13 @@ export { KILL_OUTCOMES, type KillOutcome, type KillSuggestion };
 
 interface PromptState {
   seat_id: string; kind: 'dusk' | 'triggered'; record_as: string; submitted_at: string | null; closed_at: string | null; preset: RavenPreset | null;
+  waits_for_seat_id: string | null; released_at: string | null;
 }
 
 async function promptStates(db: Db, gameId: string, phase: string): Promise<PromptState[]> {
   const { rows } = await db.query<PromptState>(
-    `select seat_id, kind, record_as, submitted_at::text as submitted_at, closed_at::text as closed_at, preset
+    `select seat_id, kind, record_as, submitted_at::text as submitted_at, closed_at::text as closed_at, preset,
+            waits_for_seat_id, released_at::text as released_at
      from night_prompts where game_id = $1 and phase = $2`,
     [gameId, phase],
   );
@@ -115,11 +129,11 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
   const phase = game.current_phase;
   const empty = { submitted: 0, total: 0, waitingOnSeatIds: [] };
   if (!phase.startsWith('N')) {
-    return { phase, isNight: false, promptsOpen: false, canDusk: true, canDawn: false, progress: empty, rows: [] };
+    return { phase, isNight: false, promptsOpen: false, canDusk: true, canDawn: false, progress: empty, held: [], rows: [] };
   }
   const snapshot = await loadSnapshot(db, gameId, phase);
   if (snapshot.length === 0) {
-    return { phase, isNight: true, promptsOpen: false, canDusk: true, canDawn: false, progress: empty, rows: [] };
+    return { phase, isNight: true, promptsOpen: false, canDusk: true, canDawn: false, progress: empty, held: [], rows: [] };
   }
 
   const night = nightNumber(phase);
@@ -134,7 +148,8 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
   const impAction = killActionOf(actions);
   const confirmed = await confirmedKill(db, gameId, phase, impAction, snapshot);
 
-  const asSubmission = (a: LoadedAction | undefined): Submission | null => (a ? { targetSeatIds: a.targetSeatIds, at: a.submittedAt } : null);
+  const asSubmission = (a: LoadedAction | undefined): Submission | null => (a
+    ? { targetSeatIds: a.targetSeatIds, at: a.submittedAt, ...(a.targetCharacterId ? { characterId: a.targetCharacterId } : {}) } : null);
   const sentInfo = await sentInfoFor(db, gameId, phase);
   /** Minion and Demon team info is the team's own: the Lunatic's fake Demon info is the same kind of row, but theirs. */
   const onTeam = (seatId: string) => {
@@ -172,7 +187,8 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
       return { kind: 'special', step: step.kind, sent: teamSent.some(i => i.infoType === step.kind) };
     }
     const infoKind = infoKindFor(step.actingAs);
-    const startInfoKind = startInfoKindFor(step.actingAs);
+    // What was told at Start belongs to who they really are (the Lunatic acts as a Demon).
+    const startInfoKind = night === 1 ? startInfoKindFor(step.characterId) : null;
     const dusk = prompts.find(p => p.seat_id === step.seatId && p.kind === 'dusk');
     const realPrompt = dusk?.record_as === 'night_action';
     const own = actions.find(a => a.seatId === step.seatId && a.kind === 'dusk');
@@ -229,17 +245,20 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
   }));
 
   const duskPrompts = snapshot.map(s => prompts.find(p => p.seat_id === s.seatId && p.kind === 'dusk'));
+  const held = prompts.flatMap(p => (p.waits_for_seat_id && !p.submitted_at
+    ? [{ seatId: p.seat_id, waitsForSeatId: p.waits_for_seat_id, released: p.released_at !== null }] : []));
   return {
     phase,
     isNight: true,
     promptsOpen: true,
     canDusk: false,
-    canDawn: true,
+    canDawn: held.length === 0,
     progress: {
       submitted: duskPrompts.filter(p => p?.submitted_at).length,
       total: snapshot.length,
       waitingOnSeatIds: snapshot.filter((_, i) => !duskPrompts[i]?.submitted_at).map(s => s.seatId),
     },
+    held,
     rows,
   };
 }
@@ -304,6 +323,23 @@ export async function reopenPrompt(db: Db, gameId: string, seatId: string, kind:
     await tx.query('update night_prompts set submitted_at = null where id = $1', [p.id]);
     await logEvent(tx, { gameId, phase, actor: 'st', type: 'prompt_reopened', payload: { seatId, kind } });
     return { ring: [seat.channelKey, game.st_channel_key] };
+  });
+}
+
+/**
+ * The ST lets a waiting prompt through by hand, when the player it waits for won't choose in time.
+ * `seatId` is the player whose prompt waits (the Demon). One that is already through stays as it is.
+ */
+export async function releasePrompt(db: Db, gameId: string, seatId: string): Promise<Rings> {
+  return db.transaction(async tx => {
+    const game = await lockNightGame(tx, gameId);
+    const phase = requireNight(game);
+    const snapshot = await loadSnapshot(tx, gameId, phase);
+    seatIn(snapshot, seatId);
+    const waiting = (await promptStates(tx, gameId, phase)).find(p => p.seat_id === seatId && p.waits_for_seat_id !== null);
+    if (!waiting) throw new AppError('INVALID_STATE', 'This prompt is not waiting for anyone');
+    const released = await releaseWaiting(tx, gameId, phase, seatIn(snapshot, waiting.waits_for_seat_id!), 'has not chosen', 'st');
+    return { ring: released.length ? [...released, game.st_channel_key] : [] };
   });
 }
 
@@ -399,12 +435,9 @@ export async function sendTrigger(db: Db, gameId: string, seatId: string): Promi
       `select 1 from night_prompts where game_id = $1 and phase = $2 and seat_id = $3 and kind = 'triggered'`, [gameId, phase, seatId]);
     if (sent.length) throw new AppError('INVALID_STATE', 'Already sent');
     const prompt = triggeredPromptFor(acting.id);
-    await tx.query(
-      `insert into night_prompts (game_id, phase, seat_id, kind, character_id, acting_character_id, alive_at_dusk,
-                                  title, header, choose_count, allow_self, record_as)
-       values ($1, $2, $3, 'triggered', $4, $5, true, $6, $7, $8, $9, $10)`,
-      [gameId, phase, seatId, seat.characterId, acting.id, prompt.title, prompt.header, prompt.count, prompt.allowSelf, prompt.recordAs],
-    );
+    await writePrompt(tx, {
+      gameId, phase, seatId, kind: 'triggered', characterId: seat.characterId, actingCharacterId: acting.id, aliveAtDusk: true, prompt,
+    });
     await logEvent(tx, { gameId, phase, actor: 'st', type: 'trigger_sent', payload: { seatId } });
     return { ring: [seat.channelKey, game.st_channel_key] };
   });

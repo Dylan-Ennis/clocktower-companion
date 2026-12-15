@@ -8,7 +8,7 @@ import { flushSaves } from '@/lib/client/saveQueue';
 import { InfoBox } from './InfoBox';
 import { RavenPreset } from './RavenPreset';
 import { StepBox } from './StepBox';
-import type { KillOutcome, KillSuggestion, NightRowCharacter, NightView, StView } from './types';
+import type { KillOutcome, KillSuggestion, NightRowCharacter, NightView, StView, Submission } from './types';
 
 type Act = (fn: () => Promise<unknown>) => Promise<void>;
 
@@ -29,6 +29,13 @@ const STEP_LABEL: Record<string, string> = {
 };
 
 export const phaseName = (phase: string) => `${phase.startsWith('N') ? 'Night' : 'Day'} ${phase.slice(1)}`;
+
+/** What a player chose, in words: "Ann & Bob", "Ann as the Po", "the Po", or "nobody". */
+function chosen(s: Submission, nameOf: (id: string | null) => string, charName: (id: string) => string): string {
+  const players = s.targetSeatIds.map(nameOf).join(' & ');
+  const character = s.characterId ? `the ${charName(s.characterId)}` : '';
+  return players && character ? `${players} as ${character}` : players || character || 'nobody';
+}
 
 /** The live night: phase controls, who's still choosing, and the checklist in official order. */
 export function NightPanel({ view, act }: { view: StView; act: Act }) {
@@ -88,6 +95,11 @@ export function NightPanel({ view, act }: { view: StView; act: Act }) {
         </div>
       </div>
 
+      {/* A Demon with nothing on tonight's list has no row to say it in. */}
+      {night.held.filter(h => !night.rows.some(r => r.kind === 'character' && r.seatId === h.seatId)).map(h => (
+        <HeldPrompt key={h.seatId} held={h} view={view} nameOf={nameOf} charName={charName} act={act} post={post} />
+      ))}
+
       {night.rows.length > 0 && (
         <ol className="mt-4 flex flex-col gap-2">
           {night.rows.map((row, i) =>
@@ -120,12 +132,13 @@ function CharacterRow({ row, nameOf, charName, teamOf, post, act, view }: {
 }) {
   const confirm = useConfirm();
   const shown = row.actingAs !== row.characterId ? row.actingAs : null;
+  const held = (view.night as NightView).held.find(h => h.seatId === row.seatId);
   return (
     <li className={`rounded-xl border bg-dusk/50 p-3 ${row.poisonedBy ? 'border-ember/60' : 'border-gold/20'}`}>
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
         <p className="text-lg">
-          <span className={`font-display ${teamStyle[teamOf(row.isDrunk ? 'drunk' : row.actingAs)] ?? ''}`}>
-            {row.isDrunk ? 'Drunk' : charName(row.actingAs)}
+          <span className={`font-display ${teamStyle[teamOf(row.isDrunk ? row.characterId : row.actingAs)] ?? ''}`}>
+            {charName(row.isDrunk ? row.characterId : row.actingAs)}
           </span>
           {row.isDrunk && shown && <span className="text-sm text-mist"> (thinks {charName(shown)})</span>}
           <span className="text-mist"> · {nameOf(row.seatId)}</span>
@@ -142,7 +155,7 @@ function CharacterRow({ row, nameOf, charName, teamOf, post, act, view }: {
           <span className="text-mist">Nothing to choose tonight</span>
         ) : row.submission ? (
           <>
-            <span>Chose <span className="font-display text-gold">{row.submission.targetSeatIds.map(nameOf).join(' & ')}</span></span>
+            <span>Chose <span className="font-display text-gold">{chosen(row.submission, nameOf, charName)}</span></span>
             {!row.kill?.locked && (
               <button className="min-h-12 text-sm text-mist underline-offset-4 hover:text-parchment hover:underline"
                 onClick={async () => {
@@ -154,9 +167,10 @@ function CharacterRow({ row, nameOf, charName, teamOf, post, act, view }: {
             )}
           </>
         ) : (
-          <span className="text-mist">Waiting for their choice…</span>
+          !held && <span className="text-mist">Waiting for their choice…</span>
         )}
       </div>
+      {held && <HeldPrompt held={held} view={view} nameOf={nameOf} charName={charName} act={act} post={post} />}
 
       {row.kill && <KillBox row={row} nameOf={nameOf} view={view} act={act} post={post} />}
       {row.step && <StepBox row={row} actor={charName(row.actingAs)} names={{ nameOf, charName, night: (view.night as NightView).phase }} act={act} post={post} />}
@@ -170,6 +184,28 @@ function CharacterRow({ row, nameOf, charName, teamOf, post, act, view }: {
       {row.trigger && !row.raven?.answer && <TriggerBox row={row} nameOf={nameOf} act={act} post={post} />}
       {row.raven && <RavenPreset row={row} view={view} act={act} post={post} />}
     </li>
+  );
+}
+
+/** A prompt that had to wait for another player (the Demon's, for the Lunatic): what it waits for, and the way to let it through. */
+function HeldPrompt({ held, view, nameOf, charName, act, post }: {
+  held: NightView['held'][number]; view: StView; nameOf: (id: string | null) => string; charName: (id: string) => string; act: Act;
+  post: (path: string, body?: unknown) => Promise<unknown>;
+}) {
+  if (held.released) {
+    return <p className="mt-2 text-mist">Waiting for {nameOf(held.seatId)} to choose. Dawn has to wait for this one.</p>;
+  }
+  const first = view.seats.find(s => s.id === held.waitsForSeatId);
+  return (
+    <div className="mt-2 rounded-lg border border-ember/60 bg-ember/10 p-3">
+      <p>
+        {nameOf(held.seatId)}’s prompt is hidden until {nameOf(held.waitsForSeatId)} (the {charName(first?.currentCharacterId ?? '')}) has chosen.
+        Dawn has to wait too.
+      </p>
+      <Button className="mt-2" block={false} variant="ghost" onClick={() => act(() => post('release', { seatId: held.seatId }))}>
+        Release the Demon’s prompt
+      </Button>
+    </div>
   );
 }
 

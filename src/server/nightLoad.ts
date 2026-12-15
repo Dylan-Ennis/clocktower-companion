@@ -106,10 +106,10 @@ export async function loadFacts(
 ): Promise<{ facts: NightFacts; actions: LoadedAction[]; overrides: Record<string, boolean | null> }> {
   const seatOfPlayer = new Map(snapshot.map(s => [s.playerId, s.seatId]));
   const { rows } = await tx.query<{
-    id: string; player_id: string; character_id_used: string; target_1_id: string | null; target_2_id: string | null;
-    submitted_at: string; outcome: string | null; ability_worked: boolean | null; blocked_by_character_id: string | null; prefill_key: string | null;
+    id: string; player_id: string; character_id_used: string; target_1_id: string | null; target_2_id: string | null; target_3_id: string | null;
+    target_character_id: string | null; submitted_at: string; outcome: string | null; ability_worked: boolean | null; blocked_by_character_id: string | null; prefill_key: string | null;
   }>(
-    `select id, player_id, character_id_used, target_1_id, target_2_id, submitted_at::text as submitted_at, outcome::text as outcome,
+    `select id, player_id, character_id_used, target_1_id, target_2_id, target_3_id, target_character_id, submitted_at::text as submitted_at, outcome::text as outcome,
             ability_worked, blocked_by_character_id, prefill_key
      from night_actions where game_id = $1 and phase = $2 order by submitted_at`,
     [gameId, phase],
@@ -117,12 +117,13 @@ export async function loadFacts(
   const actions: LoadedAction[] = rows.flatMap(r => {
     const seatId = seatOfPlayer.get(r.player_id);
     if (!seatId) return [];
-    const targets = [r.target_1_id, r.target_2_id].filter((t): t is string => t !== null).map(t => seatOfPlayer.get(t) ?? t);
+    const targets = [r.target_1_id, r.target_2_id, r.target_3_id].filter((t): t is string => t !== null).map(t => seatOfPlayer.get(t) ?? t);
     return [{
       id: r.id,
       seatId,
       actingAs: r.character_id_used,
       targetSeatIds: targets,
+      targetCharacterId: r.target_character_id,
       kind: getCharacter(r.character_id_used).wake === 'triggered' ? 'triggered' : 'dusk',
       submittedAt: r.submitted_at,
       outcome: r.outcome,
@@ -218,7 +219,7 @@ export async function loadNight(tx: Db, gameId: string, phase: string, snapshot:
       waiting: !action && !!snapshot.find(s => s.seatId === step.seatId)?.realPrompt,
     }];
   });
-  if (saved.byHand) addDeathsByHand(steps, saved.byHand, demonInPlay(snapshot));
+  if (saved.byHand) addDeathsByHand(steps, saved.byHand, snapshot);
   return {
     night, overrides, checklist, actions, facts, steps,
     seed: `${gameId}:${phase}`,
@@ -238,9 +239,11 @@ export async function loadNight(tx: Db, gameId: string, phase: string, snapshot:
  * step (the first one, in most scripts) that is before the first character who acts after the
  * Demon on other nights.
  */
-function addDeathsByHand(steps: LoadedStep[], confirmed: Resolution, demon: string | null): void {
-  const demonAt = steps.findLastIndex(s => getCharacter(s.actingAs).team === 'demon');
-  const laterAt = steps.findIndex(s => actsAfterDemon(s.actingAs, demon));
+function addDeathsByHand(steps: LoadedStep[], confirmed: Resolution, snapshot: SnapshotSeat[]): void {
+  // A Lunatic acts as a Demon too: only the real one's step counts.
+  const isDemon = (characterId: string | undefined) => !!characterId && getCharacter(characterId).team === 'demon';
+  const demonAt = steps.findLastIndex(s => isDemon(s.actingAs) && isDemon(snapshot.find(x => x.seatId === s.seatId)?.characterId));
+  const laterAt = steps.findIndex(s => actsAfterDemon(s.actingAs, demonInPlay(snapshot)));
   const at = demonAt >= 0 ? demonAt + 1 : laterAt >= 0 ? laterAt : steps.length;
   // It belongs to no seat and no character, so looking up a seat's step never finds it.
   steps.splice(at, 0, { seatId: '', actingAs: '', order: steps[at - 1]?.order ?? 0, action: null, confirmed, waiting: false });

@@ -5,6 +5,8 @@ import type { CharacterModule } from '../types';
 
 export const devilsadvocate: CharacterModule = {
   id: 'devilsadvocate',
+  /** Never the same player two nights running. */
+  prompt: (base, { lastNight }) => ({ ...base, notSeatIds: lastNight?.targetSeatIds ?? [] }),
   effectTraits: { protected: { needsLiveSource: true, needsHealthySource: true } },
   blocksDeath: (effect, death) => effect.effect === 'protected' && death.cause === 'execution',
   /** The chosen player survives if they are executed the next day. */

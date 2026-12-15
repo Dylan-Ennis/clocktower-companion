@@ -161,12 +161,12 @@ export function PlayerPhone() {
     }
   }
 
-  async function submit(targetSeatIds: string[]) {
+  async function submit(targetSeatIds: string[], characterId: string | null) {
     if (!prompt) return;
     setBusy(true);
     setError('');
     try {
-      await api(`/api/games/${gameId}/prompt`, { method: 'POST', body: { promptId: prompt.promptId, targetSeatIds } });
+      await api(`/api/games/${gameId}/prompt`, { method: 'POST', body: { promptId: prompt.promptId, targetSeatIds, ...(characterId === null ? {} : { characterId }) } });
       setPrompt(null);
       await refresh();
     } catch (err) {

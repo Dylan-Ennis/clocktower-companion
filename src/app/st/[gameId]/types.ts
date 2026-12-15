@@ -5,7 +5,7 @@ import type { NightView } from '@/server/nightSt';
 export type { DayView, NominationView } from '@/server/day';
 
 export type { EffectKind, StepChoice, StepResult } from '@/lib/characters/abilities/types';
-export type { KillOutcome, KillSuggestion, NightRow, NightRowCharacter, NightView, TriggerState } from '@/server/nightSt';
+export type { KillOutcome, KillSuggestion, NightRow, NightRowCharacter, NightView, Submission, TriggerState } from '@/server/nightSt';
 
 export interface StSeat {
   id: string;

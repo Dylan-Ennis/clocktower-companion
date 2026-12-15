@@ -42,6 +42,7 @@ function sentences(r: StepResult, actor: string, { nameOf, charName, night }: Na
   ];
   // A poisoned or drunk player may still use up an ability, so there can be more to say.
   if (r.outcome === 'poisoned_no_effect') said.unshift(`The ${actor} is poisoned or drunk: ${said.length ? 'the ability fails' : 'nothing happens'}.`);
+  if (r.outcome === 'exorcised') said.unshift(`The ${actor} was exorcised: tonight’s choice does nothing.`);
   return said.length ? said : ['Nothing happens.'];
 }
 

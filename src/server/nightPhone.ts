@@ -1,9 +1,11 @@
 import type { Db } from '@/server/db';
 import { AppError } from '@/server/errors';
-import { logEvent } from '@/server/events';
+import { logEvent, type EventActor } from '@/server/events';
 import type { SeatRow } from '@/server/games';
+import { charactersForScript, getCharacter, type PromptTargets } from '@/lib/characters';
 import { infoKindFor } from '@/lib/rules/info';
-import { loadSnapshot, lockNightGame, type Rings } from '@/server/night';
+import { mayChoose, type PlayerPrompt } from '@/lib/rules/prompts';
+import { loadSnapshot, lockNightGame, type Rings, type SnapshotSeat } from '@/server/nightLoad';
 import { answerRavenkeeper, answersOnTrigger } from '@/server/nightInfo';
 import { isUuid } from '@/server/sql';
 
@@ -15,9 +17,20 @@ export interface PromptView {
   promptId: string;
   title: string;
   header: string | null;
-  count: 1 | 2;
+  /** How many players to choose, unless the answer is "nobody". */
+  count: 0 | 1 | 2 | 3;
+  /** "Nobody" is an answer too. */
+  optional: boolean;
+  /** The player also names one of `characters`. */
+  chooseCharacter: boolean;
+  /** Who may be chosen, by who was alive at dusk. */
+  targets: PromptTargets;
+  /** Players who can't be chosen tonight. */
+  notSeatIds: string[];
   allowSelf: boolean;
   players: { seatId: string; displayName: string; seatNumber: number; alive: boolean; isYou: boolean }[];
+  /** The whole script, the same for everyone. Only when a character is asked for. */
+  characters?: { id: string; name: string }[];
 }
 
 interface PromptRow {
@@ -27,16 +40,66 @@ interface PromptRow {
   acting_character_id: string;
   title: string;
   header: string | null;
-  choose_count: 1 | 2;
+  choose_count: 0 | 1 | 2 | 3;
+  optional: boolean;
+  choose_character: boolean;
+  targets_must_be: PromptTargets;
+  not_seat_ids: string[];
   allow_self: boolean;
   record_as: 'night_action' | 'suspicion';
 }
 
+const PROMPT_COLUMNS = ['id', 'phase', 'kind', 'acting_character_id', 'title', 'header', 'choose_count', 'optional', 'choose_character',
+  'targets_must_be', 'not_seat_ids', 'allow_self', 'record_as'].map(c => `np.${c}`).join(', ');
+
+/**
+ * A prompt the player can answer. One that waits for another player's choice does not exist for
+ * the phone until it is released: the phone gets exactly what a phone with nothing open gets.
+ */
+const IS_OPEN = 'np.submitted_at is null and np.closed_at is null and (np.waits_for_seat_id is null or np.released_at is not null)';
+
+/**
+ * A prompt that had to wait for another player and is not answered yet, released or not. Dawn waits
+ * for it: the Demon must not lose its night to a wait it knows nothing about.
+ */
+export const HELD_PROMPT = 'np.waits_for_seat_id is not null and np.submitted_at is null';
+
 const OPEN_PROMPT = `
-  select np.id, np.phase, np.kind, np.acting_character_id, np.title, np.header, np.choose_count, np.allow_self, np.record_as
+  select ${PROMPT_COLUMNS}, g.script_id
   from night_prompts np join games g on g.id = np.game_id
-  where np.game_id = $1 and np.seat_id = $2 and np.phase = g.current_phase
-    and np.submitted_at is null and np.closed_at is null`;
+  where np.game_id = $1 and np.seat_id = $2 and np.phase = g.current_phase and ${IS_OPEN}`;
+
+/** Sends a seat its prompt. With `waitsForSeatId` it stays hidden until that seat has chosen (see `releaseWaiting`). */
+export async function writePrompt(tx: Db, p: {
+  gameId: string; phase: string; seatId: string; kind: 'dusk' | 'triggered'; characterId: string; actingCharacterId: string; aliveAtDusk: boolean;
+  prompt: PlayerPrompt; waitsForSeatId?: string | null;
+}): Promise<void> {
+  const { prompt } = p;
+  await tx.query(
+    `insert into night_prompts (game_id, phase, seat_id, kind, character_id, acting_character_id, alive_at_dusk, title, header, choose_count,
+                                allow_self, record_as, optional, choose_character, targets_must_be, not_seat_ids, waits_for_seat_id)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::uuid[], $17)`,
+    [p.gameId, p.phase, p.seatId, p.kind, p.characterId, p.actingCharacterId, p.aliveAtDusk, prompt.title, prompt.header, prompt.count,
+      prompt.allowSelf, prompt.recordAs, prompt.optional, prompt.chooseCharacter, prompt.targets, prompt.notSeatIds, p.waitsForSeatId ?? null]);
+}
+
+/**
+ * Lets tonight's prompts that wait for this seat through, with a line about what it chose. A prompt
+ * already released stays as it is. Returns the doorbell channels of the phones that now have one.
+ */
+export async function releaseWaiting(
+  tx: Db, gameId: string, phase: string, waitsFor: { seatId: string; characterId: string }, did: string, actor: EventActor,
+): Promise<string[]> {
+  const line = `The ${getCharacter(waitsFor.characterId).name} ${did}`;
+  const { rows } = await tx.query<{ seat_id: string; channel_key: string }>(
+    `update night_prompts np set released_at = now(), header = concat_ws(' · ', np.header, $4::text)
+     from seats s
+     where s.id = np.seat_id and np.game_id = $1 and np.phase = $2 and np.waits_for_seat_id = $3 and np.released_at is null and np.closed_at is null
+     returning np.seat_id, s.channel_key`,
+    [gameId, phase, waitsFor.seatId, line]);
+  for (const r of rows) await logEvent(tx, { gameId, phase, actor, type: 'prompt_released', payload: { seatId: r.seat_id, waitedForSeatId: waitsFor.seatId } });
+  return rows.map(r => r.channel_key);
+}
 
 /** Does this seat have a prompt waiting? (For the phone's screen choice.) */
 export async function hasOpenPrompt(db: Db, seat: SeatRow): Promise<boolean> {
@@ -46,7 +109,7 @@ export async function hasOpenPrompt(db: Db, seat: SeatRow): Promise<boolean> {
 
 /** The oldest open prompt for this seat tonight, or null. */
 export async function openPrompt(db: Db, seat: SeatRow): Promise<PromptView | null> {
-  const { rows } = await db.query<PromptRow>(`${OPEN_PROMPT} order by np.sent_at, np.kind limit 1`, [seat.gameId, seat.id]);
+  const { rows } = await db.query<PromptRow & { script_id: string }>(`${OPEN_PROMPT} order by np.sent_at, np.kind limit 1`, [seat.gameId, seat.id]);
   const p = rows[0];
   if (!p) return null;
   const snapshot = await loadSnapshot(db, seat.gameId, p.phase);
@@ -55,15 +118,30 @@ export async function openPrompt(db: Db, seat: SeatRow): Promise<PromptView | nu
     title: p.title,
     header: p.header,
     count: p.choose_count,
+    optional: p.optional,
+    chooseCharacter: p.choose_character,
+    targets: p.targets_must_be,
+    notSeatIds: p.not_seat_ids,
     allowSelf: p.allow_self,
     players: snapshot.map(s => ({
       seatId: s.seatId, displayName: s.displayName, seatNumber: s.seatNumber, alive: s.aliveAtDusk, isYou: s.seatId === seat.id,
     })),
+    ...(p.choose_character ? { characters: charactersForScript(p.script_id).map(c => ({ id: c.id, name: c.name })) } : {}),
   };
 }
 
+/** Whether a choice answers this prompt. The phone already keeps to it, but a phone is never trusted. */
+function answers(p: PromptRow, seatId: string, scriptId: string, snapshot: SnapshotSeat[], targets: string[], characterId: string | null): boolean {
+  if (p.optional && targets.length === 0 && characterId === null) return true; // nobody
+  const rules = { targets: p.targets_must_be, notSeatIds: p.not_seat_ids, allowSelf: p.allow_self };
+  return targets.length === p.choose_count
+    && new Set(targets).size === targets.length
+    && targets.every(t => snapshot.some(s => s.seatId === t && mayChoose(rules, seatId, s)))
+    && (p.choose_character ? charactersForScript(scriptId).some(c => c.id === characterId) : characterId === null);
+}
+
 /** Records the player's choice. The response never echoes it back. */
-export async function submitPrompt(db: Db, seat: SeatRow, input: { promptId: string; targetSeatIds: string[] }): Promise<Rings> {
+export async function submitPrompt(db: Db, seat: SeatRow, input: { promptId: string; targetSeatIds: string[]; characterId?: string | null }): Promise<Rings> {
   if (!isUuid(input.promptId)) throw new AppError('PROMPT_CLOSED', 'That prompt is no longer open');
   return db.transaction(async tx => {
     const game = await lockNightGame(tx, seat.gameId);
@@ -73,9 +151,9 @@ export async function submitPrompt(db: Db, seat: SeatRow, input: { promptId: str
     if (!still.length) throw new AppError('FORBIDDEN', 'This phone is not seated in this game');
     // Claim the prompt first: a second or racing submission finds nothing left to claim.
     const { rows } = await tx.query<PromptRow>(
-      `update night_prompts set submitted_at = now()
-       where id = $1 and seat_id = $2 and game_id = $3 and phase = $4 and submitted_at is null and closed_at is null
-       returning id, phase, kind, acting_character_id, title, header, choose_count, allow_self, record_as`,
+      `update night_prompts np set submitted_at = now()
+       where np.id = $1 and np.seat_id = $2 and np.game_id = $3 and np.phase = $4 and ${IS_OPEN}
+       returning ${PROMPT_COLUMNS}`,
       [input.promptId, seat.id, seat.gameId, game.current_phase],
     );
     const p = rows[0];
@@ -84,20 +162,19 @@ export async function submitPrompt(db: Db, seat: SeatRow, input: { promptId: str
     const snapshot = await loadSnapshot(tx, seat.gameId, p.phase);
     const playerOf = new Map(snapshot.map(s => [s.seatId, s.playerId]));
     const targets = input.targetSeatIds;
-    const valid =
-      targets.length === p.choose_count &&
-      new Set(targets).size === targets.length &&
-      targets.every(t => playerOf.has(t)) &&
-      (p.allow_self || !targets.includes(seat.id));
+    const characterId = input.characterId ?? null;
+    const { rows: [{ script_id: scriptId }] } = await tx.query<{ script_id: string }>('select script_id from games where id = $1', [seat.gameId]);
     // Throwing rolls back the claim, so the prompt stays open for a corrected choice.
-    if (!valid) throw new AppError('INVALID_TARGETS', 'Choose the right number of players');
-    const [t1, t2] = targets.map(t => playerOf.get(t)!);
+    if (!answers(p, seat.id, scriptId, snapshot, targets, characterId)) {
+      throw new AppError('INVALID_TARGETS', p.choose_character ? 'That choice does not fit. Choose again.' : 'Choose the right number of players');
+    }
+    const [t1, t2, t3] = targets.map(t => playerOf.get(t)!);
 
     if (p.record_as === 'night_action') {
       await tx.query(
-        `insert into night_actions (game_id, phase, player_id, character_id_used, target_1_id, target_2_id)
-         values ($1, $2, $3, $4, $5, $6)`,
-        [seat.gameId, p.phase, seat.playerId, p.acting_character_id, t1, t2 ?? null],
+        `insert into night_actions (game_id, phase, player_id, character_id_used, target_1_id, target_2_id, target_3_id, target_character_id)
+         values ($1, $2, $3, $4, $5, $6, $7, $8)`,
+        [seat.gameId, p.phase, seat.playerId, p.acting_character_id, t1 ?? null, t2 ?? null, t3 ?? null, characterId],
       );
       // The one exception to "all info at dawn": the Ravenkeeper's preset answer shows at once.
       const kind = infoKindFor(p.acting_character_id);
@@ -112,8 +189,12 @@ export async function submitPrompt(db: Db, seat: SeatRow, input: { promptId: str
     }
     await logEvent(tx, {
       gameId: seat.gameId, phase: p.phase, actor: `seat:${seat.id}`, type: 'prompt_submitted',
-      payload: { promptId: p.id, kind: p.kind, targetSeatIds: targets },
+      payload: { promptId: p.id, kind: p.kind, targetSeatIds: targets, ...(characterId === null ? {} : { characterId }) },
     });
-    return { ring: [game.st_channel_key] };
+    const me = snapshot.find(s => s.seatId === seat.id);
+    const named = targets.map(t => snapshot.find(s => s.seatId === t)!.displayName).join(', ');
+    const released = me && p.kind === 'dusk'
+      ? await releaseWaiting(tx, seat.gameId, p.phase, me, `chose ${named || 'nobody'}`, `seat:${seat.id}`) : [];
+    return { ring: [game.st_channel_key, ...released] };
   });
 }
