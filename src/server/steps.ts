@@ -8,7 +8,7 @@
 import { getCharacter } from '@/lib/characters';
 import { phaseRank } from '@/lib/characters/abilities/effects';
 import { moduleOrNull } from '@/lib/characters/abilities/registry';
-import { allowedResults } from '@/lib/characters/abilities/resolution';
+import { allowedResults, resolution } from '@/lib/characters/abilities/resolution';
 import { buildNightState, sourceCharacterOf } from '@/lib/characters/abilities/state';
 import type { Resolution, StepResult } from '@/lib/characters/abilities/types';
 import type { Db } from '@/server/db';
@@ -225,7 +225,10 @@ export function genericStep(night: LoadedNight, index: number): GenericStep | nu
   const resolve = step && !usesKillBox(step.actingAs) ? moduleOrNull(step.actingAs)?.resolve : undefined;
   if (!resolve || step.waiting) return null;
   const { seatId, actingAs, action, confirmed } = step;
-  const suggestion = resolve(action ?? { seatId, actingAs, targetSeatIds: [] }, buildNightState(night, index));
+  const state = buildNightState(night, index);
+  // The dead lose their ability at once, whatever they chose while alive.
+  const acts = moduleOrNull(actingAs)?.actsWhenDead || state.seats.some(s => s.seatId === seatId && s.alive);
+  const suggestion = acts ? resolve(action ?? { seatId, actingAs, targetSeatIds: [] }, state) : resolution('no_action', { abilityWorked: false });
   const prefill = toStepResult(suggestion);
   const key = action?.prefillKey ?? null;
   return {

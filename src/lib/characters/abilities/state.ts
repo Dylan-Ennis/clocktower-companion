@@ -117,7 +117,12 @@ function walkNight(input: NightInput, beforeIndex: number): { state: NightState;
       add(confirmed.effects.map(e => withSourceNeeds({ ...e, sourceCharacterId: sourceCharacterOf(e, actingAs) })));
       for (const d of confirmed.deaths) change(d.seatId, { alive: false });
       for (const c of confirmed.roleChanges) change(c.seatId, { characterId: c.toCharacterId, alignment: c.toAlignment });
-      for (const r of confirmed.revivals) change(r.seatId, { alive: true });
+      for (const r of confirmed.revivals) {
+        // What they did before they died has ended. Coming back does not bring it back.
+        const wasDead = seats.some(s => s.seatId === r.seatId && !s.alive);
+        if (wasDead) effects = effects.filter(e => !(e.needsLiveSource && e.sourceSeatId === r.seatId));
+        change(r.seatId, { alive: true });
+      }
     }
   }
   return { state: now(), automatic };

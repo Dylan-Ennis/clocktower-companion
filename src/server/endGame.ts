@@ -36,7 +36,7 @@ export async function winSuggestion(db: Db, gameId: string): Promise<{ win: WinS
     isDay,
     demonDeathCause: demonDeaths[0]?.cause ?? null,
     lastDeathCause: newestFirst[0]?.cause ?? null,
-    saintExecutedToday: saint ? { poisoned: saint.poisoned } : null,
+    saintExecutedToday: saint ? { impaired: saint.impaired } : null,
     executedToday: isDay ? await executionDoneOn(db, gameId, phase) : false,
   });
 }

@@ -69,8 +69,10 @@ describe('the Innkeeper', () => {
     expect(new Set(picks)).toEqual(new Set(['fool', 'tealady']));
   });
 
-  it('the protection needs a living, healthy Innkeeper; the drunkenness does not', () => {
-    expect(moduleFor('innkeeper').effectTraits).toEqual({ safe: { needsLiveSource: true, needsHealthySource: true } });
+  it('what the Sailor and the Innkeeper did lasts only while they are alive, and counts only while they are sober (ruling B13)', () => {
+    const both = { needsLiveSource: true, needsHealthySource: true };
+    expect(moduleFor('sailor').effectTraits).toEqual({ drunk: both });
+    expect(moduleFor('innkeeper').effectTraits).toEqual({ safe: both, drunk: both });
   });
 
   it('a poisoned Innkeeper does nothing', () => {

@@ -14,8 +14,8 @@ export interface DaySeat {
   /** The real character. */
   characterId: string;
   alive: boolean;
-  /** Poisoned today (poison lasts from last night through the day). Health is read from `effects`. */
-  poisoned: boolean;
+  /** Poisoned or drunk today (poison lasts from last night through the day). Health is read from `effects`. */
+  impaired: boolean;
   /** Every effect that holds today, on any seat: whether one counts can depend on another seat's health. */
   effects: ActiveEffect[];
 }
@@ -128,7 +128,7 @@ export function suggestWin(input: {
   demonDeathCause: string | null;
   /** How the most recent death of all happened (for "only two players left"). */
   lastDeathCause: string | null;
-  saintExecutedToday: { poisoned: boolean } | null;
+  saintExecutedToday: { impaired: boolean } | null;
   executedToday: boolean;
 }): { win: WinSuggestion | null; mayorHint: boolean } {
   const alive = input.seats.filter(s => s.alive);
@@ -138,7 +138,7 @@ export function suggestWin(input: {
       : input.demonDeathCause === 'slayer_shot' ? 'demon_killed_by_slayer' : 'other';
     return { win: { team: 'good', reason }, mayorHint: false };
   }
-  if (input.saintExecutedToday && !input.saintExecutedToday.poisoned) {
+  if (input.saintExecutedToday && !input.saintExecutedToday.impaired) {
     return { win: { team: 'evil', reason: 'saint_executed' }, mayorHint: false };
   }
   if (alive.length <= 2) {

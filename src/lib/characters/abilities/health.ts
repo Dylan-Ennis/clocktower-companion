@@ -15,22 +15,57 @@ export function setNeverWorksLookup(lookup: (characterId: string) => boolean): v
 const sickens = (e: ActiveEffect) => e.effect === 'poisoned' || e.effect === 'drunk';
 
 /**
- * Whether an effect counts right now. One that needs a healthy source does not while its source
- * seat is poisoned or drunk. One level only: what makes the source unhealthy is taken as it is.
+ * The seat whose health an effect waits on, or null. Being drunk or poisoned by your own doing
+ * waits on nobody: a Sailor who drank alone does not sober up because they are drunk.
  */
+function waitsOn(e: ActiveEffect): string | null {
+  return e.needsHealthySource && !(sickens(e) && e.sourceSeatId === e.seatId) ? e.sourceSeatId : null;
+}
+
+/**
+ * Which poisoned and drunk effects count. One that needs a healthy source pauses while something
+ * that counts makes its source unhealthy, so this follows the chain: the Sailor makes the Innkeeper
+ * drunk, so the player the Innkeeper made drunk is sober. In a loop (two players who make each other
+ * drunk) nothing decides who is first, so the oldest of those effects counts (`effects` is oldest
+ * first). Each round decides at least one effect and never takes it back, so it always ends.
+ */
+function decideSickness(effects: ActiveEffect[]): Map<ActiveEffect, boolean> {
+  const decided = new Map<ActiveEffect, boolean>();
+  let open = effects.filter(sickens);
+  const all = open;
+  while (open.length > 0) {
+    const before = open.length;
+    for (const e of open) {
+      const source = waitsOn(e);
+      const onSource = source === null ? [] : all.filter(x => x.seatId === source).map(x => decided.get(x));
+      if (onSource.includes(true)) decided.set(e, false);
+      else if (onSource.every(counts => counts === false)) decided.set(e, true);
+    }
+    open = open.filter(e => !decided.has(e));
+    if (open.length === before) decided.set(open[0], true);
+    open = open.filter(e => !decided.has(e));
+  }
+  return decided;
+}
+
+/** Whether a seat is poisoned or drunk right now, by an effect that counts. Pass every effect in play. */
+export function isImpaired(seatId: string, effects: ActiveEffect[]): boolean {
+  return [...decideSickness(effects)].some(([e, counts]) => counts && e.seatId === seatId);
+}
+
+/** Whether an effect counts right now: one that needs a healthy source is paused while its source is poisoned or drunk. */
 export function effectCounts(e: ActiveEffect, effects: ActiveEffect[]): boolean {
-  if (!e.needsHealthySource || e.sourceSeatId === null) return true;
-  return !effects.some(x => x.seatId === e.sourceSeatId && sickens(x));
+  const source = waitsOn(e);
+  return source === null || (decideSickness(effects).get(e) ?? !isImpaired(source, effects));
 }
 
 /**
  * Not poisoned, not drunk, and not a character whose ability never works (the Drunk). Pass every
- * effect in play, not only the seat's own: whether one counts can depend on its source's health.
+ * effect in play, not only the seat's own: whether one counts can depend on another seat's health.
  */
 export function isHealthy(seat: Pick<SeatState, 'seatId' | 'characterId'>, effects: ActiveEffect[]): boolean {
   if (!neverWorksOf) throw new Error('The ability registry has not been loaded');
-  if (neverWorksOf(seat.characterId)) return false;
-  return !effects.some(e => e.seatId === seat.seatId && sickens(e) && effectCounts(e, effects));
+  return !neverWorksOf(seat.characterId) && !isImpaired(seat.seatId, effects);
 }
 
 /**

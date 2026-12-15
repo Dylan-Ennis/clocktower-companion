@@ -245,9 +245,9 @@ describe('a game in progress during the deploy', () => {
     await submit('poisoner', 'soldier');
     await dawn(db, g.gameId);
     await db.query(`update status_effects set source_character_id = null, step_action_id = null where game_id = $1`, [g.gameId]);
-    expect((await dayView(db, g.gameId))!.poisonedSeatIds).toEqual([id('soldier')]);
+    expect((await dayView(db, g.gameId))!.impairedSeatIds).toEqual([id('soldier')]);
     await markDeath(db, g.gameId, id('poisoner'));
-    expect((await dayView(db, g.gameId))!.poisonedSeatIds).toEqual([]);
+    expect((await dayView(db, g.gameId))!.impairedSeatIds).toEqual([]);
   });
 });
 

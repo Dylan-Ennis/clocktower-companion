@@ -6,8 +6,8 @@ import type { ActiveEffect, CharacterModule } from '../types';
 
 export const innkeeper: CharacterModule = {
   id: 'innkeeper',
-  /** An Innkeeper made drunk (by their own drink, even) protects nobody, nor does a dead one. The drunkenness itself stays. */
-  effectTraits: { safe: { needsLiveSource: true, needsHealthySource: true } },
+  /** An Innkeeper who is drunk (by their own drink, even) protects nobody, nor does a dead one; the player they made drunk is sober again. */
+  effectTraits: { safe: { needsLiveSource: true, needsHealthySource: true }, drunk: { needsLiveSource: true, needsHealthySource: true } },
   /** Nothing kills a safe player that night. An execution is the day's business. */
   blocksDeath: (effect, death) => effect.effect === 'safe' && death.cause !== 'execution',
   /** Two players cannot die tonight, and one of them, the Storyteller's pick, is drunk until dusk. */
@@ -17,7 +17,7 @@ export const innkeeper: CharacterModule = {
     const targets = action.targetSeatIds;
     if (targets.length === 0) return resolution('no_action');
     const made = (seatId: string, effect: 'safe' | 'drunk', endsPhase: string): ActiveEffect =>
-      ({ seatId, effect, sourceSeatId: me.seatId, sourceCharacterId: 'innkeeper', needsLiveSource: false, endsPhase });
+      ({ seatId, effect, sourceSeatId: me.seatId, sourceCharacterId: 'innkeeper', needsLiveSource: true, endsPhase });
     return resolution('recorded', {
       effects: [
         ...targets.map(t => made(t, 'safe', `N${state.night}`)),

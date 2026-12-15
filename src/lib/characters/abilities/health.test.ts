@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { nightFacts, type FactSeat } from '@/lib/rules/nightFacts';
-import { isHealthy, liveEffects } from './health';
+import { effectCounts, isHealthy, liveEffects } from './health';
 import './registry'; // installs the lookups isHealthy reads
 import type { ActiveEffect, SeatState } from './types';
 
@@ -38,13 +38,45 @@ describe('isHealthy', () => {
       expect(isHealthy(seat('e', 'empath'), [fromInnkeeper, effect('i', 'poisoned')])).toBe(true);
       expect(isHealthy(seat('e', 'empath'), [effect('i', 'drunk'), fromInnkeeper])).toBe(true);
     });
-    it('looks one level deep: what makes the source unhealthy is taken as it is', () => {
-      const onInnkeeper: ActiveEffect = { ...effect('i', 'drunk', { seatId: 's', characterId: 'sailor' }), needsHealthySource: true };
-      expect(isHealthy(seat('e', 'empath'), [fromInnkeeper, onInnkeeper, effect('s', 'poisoned')])).toBe(true);
-    });
     it('counts when it has no source seat', () => {
       expect(isHealthy(seat('e', 'empath'), [{ ...effect('e', 'drunk'), needsHealthySource: true }])).toBe(false);
     });
+  });
+});
+
+// Ruling B13: an effect pauses while its source is drunk or poisoned, all the way down the chain.
+describe('effects that depend on each other', () => {
+  const makes = (from: string, kind: ActiveEffect['effect'], on: string): ActiveEffect =>
+    ({ seatId: on, effect: kind, sourceSeatId: from, sourceCharacterId: null, needsLiveSource: true, needsHealthySource: true });
+  const healthyOf = (seats: string[], effects: ActiveEffect[]) => seats.filter(s => isHealthy(seat(s, 'empath'), effects));
+  /** Every order of a list. */
+  const orders = <T,>(items: T[]): T[][] => (items.length < 2 ? [items] : items.flatMap((x, i) => orders(items.filter((_, j) => j !== i)).map(rest => [x, ...rest])));
+
+  it('follows a chain, whatever order the effects are in', () => {
+    const [ab, bc, cd] = [makes('a', 'drunk', 'b'), makes('b', 'drunk', 'c'), makes('c', 'poisoned', 'd')];
+    for (const effects of orders([ab, bc])) expect(healthyOf(['a', 'b', 'c'], effects)).toEqual(['a', 'c']);
+    for (const effects of orders([ab, bc, cd])) expect(healthyOf(['a', 'b', 'c', 'd'], effects)).toEqual(['a', 'c']);
+    for (const effects of orders([ab, bc, cd, effect('a', 'poisoned')])) expect(healthyOf(['a', 'b', 'c', 'd'], effects)).toEqual(['b', 'd']);
+  });
+
+  it('a seat that made itself drunk stays drunk, and its other effects pause', () => {
+    const [self, onB, safe] = [makes('a', 'drunk', 'a'), makes('a', 'drunk', 'b'), makes('a', 'safe', 'a')];
+    expect(healthyOf(['a', 'b'], [self, onB])).toEqual(['b']);
+    // Only being drunk or poisoned is exempt: an Innkeeper's protection of themself still needs a sober Innkeeper.
+    expect(effectCounts(safe, [self, safe])).toBe(false);
+  });
+
+  it('a loop ends, with the same answer for every seat whoever is asked first: the oldest effect counts', () => {
+    const [ab, ba] = [makes('a', 'drunk', 'b'), makes('b', 'drunk', 'a')];
+    expect(healthyOf(['a', 'b'], [ab, ba])).toEqual(['a']);
+    expect(healthyOf(['b', 'a'], [ab, ba])).toEqual(['a']);
+    expect(healthyOf(['a', 'b'], [ba, ab])).toEqual(['b']);
+
+    const three = [ab, makes('b', 'drunk', 'c'), makes('c', 'drunk', 'a')];
+    const first = healthyOf(['a', 'b', 'c'], three);
+    for (const asked of orders(['a', 'b', 'c'])) expect(healthyOf(asked, three).sort()).toEqual(first);
+    // Something from outside that decides one seat decides the whole loop.
+    expect(healthyOf(['a', 'b'], [ab, ba, effect('a', 'poisoned')])).toEqual(['b']);
   });
 });
 

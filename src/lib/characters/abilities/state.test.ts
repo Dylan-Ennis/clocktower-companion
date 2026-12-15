@@ -12,7 +12,7 @@ import { G1, G2, G3, G4, G5, G5b, G6, G7 } from '@/test/golden/scenarios';
 import { moduleFor } from './registry';
 import { resolution as resolutionOf } from './resolution';
 import { buildNightState, judgedAt, standingAt, type NightStep } from './state';
-import type { ActiveEffect, NightState, Resolution, SeatState } from './types';
+import type { ActiveEffect, EffectKind, NightState, Resolution, SeatState } from './types';
 
 const resolution = (r: Partial<Resolution>): Resolution => resolutionOf('recorded', r);
 const orderOn = (night: number, characterId: string): number | null => {
@@ -345,6 +345,44 @@ describe('buildNightState', () => {
       expect(sourceDrunk.effects.map(e => e.seatId)).toEqual(['innkeeper', 'gambler']);
       expect(standingAt(sourceDrunk, 'gambler').worked).toBe(true);
     });
+  });
+});
+
+// Ruling B13, over a night: the Sailor's drink on the Gambler, and what becomes of the Sailor.
+describe('a drink follows the Sailor', () => {
+  const seats = ['sailor', 'gambler', 'innkeeper', 'professor', 'po'].map((characterId, i): SeatState => ({
+    seatId: characterId, seatNumber: i + 1, characterId, shownCharacterId: null,
+    alignment: getCharacter(characterId).defaultAlignment, aliveAtDusk: true, alive: true,
+  }));
+  const on = (seatId: string, kind: EffectKind, source: string | null): ActiveEffect =>
+    ({ seatId, effect: kind, sourceSeatId: source, sourceCharacterId: source, needsLiveSource: false });
+  const confirmed = (who: string, parts: Partial<Resolution>): NightStep =>
+    ({ seatId: who, actingAs: who, order: 0, action: null, confirmed: resolution(parts) });
+  const death = (seatId: string) => ({ seatId, cause: 'demon_kill' as const, sourceCharacterId: 'po', sourceSeatId: 'po' });
+  const sober = (steps: NightStep[], who: string, upTo = steps.length) => standingAt(buildNightState({ night: 2, seats, carried: [], overrides: {}, steps }, upTo), who).worked;
+  const drink = confirmed('sailor', { effects: [on('gambler', 'drunk', 'sailor')] });
+
+  it('ends when the Sailor dies, and a revival does not bring it back', () => {
+    const steps = [drink, confirmed('po', { deaths: [death('sailor')] }), confirmed('professor', { revivals: [{ seatId: 'sailor' }] })];
+    expect([1, 2, 3].map(n => sober(steps, 'gambler', n))).toEqual([false, true, true]);
+  });
+
+  it('a revival of someone else, or of a player who was not dead, ends nothing', () => {
+    const steps = [drink, confirmed('po', { deaths: [death('innkeeper')] }), confirmed('professor', { revivals: [{ seatId: 'innkeeper' }, { seatId: 'sailor' }] })];
+    expect(sober(steps, 'gambler')).toBe(false);
+  });
+
+  it('pauses while the Sailor is drunk, and that chain follows the next one', () => {
+    const onSailor = confirmed('innkeeper', { effects: [on('sailor', 'drunk', 'innkeeper')] });
+    expect(sober([drink, onSailor], 'gambler')).toBe(true);
+    const onInnkeeper = confirmed('professor', { effects: [on('innkeeper', 'poisoned', null)] });
+    const steps = [drink, onSailor, onInnkeeper];
+    expect(['innkeeper', 'sailor', 'gambler'].map(who => sober(steps, who))).toEqual([false, true, false]);
+  });
+
+  it('a Sailor or Innkeeper drunk by their own doing stays drunk', () => {
+    expect(sober([confirmed('sailor', { effects: [on('sailor', 'drunk', 'sailor')] })], 'sailor')).toBe(false);
+    expect(sober([confirmed('innkeeper', { effects: [on('innkeeper', 'safe', 'innkeeper'), on('innkeeper', 'drunk', 'innkeeper')] })], 'innkeeper')).toBe(false);
   });
 });
 

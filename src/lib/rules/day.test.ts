@@ -2,10 +2,10 @@ import { storytellerPoison } from '@/lib/characters/abilities/effects';
 import { onTheBlock, scarletWomanTakes, slayerShooter, slayerShot, suggestWin, virginTrigger, voteThreshold, type DaySeat } from '@/lib/rules/day';
 
 const seat = (characterId: string, n: number, opts: Partial<DaySeat> = {}): DaySeat => ({
-  seatId: characterId, seatNumber: n, characterId, alive: true, poisoned: false, effects: [], ...opts,
+  seatId: characterId, seatNumber: n, characterId, alive: true, impaired: false, effects: [], ...opts,
 });
 /** The seat, poisoned today. */
-const poison = (s: DaySeat): DaySeat => ({ ...s, poisoned: true, effects: [storytellerPoison(s.seatId)] });
+const poison = (s: DaySeat): DaySeat => ({ ...s, impaired: true, effects: [storytellerPoison(s.seatId)] });
 const TOWN = ['washerwoman', 'slayer', 'virgin', 'saint', 'mayor', 'recluse', 'spy', 'scarletwoman', 'imp'].map((c, i) => seat(c, i + 1));
 const at = (id: string, seats = TOWN) => seats.find(s => s.seatId === id)!;
 const kill = (ids: string[], seats = TOWN) => seats.map(s => (ids.includes(s.seatId) ? { ...s, alive: false } : s));
@@ -86,8 +86,8 @@ describe('suggestWin', () => {
     expect(suggestWin({ ...base, seats, demonDeathCause: 'execution' }).win).toBeNull();
   });
   it('evil wins when a healthy Saint is executed', () => {
-    expect(suggestWin({ ...base, seats: kill(['saint']), saintExecutedToday: { poisoned: false }, executedToday: true }).win).toEqual({ team: 'evil', reason: 'saint_executed' });
-    expect(suggestWin({ ...base, seats: kill(['saint']), saintExecutedToday: { poisoned: true }, executedToday: true }).win).toBeNull();
+    expect(suggestWin({ ...base, seats: kill(['saint']), saintExecutedToday: { impaired: false }, executedToday: true }).win).toEqual({ team: 'evil', reason: 'saint_executed' });
+    expect(suggestWin({ ...base, seats: kill(['saint']), saintExecutedToday: { impaired: true }, executedToday: true }).win).toBeNull();
   });
   it('evil wins with two alive', () => {
     const two = kill(['washerwoman', 'slayer', 'virgin', 'saint', 'mayor', 'recluse', 'spy']);

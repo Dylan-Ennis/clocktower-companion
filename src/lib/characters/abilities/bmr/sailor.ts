@@ -6,6 +6,7 @@ import type { CharacterModule } from '../types';
 
 export const sailor: CharacterModule = {
   id: 'sailor',
+  effectTraits: { drunk: { needsLiveSource: true, needsHealthySource: true } },
   /** A sober Sailor cannot die, whatever the cause. */
   preventsDeath: (death, holder, state) => (death.seatId === holder.seatId && isHealthy(holder, state.effects) ? 'prevented' : null),
   /**
@@ -22,7 +23,7 @@ export const sailor: CharacterModule = {
     const drinks = chosen && getCharacter(chosen.characterId).team === 'townsfolk' ? target : me.seatId;
     return resolution('recorded', {
       effects: [{
-        seatId: drinks, effect: 'drunk', sourceSeatId: me.seatId, sourceCharacterId: 'sailor', needsLiveSource: false, endsPhase: dayOf(state.night),
+        seatId: drinks, effect: 'drunk', sourceSeatId: me.seatId, sourceCharacterId: 'sailor', needsLiveSource: true, endsPhase: dayOf(state.night),
       }],
       choices: target === me.seatId ? [] : [{ kind: 'pick_drunk', seatIds: [target, me.seatId] }],
     });

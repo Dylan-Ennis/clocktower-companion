@@ -1,7 +1,7 @@
 import type { EffectKind } from '@/lib/characters/abilities/types';
 import { daySeats } from '@/server/day';
 import type { Db } from '@/server/db';
-import { loadActiveEffects } from '@/server/effects';
+import { loadActiveEffects, loadCarriedEffects } from '@/server/effects';
 import { startedGame, type StartedGame } from '@/server/nightTestKit';
 import { createTestDb } from '@/server/testDb';
 
@@ -74,18 +74,37 @@ describe('loadActiveEffects', () => {
   });
 });
 
+describe('an effect whose source died and was revived', () => {
+  const revive = (phase: string, c: string) =>
+    db.query(`insert into revivals (game_id, phase, player_id, source_character_id) values ($1, $2, $3, 'professor')`, [g.gameId, phase, g.seatOf(c).playerId]);
+  const carried = async (phase: string) => (await loadCarriedEffects(db, g.gameId, phase)).length;
+
+  it('has ended for good; one made after the revival, or that needs no live source, has not', async () => {
+    await write({ phase: 'N2', on: 'chef', effect: 'drunk', ends: 'D5', by: 'empath', character: 'sailor' });
+    await write({ phase: 'N2', on: 'chef', effect: 'used', by: 'empath', character: 'sailor' });
+    await revive('N3', 'empath');
+    expect(await kindsIn('D2')).toEqual(['drunk', 'used']); // before it
+    expect(await carried('N3')).toBe(2);                    // the night itself starts before the revival
+    expect(await kindsIn('D3')).toEqual(['used']);
+    expect(await carried('N4')).toBe(1);
+    await write({ phase: 'N4', on: 'chef', effect: 'drunk', ends: 'D4', by: 'empath', character: 'sailor' });
+    expect(await kindsIn('D4')).toEqual(['drunk', 'used']);
+  });
+});
+
 describe('daySeats', () => {
   const seatOn = async (day: number, c: string) => (await daySeats(db, g.gameId, day)).find(s => s.characterId === c)!;
 
   it('carries the day’s effects, without the poison of a Poisoner who has died', async () => {
     await write({ phase: 'N2', on: 'chef', effect: 'poisoned', by: 'poisoner', character: 'poisoner' });
     await write({ phase: 'N1', on: 'empath', effect: 'drunk', ends: 'D2', by: 'chef', character: 'courtier' });
-    expect((await seatOn(2, 'chef')).poisoned).toBe(true);
+    expect((await seatOn(2, 'chef')).impaired).toBe(true);
+    expect((await seatOn(2, 'empath')).impaired).toBe(true); // drunk
     expect((await seatOn(2, 'chef')).effects.map(e => e.effect)).toEqual(['drunk', 'poisoned']);
     expect((await seatOn(3, 'chef')).effects).toEqual([]);
 
     await kill('poisoner');
-    expect((await seatOn(2, 'chef')).poisoned).toBe(false);
+    expect((await seatOn(2, 'chef')).impaired).toBe(false);
     expect((await seatOn(2, 'chef')).effects.map(e => e.effect)).toEqual(['drunk']);
   });
 });

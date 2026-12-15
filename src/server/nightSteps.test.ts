@@ -1,8 +1,11 @@
+import { daySeatsOf } from '@/app/st/[gameId]/scarlet';
+import { isHealthy } from '@/lib/characters/abilities/health';
 import { moduleFor } from '@/lib/characters/abilities/registry';
 import { deathOutcome } from '@/lib/characters/abilities/deaths';
 import { resolution } from '@/lib/characters/abilities/resolution';
 import type { CharacterModule, PlannedDeath, StepResult } from '@/lib/characters/abilities/types';
-import { dayView, markDeath, undoDeath } from '@/server/day';
+import type { DaySeat } from '@/lib/rules/day';
+import { daySeats, dayView, markDeath, undoDeath } from '@/server/day';
 import type { Db } from '@/server/db';
 import { dawn, openNight } from '@/server/night';
 import { sendInfo, sentInfoFor } from '@/server/nightInfo';
@@ -11,6 +14,7 @@ import { confirmKill, nightView, reopenPrompt, setPoisonOverride, type NightRowC
 import { startedGame, type StartedGame } from '@/server/nightTestKit';
 import { revealNext } from '@/server/phone';
 import { applyResolution, confirmStep, prefillKey, undoGenericStep, undoStep } from '@/server/steps';
+import { stView } from '@/server/stView';
 import { createTestDb } from '@/server/testDb';
 
 // 7 players, 5/0/1/1. Only the Sailor and the Innkeeper have behaviour so far.
@@ -433,6 +437,95 @@ describe('a death that something stops', () => {
     await confirm('zombuul');
     expect((await db.query('select 1 from deaths where game_id = $1', [g.gameId])).rows).toHaveLength(1);
     expect(await blockedBy('N3')).toBeNull();
+  });
+});
+
+describe('what becomes of a step when its character dies or is drunk', () => {
+  // 7 players, 5/0/1/1. The Zombuul is lent a plain kill; it acts before the Assassin.
+  const CAST = ['sailor', 'innkeeper', 'pacifist', 'gossip', 'fool', 'assassin', 'zombuul'];
+  const zombuul = moduleFor('zombuul');
+  beforeEach(async () => {
+    zombuul.resolve = (action, state) => {
+      const death: PlannedDeath = { seatId: action.targetSeatIds[0], cause: 'demon_kill', sourceCharacterId: 'zombuul', sourceSeatId: action.seatId };
+      return resolution('recorded', { deaths: deathOutcome(death, state).lands ? [death] : [] });
+    };
+    await nightTwo(CAST, 'bad-moon-rising');
+  });
+  afterEach(() => { delete zombuul.resolve; });
+  const NOTHING: StepResult = { outcome: 'no_action', deaths: [], effects: [], revivals: [], roleChanges: [], infoFor: [] };
+
+  it('an Assassin the Demon killed earlier tonight kills nobody and keeps nothing as used', async () => {
+    await submit('zombuul', 'assassin');
+    await submit('assassin', 'sailor');
+    expect(await prefill('assassin')).toMatchObject({ deaths: [{ seatId: id('sailor'), unstoppable: true }], effects: [{ effect: 'used' }] });
+    await confirm('zombuul');
+    expect((await row('assassin')).step).toMatchObject({ prefill: NOTHING, choices: [] });
+    await confirm('assassin');
+    expect(await action('assassin')).toMatchObject({ outcome: 'no_action', ability_worked: false });
+    expect(await effects()).toEqual([]);
+
+    // Taking the Demon's kill back brings the Assassin's choice back, so the confirmed step is out of date.
+    await undo('zombuul');
+    expect((await row('assassin')).step).toMatchObject({ outOfDate: true, confirmed: NOTHING, prefill: { deaths: [{ seatId: id('sailor') }] } });
+    expect((await errOf(dawn(db, g.gameId)))?.code).toBe('INVALID_STATE');
+  });
+
+  it('an Assassin marked dead by hand does not kill either, unless the character acts when dead', async () => {
+    await submit('assassin', 'sailor');
+    await markDeath(db, g.gameId, id('assassin'));
+    expect(await prefill('assassin')).toEqual(NOTHING);
+    const assassin = moduleFor('assassin');
+    assassin.actsWhenDead = true;
+    try {
+      expect(await prefill('assassin')).toMatchObject({ deaths: [{ seatId: id('sailor') }] });
+    } finally {
+      delete assassin.actsWhenDead;
+    }
+  });
+
+  const impaired = async () => (await dayView(db, g.gameId))!.impairedSeatIds;
+
+  it('the Sailor’s target is sober for later steps and the next day once the Sailor is dead', async () => {
+    await submit('sailor', 'gossip');
+    await confirm('sailor');
+    expect(await row('gossip')).toMatchObject({ worked: false }); // acts after the Assassin
+    await submit('assassin', 'sailor');
+    await confirm('assassin');
+    expect(await row('gossip')).toMatchObject({ worked: true });
+    await dawn(db, g.gameId);
+    expect(await impaired()).toEqual([]);
+  });
+
+  it('by day the target is drunk while the Sailor is sober, and sober from the moment the Sailor dies', async () => {
+    await submit('sailor', 'gossip');
+    await confirm('sailor');
+    await dawn(db, g.gameId);
+    expect(await impaired()).toEqual([id('gossip')]);
+    await markDeath(db, g.gameId, id('sailor'));
+    expect(await impaired()).toEqual([]);
+  });
+
+  it('the target’s drunkenness pauses while the Sailor is poisoned, and is back when they recover', async () => {
+    await submit('sailor', 'innkeeper');
+    await confirm('sailor');
+    await dawn(db, g.gameId);
+    expect(await impaired()).toEqual([id('innkeeper')]);
+    const { rows: [poison] } = await db.query<{ id: string }>(
+      `insert into status_effects (game_id, phase, player_id, effect, ends_phase) values ($1, 'D2', $2, 'poisoned', 'D2') returning id`, [g.gameId, player('sailor')]);
+    expect(await impaired()).toEqual([id('sailor')]);
+    await db.query('delete from status_effects where id = $1', [poison.id]);
+    expect(await impaired()).toEqual([id('innkeeper')]);
+  });
+
+  it('the Storyteller’s screen works out the same healthy seats by day as the server', async () => {
+    await submit('sailor', 'gossip');
+    await confirm('sailor');
+    await dawn(db, g.gameId);
+    const view = await stView(db, g.gameId);
+    const server = await daySeats(db, g.gameId, 2);
+    const healthy = (seats: DaySeat[]) => seats.filter(s => isHealthy(s, s.effects)).map(s => s.seatId);
+    expect(healthy(daySeatsOf(view))).toEqual(healthy(server));
+    expect(healthy(server)).not.toContain(id('gossip'));
   });
 });
 

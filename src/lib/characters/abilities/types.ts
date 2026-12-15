@@ -110,13 +110,17 @@ export interface CharacterModule {
   autoEffect?: { effect: EffectKind; needsLiveSource: boolean };
   /**
    * What this character's other effects need from their source. Never saved with an effect:
-   * whoever builds an `ActiveEffect` reads it here (`sourceNeeds`). Never set needsHealthySource
-   * on `drunk` or `poisoned`: health is worked out one level deep, so two such effects could undo
-   * each other, and an Innkeeper who made themself drunk would sober up.
+   * whoever builds an `ActiveEffect` reads it here (`sourceNeeds`). By the rules an ongoing
+   * effect ends when its source dies and pauses while its source is drunk or poisoned, so one
+   * normally sets both, `drunk` and `poisoned` included: health.ts follows the chain, and leaves
+   * a player drunk by their own doing drunk. What is a mark and not an ability at work (`used`)
+   * sets neither. Trouble Brewing's effects keep what they had.
    */
   effectTraits?: Partial<Record<EffectKind, { needsLiveSource?: boolean; needsHealthySource?: boolean }>>;
   /** The suggested result of this character's night step, which the Storyteller confirms. `state` is the night just before it. */
   resolve?(action: ActionInput, state: NightState): Resolution;
+  /** This character acts because they died (the Moonchild). Everyone else who is dead when their step comes does nothing. */
+  actsWhenDead?: true;
   /** 'kill': the Storyteller confirms `resolve` in the kill box (the Imp). Every other `resolve` gets the generic step. */
   stepBox?: 'kill';
   /** Whether an effect this character put on the dying seat stops the death. Asked only while the effect counts. */

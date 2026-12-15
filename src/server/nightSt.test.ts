@@ -304,7 +304,7 @@ describe('a player who died tonight, on the night list', () => {
 // The rules: a poisoned player is poisoned only while a Poisoner is in play.
 describe('poison ends when the Poisoner is gone', () => {
   const kill = (c: string) => confirmKill(db, g.gameId, { outcome: 'kill_succeeded', diedSeatId: id(c), newImpSeatId: null });
-  const poisonedByDay = async () => (await dayView(db, g.gameId))!.poisonedSeatIds;
+  const poisonedByDay = async () => (await dayView(db, g.gameId))!.impairedSeatIds;
 
   it('a player who acts after the Demon is no longer poisoned once the Demon kills the Poisoner', async () => {
     await submit('poisoner', 'empath');
