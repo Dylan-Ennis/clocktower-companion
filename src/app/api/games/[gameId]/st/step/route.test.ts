@@ -9,8 +9,9 @@ import { startedGame } from '@/server/nightTestKit';
 import { createTestDb } from '@/server/testDb';
 import { POST } from './route';
 
-// The Grandmother has no behaviour yet and nothing to choose, so she is lent a step here: a death the Fool survived.
+// The Grandmother has nothing to choose and no step on the first night, so she is lent one here: a death the Fool survived.
 const grandmother = moduleFor('grandmother');
+const own = grandmother.resolve;
 const before = process.env.ALLOW_UNRELEASED_SCRIPTS;
 let db: Db;
 beforeEach(async () => {
@@ -21,7 +22,7 @@ beforeEach(async () => {
 });
 afterEach(() => {
   delete (globalThis as { __ccDb?: Promise<Db> }).__ccDb;
-  delete grandmother.resolve;
+  grandmother.resolve = own;
   vi.unstubAllEnvs();
   if (before === undefined) delete process.env.ALLOW_UNRELEASED_SCRIPTS;
   else process.env.ALLOW_UNRELEASED_SCRIPTS = before;

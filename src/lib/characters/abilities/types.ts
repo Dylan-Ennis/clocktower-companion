@@ -11,6 +11,7 @@ export interface SeatState {
   characterId: string;            // real character now
   shownCharacterId: string | null; // what the player believes they are (Drunk)
   alignment: Alignment;            // the side they are on now, which an ability can change
+  alignmentAtDusk?: Alignment;     // the side they were on when the night began, if it was read (the same otherwise)
   aliveAtDusk: boolean;
   alive: boolean;                 // alive at this point of the night (or day)
 }
@@ -32,6 +33,10 @@ export interface NightState {
   seed?: string;
   /** What each seat chose last night, for the nights its ability was free to work (the Shabaloth brings someone back from these). */
   lastNight?: { seatId: string; actingAs: string; targetSeatIds: string[] }[];
+  /** The real deaths of this night so far, in the order of its steps (whose the Demon's were: the Grandmother). */
+  deaths?: PlannedDeath[];
+  /** The day before this night. */
+  today?: DayEvents;
 }
 export interface ActionInput {
   seatId: string; actingAs: string;
@@ -60,7 +65,8 @@ export type StepChoice =
   | { kind: 'death_redirect' } | { kind: 'new_demon' } // the kill box only
   | { kind: 'pick_drunk'; seatIds: string[] }   // which one is drunk (the first `drunk` effect on one of these seats)
   | { kind: 'may_revive'; seatIds: string[]; atMost?: number } // who may come back: any of them (at most this many), or nobody
-  | { kind: 'pick_victim'; seatIds: string[] }; // who dies (the first death of one of these seats)
+  /** Who dies, or nobody: one of these, with what that death leaves. The suggestion itself kills nobody: the Storyteller picks (the Gossip). */
+  | { kind: 'pick_victim'; victims: { death: PlannedDeath; effects: ActiveEffect[] }[] };
 
 /**
  * A step's result as the Storyteller sees and confirms it: what happens to whom. Where each part
@@ -112,6 +118,8 @@ export interface WakeContext {
   today: DayEvents;
   /** Deaths of this night so far, in order. Empty at dusk, when the prompts go out. */
   tonightDeaths: { seatId: string; cause: DeathCause }[];
+  /** The effects made before this night that still hold (who the grandchild is). Left out at dusk, when the prompts go out. */
+  carried?: ActiveEffect[];
 }
 
 /** A choice from an earlier night. */

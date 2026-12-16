@@ -230,6 +230,19 @@ export function prefillKey(r: StepResult): string {
   });
 }
 
+/**
+ * A suggestion as the text saved with its confirmation (`prefill_key`). Whether someone is to be
+ * picked to die is part of it: the suggestion itself names nobody then.
+ */
+function suggestionKey(s: Resolution): string {
+  return prefillKey(toStepResult(s)) + (s.choices.some(c => c.kind === 'pick_victim') ? ' pick_victim' : '');
+}
+
+/** Whether the player picked to die in a confirmed step is no longer one who could be. */
+function victimGone(suggestion: Resolution, confirmed: Resolution): boolean {
+  return suggestion.choices.some(c => c.kind === 'pick_victim' && confirmed.deaths.some(d => !c.victims.some(v => v.death.seatId === d.seatId)));
+}
+
 export interface GenericStep {
   step: LoadedStep;
   /** What the character's module suggests as the night stands now. */
@@ -262,8 +275,9 @@ function suggestionFor(action: ActionInput, state: NightState, resolve: (action:
  * The generic step at this point of the night, or null: a character without one, the kill box, a
  * player who is still choosing, or one who acts by choosing but was asked nothing tonight (their
  * once-per-game ability is spent). While they are still choosing, a character whose module says
- * `actsUnanswered` gets the step without a choice, as long as it does something. The one place
- * that asks a module for its suggestion.
+ * `actsUnanswered` gets the step without a choice, as long as it does something. A step the
+ * Storyteller runs alone is there only when it has something to say (not for a Gossip killed
+ * before it). The one place that asks a module for its suggestion.
  */
 export function genericStep(night: LoadedNight, index: number): GenericStep | null {
   const step = night.steps[index];
@@ -275,10 +289,11 @@ export function genericStep(night: LoadedNight, index: number): GenericStep | nu
   const suggestion = suggestionFor(action ?? { seatId, actingAs, targetSeatIds: [] }, buildNightState(night, index), resolve);
   const prefill = toStepResult(suggestion);
   if (waiting && !confirmed && !prefill.blockedBy && !prefill.deaths.length && !prefill.effects.length && !prefill.revivals.length) return null;
+  if (!action && suggestion.outcome === 'no_action') return null;
   const key = action?.prefillKey ?? null;
   return {
     step, suggestion, prefill, confirmed: confirmed && toStepResult(confirmed),
-    outOfDate: confirmed !== null && key !== null && key !== prefillKey(prefill),
+    outOfDate: confirmed !== null && key !== null && (key !== suggestionKey(suggestion) || victimGone(suggestion, confirmed)),
   };
 }
 
@@ -340,7 +355,7 @@ export async function confirmStep(db: Db, gameId: string, input: { seatId: strin
     if (seemed.length) throw new AppError('BAD_REQUEST', 'That player already seemed to die tonight, marked by hand. Undo that death first, then confirm this step.');
 
     await applyResolution(tx, gameId, phase, actionId, chosen);
-    await tx.query('update night_actions set prefill_key = $2 where id = $1', [actionId, prefillKey(found.prefill)]);
+    await tx.query('update night_actions set prefill_key = $2 where id = $1', [actionId, suggestionKey(found.suggestion)]);
     await logEvent(tx, { gameId, phase, actor: 'st', type: 'step_confirmed', payload: { seatId: input.seatId, result: toStepResult(chosen) } });
     return { ring };
   });

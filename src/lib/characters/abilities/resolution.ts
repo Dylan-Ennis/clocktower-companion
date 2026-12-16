@@ -24,10 +24,7 @@ export function allowedResults(suggestion: Resolution, wanted: StepResult): Reso
           return at < 0 ? [r] : choice.seatIds.map(seatId => ({ ...r, effects: r.effects.map((e, i) => (i === at ? { ...e, seatId } : e)) }));
         });
       case 'pick_victim':
-        return results.flatMap(r => {
-          const at = r.deaths.findIndex(d => choice.seatIds.includes(d.seatId));
-          return at < 0 ? [r] : choice.seatIds.map(seatId => ({ ...r, deaths: r.deaths.map((d, i) => (i === at ? { ...d, seatId } : d)) }));
-        });
+        return results.flatMap(r => [r, ...choice.victims.map(v => ({ ...r, deaths: [...r.deaths, v.death], effects: [...r.effects, ...v.effects] }))]);
       case 'may_revive': {
         const back = choice.seatIds.filter(id => wanted.revivals.includes(id)).map(seatId => ({ seatId }));
         if (choice.atMost !== undefined && back.length > choice.atMost) return [];

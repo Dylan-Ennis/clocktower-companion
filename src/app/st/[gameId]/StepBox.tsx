@@ -33,8 +33,8 @@ interface Names { nameOf: (seatId: string | null) => string; charName: (characte
 
 type Survivors = NonNullable<NightRowCharacter['step']>['survivors'];
 
-/** A step's result as plain sentences: "Ann is drunk until dusk." `survivors`: those it leaves alive, if known. */
-function sentences(r: StepResult, actor: string, { nameOf, charName, night }: Names, survivors: Survivors = []): string[] {
+/** A step's result as plain sentences: "Ann is drunk until dusk." `survivors`: those it leaves alive, if known. `worked`: whether their ability works at this point of the night. */
+function sentences(r: StepResult, actor: string, { nameOf, charName, night }: Names, survivors: Survivors = [], worked = true): string[] {
   const saved = survivors.flatMap(s => (s.savedBy ? [`${nameOf(s.seatId)} survives: the ${charName(s.savedBy)}’s ability stops the kill.`] : []));
   const spared = survivors.filter(s => !s.savedBy).map(s => nameOf(s.seatId));
   // A death that only seems to happen comes with this effect on the same player.
@@ -49,13 +49,19 @@ function sentences(r: StepResult, actor: string, { nameOf, charName, night }: Na
     ...r.infoFor.map(i => `${nameOf(i.seatId)} learns something at dawn.`),
   ];
   // A poisoned or drunk player may still use up an ability, so there can be more to say.
-  if (r.outcome === 'poisoned_no_effect') said.unshift(`The ${actor} is poisoned or drunk: ${said.length ? 'the ability fails' : 'nothing happens'}.`);
+  if (r.outcome === 'poisoned_no_effect' || (r.outcome === 'recorded' && !worked && !said.length)) said.unshift(`The ${actor} is poisoned or drunk: ${said.length ? 'the ability fails' : 'nothing happens'}.`);
   if (r.outcome === 'exorcised') said.unshift(`The ${actor} was exorcised: tonight’s choice does nothing.`);
   return said.length ? said : ['Nothing happens.'];
 }
 
 /** What the Storyteller picked for each choice. */
-interface Picks { drunk?: string; victim?: string; revived?: string[] }
+interface Picks {
+  drunk?: string;
+  /** Who dies. 'nobody' is a pick too: until there is one, the step can't be confirmed. */
+  victim?: string;
+  revived?: string[];
+}
+const NOBODY = 'nobody';
 
 /** The suggestion with the Storyteller's picks in it. The server checks it against its own suggestion. */
 function withPicks(prefill: StepResult, choices: StepChoice[], picks: Picks): StepResult {
@@ -66,7 +72,13 @@ function withPicks(prefill: StepResult, choices: StepChoice[], picks: Picks): St
   };
   return choices.reduce((r, c) => {
     if (c.kind === 'pick_drunk') return { ...r, effects: move(r.effects, c.seatIds, picks.drunk, e => e.effect === 'drunk') };
-    if (c.kind === 'pick_victim') return { ...r, deaths: move(r.deaths, c.seatIds, picks.victim) };
+    if (c.kind === 'pick_victim') {
+      const v = c.victims.find(x => x.death.seatId === picks.victim);
+      return v ? {
+        ...r, deaths: [...r.deaths, { seatId: v.death.seatId, cause: v.death.cause }],
+        effects: [...r.effects, ...v.effects.map(({ seatId, effect, endsPhase }) => ({ seatId, effect, endsPhase: endsPhase ?? null }))],
+      } : r;
+    }
     if (c.kind === 'may_revive' && picks.revived) return { ...r, revivals: [...r.revivals.filter(id => !c.seatIds.includes(id)), ...picks.revived] };
     return r;
   }, prefill);
@@ -79,7 +91,7 @@ export function StepBox({ row, actor, names, act, post }: { row: NightRowCharact
     return (
       <div className="mt-3 rounded-lg border border-gold/30 bg-ink/50 p-3">
         <p className="font-display text-xs uppercase tracking-[0.2em] text-gold">Confirmed</p>
-        <Lines lines={sentences(step.confirmed, actor, names, step.survivors)} />
+        <Lines lines={sentences(step.confirmed, actor, names, step.survivors, row.worked)} />
         <ChangeButton seatId={row.seatId} act={act} post={post} />
       </div>
     );
@@ -102,6 +114,7 @@ function StepForm({ row, actor, names, act, post }: { row: NightRowCharacter; ac
   const { prefill, choices, confirmed, outOfDate, survivors } = row.step!;
   const [picks, setPicks] = useState<Picks>({});
   const result = withPicks(prefill, choices, picks);
+  const toPick = choices.some(c => c.kind === 'pick_victim') && picks.victim === undefined;
   const pick = (p: Picks) => setPicks({ ...picks, ...p });
   return (
     <div className={`mt-3 rounded-lg border p-3 ${outOfDate ? 'border-ember/60 bg-ember/10' : 'border-azure/40 bg-azure/10'}`}>
@@ -112,10 +125,10 @@ function StepForm({ row, actor, names, act, post }: { row: NightRowCharacter; ac
       {outOfDate && confirmed && (
         <p className="mt-1 text-sm text-mist">Something has changed since. You confirmed: {sentences(confirmed, actor, names).join(' ')}</p>
       )}
-      <Lines lines={sentences(result, actor, names, survivors)} />
-      {choices.map(c => <Choice key={c.kind} choice={c} result={result} nameOf={names.nameOf} group={`${row.seatId}-${c.kind}`} onPick={pick} />)}
+      <Lines lines={toPick ? [`The ${actor}’s ability kills someone tonight: you say who.`] : sentences(result, actor, names, survivors, row.worked)} />
+      {choices.map(c => <Choice key={c.kind} choice={c} result={result} victim={picks.victim} nameOf={names.nameOf} group={`${row.seatId}-${c.kind}`} onPick={pick} />)}
       <div className="mt-3 flex flex-wrap items-center gap-x-4">
-        <Button block={false} onClick={() => act(() => post('step', { seatId: row.seatId, result }))}>
+        <Button block={false} disabled={toPick} onClick={() => act(() => post('step', { seatId: row.seatId, result }))}>
           {outOfDate ? 'Confirm again' : 'Confirm'}
         </Button>
         {outOfDate && <ChangeButton seatId={row.seatId} act={act} post={post} />}
@@ -128,8 +141,8 @@ function Lines({ lines }: { lines: string[] }) {
   return <div className="mt-1">{lines.map(l => <p key={l}>{l}</p>)}</div>;
 }
 
-function Choice({ choice, result, nameOf, group, onPick }: {
-  choice: StepChoice; result: StepResult; nameOf: (seatId: string | null) => string; group: string; onPick: (p: Picks) => void;
+function Choice({ choice, result, victim, nameOf, group, onPick }: {
+  choice: StepChoice; result: StepResult; victim: string | undefined; nameOf: (seatId: string | null) => string; group: string; onPick: (p: Picks) => void;
 }) {
   switch (choice.kind) {
     case 'pick_drunk': {
@@ -183,9 +196,12 @@ function Choice({ choice, result, nameOf, group, onPick }: {
     case 'pick_victim':
       return (
         <div className="mt-2 max-w-xs">
-          <Select aria-label="Who dies" value={result.deaths.find(d => choice.seatIds.includes(d.seatId))?.seatId ?? ''} onChange={e => onPick({ victim: e.target.value })}>
-            {choice.seatIds.map(id => <option key={id} value={id}>{nameOf(id)}</option>)}
+          <Select aria-label="Who dies" value={victim ?? ''} onChange={e => onPick({ victim: e.target.value || undefined })}>
+            <option value="">Who dies?</option>
+            {choice.victims.map(v => <option key={v.death.seatId} value={v.death.seatId}>{nameOf(v.death.seatId)}</option>)}
+            <option value={NOBODY}>Nobody dies</option>
           </Select>
+          <p className="mt-1 text-sm text-mist">Players an ability keeps alive right now are not listed.</p>
         </div>
       );
     default:

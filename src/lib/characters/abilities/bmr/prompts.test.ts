@@ -1,14 +1,14 @@
 import { getCharacter } from '@/lib/characters';
-import type { NightSeat } from '@/lib/rules/nightChecklist';
+import type { NightSeat, WakeFacts } from '@/lib/rules/nightChecklist';
 import { DECOY_PROMPT, duskPromptFor } from '@/lib/rules/prompts';
 import { moduleFor } from '../registry';
 import type { ActionInput, ActiveEffect, NightState, PromptContext, SeatState } from '../types';
 
 const CAST = ['gambler', 'courtier', 'professor', 'exorcist', 'fool', 'goon', 'lunatic', 'assassin', 'po'];
 const SEATS: NightSeat[] = CAST.map(c => ({ seatId: c, characterId: c, drunkShownCharacterId: c === 'lunatic' ? 'pukka' : null, aliveAtDusk: c !== 'fool' }));
-const ask = (characterId: string, night: number, o: Partial<PromptContext> = {}) =>
+const ask = (characterId: string, night: number, o: Partial<PromptContext> & Pick<WakeFacts, 'today'> = {}) =>
   duskPromptFor({ seatId: characterId, characterId, drunkShownCharacterId: null, aliveAtDusk: true }, night, null,
-    { seats: SEATS, lastNight: o.lastNight ?? null, lastActed: o.lastActed ?? null, used: o.used ?? false });
+    { seats: SEATS, lastNight: o.lastNight ?? null, lastActed: o.lastActed ?? null, used: o.used ?? false, today: o.today });
 const chose = (...targetSeatIds: string[]): PromptContext['lastNight'] =>
   ({ targetSeatIds, characterId: null, choseNobody: targetSeatIds.length === 0 });
 
@@ -31,7 +31,9 @@ describe('what the phone asks', () => {
   });
   it('the Godfather chooses nobody on the first night: he only gets info', () => {
     expect(ask('godfather', 1)).toEqual(DECOY_PROMPT);
-    expect(ask('godfather', 2).recordAs).toBe('night_action');
+    expect(ask('godfather', 2)).toEqual(DECOY_PROMPT); // nor after a day no Outsider died
+    const today = { deaths: [{ seatId: 'goon', characterId: 'goon', team: 'outsider' as const, cause: 'execution' as const }], dayAbilities: [] };
+    expect(ask('godfather', 2, { today }).recordAs).toBe('night_action');
   });
 });
 

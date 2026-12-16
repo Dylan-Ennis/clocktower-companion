@@ -331,8 +331,8 @@ describe('Bad Moon Rising info', () => {
     else process.env.ALLOW_UNRELEASED_SCRIPTS = allowBefore;
   });
   const BMR = 'bad-moon-rising';
-  // Night 1 cast: 12 players, 7 Townsfolk, 2 Outsiders, 2 Minions, the Demon. Evil: the Godfather (4), the Devil's Advocate (7), the Pukka (8).
-  const FIRST = ['grandmother', 'chambermaid', 'sailor', 'godfather', 'lunatic', 'goon', 'devilsadvocate', 'pukka', 'innkeeper', 'tealady', 'pacifist', 'fool'];
+  // Night 1 cast: 12 players, 6 Townsfolk, 3 Outsiders (the Godfather adds one), 2 Minions, the Demon. Evil: the Godfather (4), the Devil's Advocate (7), the Pukka (8).
+  const FIRST = ['grandmother', 'chambermaid', 'sailor', 'godfather', 'lunatic', 'goon', 'devilsadvocate', 'pukka', 'innkeeper', 'tealady', 'pacifist', 'moonchild'];
   // Night 2 cast: 10 players. The Mastermind has nothing to do at night; the Po is the Demon.
   const WITH_ASSASSIN = ['sailor', 'innkeeper', 'chambermaid', 'grandmother', 'mastermind', 'po', 'assassin', 'tealady', 'pacifist', 'fool'];
   const WITH_TINKER = ['sailor', 'innkeeper', 'chambermaid', 'grandmother', 'tinker', 'goon', 'mastermind', 'devilsadvocate', 'tealady', 'pacifist', 'fool', 'po'];
@@ -436,10 +436,10 @@ describe('Bad Moon Rising info', () => {
     const listSent = async (who: string) => (await sentInfoFor(db, g.gameId, 'N1')).get(id(who))!.find(i => i.infoType === 'characters')!.draft;
     it('is sent the Outsiders in play, and the whole list comes back for the Storyteller', async () => {
       const draft = suggestInfo('godfather', await loadInfoContext(db, g.gameId, 'N1', id('godfather')))!;
-      expect(draft).toEqual({ type: 'characters', characterIds: ['lunatic', 'goon'] });
+      expect(draft).toEqual({ type: 'characters', characterIds: ['lunatic', 'goon', 'moonchild'] });
       await sendInfo(db, g.gameId, id('godfather'), { draft });
       const [row] = (await rows()).filter(r => r.player_id === g.seatOf('godfather').playerId);
-      expect(row).toMatchObject({ info_type: 'characters', info_text: 'The Outsiders in play: Lunatic, Goon.', info_is_true: 'true' });
+      expect(row).toMatchObject({ info_type: 'characters', info_text: 'The Outsiders in play: Lunatic, Goon, Moonchild.', info_is_true: 'true' });
       expect(await listSent('godfather')).toEqual(draft);
     });
     it('sending again replaces the list', async () => {
@@ -454,7 +454,7 @@ describe('Bad Moon Rising info', () => {
     });
     it('reaches his phone at dawn', async () => {
       await dawn(db, g.gameId);
-      expect(await revealNext(db, g.seatOf('godfather'))).toEqual({ kind: 'info', text: 'The Outsiders in play: Lunatic, Goon.' });
+      expect(await revealNext(db, g.seatOf('godfather'))).toEqual({ kind: 'info', text: 'The Outsiders in play: Lunatic, Goon, Moonchild.' });
     });
   });
 
@@ -631,7 +631,7 @@ describe('Bad Moon Rising info', () => {
     });
 
     it('is not given in a game under 7 players, to the Demon either', async () => {
-      const six = await startedGame(db, ['lunatic', 'sailor', 'godfather', 'pukka', 'innkeeper', 'tealady'], { scriptId: BMR });
+      const six = await startedGame(db, ['lunatic', 'sailor', 'godfather', 'pukka', 'innkeeper', 'goon'], { scriptId: BMR });
       await openNight(db, six.gameId);
       expect(suggestInfo('lunatic', await loadInfoContext(db, six.gameId, 'N1', six.seatOf('lunatic').id))).toBeNull();
       const { rows: told } = await db.query(`select 1 from info_given where game_id = $1 and info_type in ('demon_info', 'players')`, [six.gameId]);

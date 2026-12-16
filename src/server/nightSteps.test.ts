@@ -292,11 +292,12 @@ describe('steps the Storyteller runs alone, and the other choices', () => {
     expect(seat.is_alive).toBe(true);
   });
 
-  it('pick_victim: the Storyteller may move the death to another listed player only', async () => {
-    behave(() => resolution('recorded', { deaths: [death(id('fool'))], choices: [{ kind: 'pick_victim', seatIds: [id('fool'), id('pacifist')] }] }));
+  it('pick_victim: the Storyteller says who of the listed players dies, or nobody', async () => {
+    const victims = ['fool', 'pacifist'].map(w => ({ death: death(id(w)), effects: [] }));
+    behave(() => resolution('recorded', { choices: [{ kind: 'pick_victim', victims }] }));
     const p = await prefill('tinker');
     const kills = (...who: string[]): StepResult => ({ ...p, deaths: who.map(w => ({ seatId: id(w), cause: 'ability' })) });
-    for (const r of [kills('tealady'), kills(), kills('fool', 'pacifist')]) expect((await errOf(confirm('tinker', r)))?.code).toBe('INVALID_INPUT');
+    for (const r of [kills('tealady'), kills('fool', 'pacifist')]) expect((await errOf(confirm('tinker', r)))?.code).toBe('INVALID_INPUT');
     await confirm('tinker', kills('pacifist'));
     const { rows } = await db.query('select player_id, caused_by_player_id, source_character_id from deaths where game_id = $1', [g.gameId]);
     expect(rows).toEqual([{ player_id: player('pacifist'), caused_by_player_id: player('tinker'), source_character_id: 'tinker' }]);
@@ -466,9 +467,11 @@ describe('what becomes of a step when its character dies or is drunk', () => {
   const impaired = async () => (await dayView(db, g.gameId))!.impairedSeatIds;
 
   it('the Sailor’s target is sober for later steps and the next day once the Sailor is dead', async () => {
+    // A true statement gives the Gossip a place in the night, after the Assassin.
+    await db.query(`insert into day_abilities (game_id, phase, player_id, character_id, result) values ($1, 'D1', $2, 'gossip', 'gossip_true')`, [g.gameId, player('gossip')]);
     await submit('sailor', 'gossip');
     await confirm('sailor');
-    expect(await row('gossip')).toMatchObject({ worked: false }); // acts after the Assassin
+    expect(await row('gossip')).toMatchObject({ worked: false });
     await submit('assassin', 'sailor');
     await confirm('assassin');
     expect(await row('gossip')).toMatchObject({ worked: true });
@@ -697,7 +700,7 @@ describe('the Demons, night after night', () => {
   const deathsIn = async (phase: string) =>
     (await db.query<{ player_id: string }>('select player_id from deaths where game_id = $1 and phase = $2 order by created_at', [g.gameId, phase])).rows.map(d => d.player_id);
   // 10 players, 7/0/2/1.
-  const castWith = (demon: string) => ['innkeeper', 'courtier', 'professor', 'exorcist', 'chambermaid', 'gossip', 'fool', 'godfather', 'assassin', demon];
+  const castWith = (demon: string) => ['innkeeper', 'courtier', 'professor', 'exorcist', 'chambermaid', 'gossip', 'fool', 'mastermind', 'assassin', demon];
 
   describe('the Pukka', () => {
     beforeEach(async () => {

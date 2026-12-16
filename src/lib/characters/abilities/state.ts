@@ -7,7 +7,7 @@ import { realDeaths } from './deaths';
 import { storytellerPoison } from './effects';
 import { effectCounts, isHealthy, liveEffects } from './health';
 import { moduleOrNull } from './registry';
-import type { ActionInput, ActiveEffect, EffectKind, NightState, Resolution, SeatState } from './types';
+import type { ActionInput, ActiveEffect, EffectKind, NightState, PlannedDeath, Resolution, SeatState } from './types';
 
 /** One character's place in tonight's order. */
 export interface NightStep {
@@ -38,6 +38,7 @@ export interface NightInput {
   /** Handed on as they are to `NightState`. */
   seed?: string;
   lastNight?: NightState['lastNight'];
+  today?: NightState['today'];
 }
 
 /**
@@ -77,8 +78,9 @@ export function automaticEffects<S extends NightStep>(input: NightInput & { step
 }
 
 function walkNight(input: NightInput, beforeIndex: number): { state: NightState; automatic: { effect: ActiveEffect; index: number }[] } {
-  const { night, overrides, seed, lastNight } = input;
+  const { night, overrides, seed, lastNight, today } = input;
   let seats = input.seats;
+  const deaths: PlannedDeath[] = [];
   let effects: ActiveEffect[] = [];
   const automatic: { effect: ActiveEffect; index: number }[] = [];
 
@@ -102,7 +104,9 @@ function walkNight(input: NightInput, beforeIndex: number): { state: NightState;
   const change = (seatId: string, to: Partial<SeatState>) => {
     seats = seats.map(s => (s.seatId === seatId ? { ...s, ...to } : s));
   };
-  const now = (): NightState => ({ night, seats, effects: liveEffects(effects, seats), seed, ...(lastNight ? { lastNight } : {}) });
+  const now = (): NightState => ({
+    night, seats, effects: liveEffects(effects, seats), seed, ...(lastNight ? { lastNight } : {}), ...(deaths.length ? { deaths: [...deaths] } : {}), ...(today ? { today } : {}),
+  });
 
   add(input.carried);
   add(Object.keys(overrides).filter(seatId => overrides[seatId] === true).map(storytellerPoison));
@@ -118,7 +122,10 @@ function walkNight(input: NightInput, beforeIndex: number): { state: NightState;
     if (confirmed) {
       effects = effects.filter(e => !endsWithStep(e, seatId, actingAs));
       add(confirmed.effects.map(e => withSourceNeeds({ ...e, sourceCharacterId: sourceCharacterOf(e, actingAs) })));
-      for (const d of realDeaths(confirmed.deaths, confirmed.effects)) change(d.seatId, { alive: false });
+      for (const d of realDeaths(confirmed.deaths, confirmed.effects)) {
+        change(d.seatId, { alive: false });
+        deaths.push(d);
+      }
       for (const c of confirmed.roleChanges) change(c.seatId, { characterId: c.toCharacterId, alignment: c.toAlignment });
       for (const r of confirmed.revivals) {
         // What they did before they died has ended. Coming back does not bring it back.

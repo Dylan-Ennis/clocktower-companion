@@ -183,7 +183,7 @@ export async function executedToday(tx: Db, gameId: string, night: number): Prom
 }
 
 /** Everything a character's `wakes` may ask about: the day before this night, and the deaths of this night so far. */
-export async function loadWakeFacts(tx: Db, gameId: string, night: number): Promise<Required<WakeFacts>> {
+export async function loadWakeFacts(tx: Db, gameId: string, night: number): Promise<Required<Omit<WakeFacts, 'carried'>>> {
   const { rows } = await tx.query<{
     kind: 'death' | 'ability'; phase: string; seat_id: string; character_id: string; what: string; target_seat_id: string | null;
   }>(
@@ -272,9 +272,10 @@ export async function loadNight(tx: Db, gameId: string, phase: string, snapshot:
   const { facts, actions, overrides, lastNight } = await loadFacts(tx, gameId, phase, snapshot);
   const saved = await savedResults(tx, gameId, phase, actions, snapshot);
   const { rows: [game] } = await tx.query<{ script_id: string }>('select script_id from games where id = $1', [gameId]);
+  const carried = await loadCarriedEffects(tx, gameId, phase);
+  const wakeFacts = { ...(await loadWakeFacts(tx, gameId, night)), carried };
   const checklist = buildNightChecklist({
-    scriptId: game.script_id, night, playerCount: snapshot.length, seats: snapshot,
-    ...(await loadWakeFacts(tx, gameId, night)),
+    scriptId: game.script_id, night, playerCount: snapshot.length, seats: snapshot, confirmed: actions.filter(a => a.outcome !== null), ...wakeFacts,
   });
   const steps = checklist.flatMap((step): LoadedStep[] => {
     if (step.kind !== 'character') return [];
@@ -289,15 +290,16 @@ export async function loadNight(tx: Db, gameId: string, phase: string, snapshot:
   });
   if (saved.byHand) addDeathsByHand(steps, saved.byHand, phase, snapshot);
   return {
-    night, overrides, checklist, actions, facts, steps, lastNight,
+    night, overrides, checklist, actions, facts, steps, lastNight, carried, today: wakeFacts.today,
     seed: `${gameId}:${phase}`,
-    seats: snapshot.map(s => ({
-      seatId: s.seatId, seatNumber: s.seatNumber, characterId: s.characterId,
-      shownCharacterId: s.actingAs !== s.characterId ? s.actingAs : null,
-      alignment: saved.alignmentAtDusk.get(s.seatId) ?? getCharacter(s.characterId).defaultAlignment,
-      aliveAtDusk: s.aliveAtDusk, alive: s.aliveAtDusk,
-    })),
-    carried: await loadCarriedEffects(tx, gameId, phase),
+    seats: snapshot.map(s => {
+      const alignment = saved.alignmentAtDusk.get(s.seatId) ?? getCharacter(s.characterId).defaultAlignment;
+      return {
+        seatId: s.seatId, seatNumber: s.seatNumber, characterId: s.characterId,
+        shownCharacterId: s.actingAs !== s.characterId ? s.actingAs : null,
+        alignment, alignmentAtDusk: alignment, aliveAtDusk: s.aliveAtDusk, alive: s.aliveAtDusk,
+      };
+    }),
   };
 }
 

@@ -51,6 +51,19 @@ describe('a step box for several kills', () => {
     expect(html(row({ step: step({ prefill: result({ deaths: die('s4') }), confirmed: result({ deaths: die('s4') }), survivors }) }))).toContain(said);
   });
 
+  it('someone the Storyteller must pick to die: nobody is filled in, and it cannot be confirmed until they have said', () => {
+    const death = (seatId: string) => ({ seatId, cause: 'ability' as const, sourceCharacterId: 'gossip', sourceSeatId: 's3' });
+    const pick = { kind: 'pick_victim' as const, victims: ['s1', 's2'].map(s => ({ death: death(s), effects: [] })) };
+    const gossip = { seatId: 's3', characterId: 'gossip', actingAs: 'gossip', realPrompt: false, submission: null };
+    const out = html(row({ ...gossip, step: step({ prefill: result({ outcome: 'recorded' }), choices: [pick] }) }));
+    expect(out).toContain('The Gossip’s ability kills someone tonight: you say who.');
+    expect(out).toMatch(/Who dies\?<\/option><option value="s1">Ann<\/option><option value="s2">Bo<\/option><option value="nobody">Nobody dies</);
+    expect(out).toMatch(/<button[^>]* disabled=""[^>]*>Confirm</);
+    const ill = html(row({ ...gossip, worked: false, step: step({ prefill: result({ outcome: 'recorded' }) }) }));
+    expect(ill).toContain('The Gossip is poisoned or drunk: nothing happens.');
+    expect(ill).not.toMatch(/<button[^>]* disabled=""[^>]*>Confirm</);
+  });
+
   it('a choice still open is said to be, next to a step that does not wait for it', () => {
     const out = html(row({ actingAs: 'pukka', submission: null, step: step({ prefill: result({ deaths: die('s1') }) }) }));
     expect(out).toContain('Waiting for their choice…');
@@ -96,6 +109,13 @@ describe('the question at dawn', () => {
     const r = row({ step: step({ prefill: result({ deaths: die('s1', 's2') }) }) });
     expect(dawnQuestion(nightOf(r), id => NAMES[id], ['s1'])).toBe('Dawn now? (1 step is not confirmed: Bo is due to die.) Open prompts will close.');
     expect(dawnQuestion(nightOf(r), id => NAMES[id], ['s1', 's2'])).toBe('Dawn now? (1 step is not confirmed.) Open prompts will close.');
+  });
+
+  it('says when somebody is still to be picked to die', () => {
+    const pick = step({ prefill: result({ outcome: 'recorded' }), choices: [{ kind: 'pick_victim', victims: [{ death: { ...die('s1')[0], sourceCharacterId: 'gossip', sourceSeatId: 's3' }, effects: [] }] }] });
+    expect(ask(row({ step: pick }))).toBe('Dawn now? (1 step is not confirmed: who dies is still to be picked.) Open prompts will close.');
+    expect(ask(row({ step: pick }), row({ step: step({ prefill: result({ deaths: die('s2') }) }) })))
+      .toBe('Dawn now? (2 steps are not confirmed: Bo is due to die, who dies is still to be picked.) Open prompts will close.');
   });
 
   it('is plain when nothing is left', () => {

@@ -17,13 +17,15 @@ export interface NightSeat {
  * What decides which characters wake, besides the seats: the day just over, and this night's deaths
  * so far. Left out, nothing happened.
  */
-export type WakeFacts = Pick<WakeContext, 'executedToday' | 'becameDemonTodaySeatId'> & Partial<Pick<WakeContext, 'today' | 'tonightDeaths'>>;
+export type WakeFacts = Pick<WakeContext, 'executedToday' | 'becameDemonTodaySeatId'> & Partial<Pick<WakeContext, 'today' | 'tonightDeaths' | 'carried'>>;
 
 export interface NightContext extends WakeFacts {
   scriptId: string;
   night: number;
   playerCount: number;
   seats: NightSeat[];
+  /** Steps the Storyteller has confirmed tonight. They stay on the list even if what woke them is taken back, so they can be too. */
+  confirmed?: { seatId: string; actingAs: string }[];
 }
 
 export type ChecklistStep =
@@ -62,8 +64,8 @@ export const asSeat = (seat: NightSeat, index: number): SeatState => ({
  */
 export function wakesTonight(c: Character, seat: SeatState, night: number, facts: WakeFacts): boolean {
   if ((night === 1 ? c.firstNightOrder : c.otherNightOrder) === null) return false;
-  const { executedToday, becameDemonTodaySeatId, today = { deaths: [], dayAbilities: [] }, tonightDeaths = [] } = facts;
-  return moduleFor(c.id).wakes?.({ night, seat, executedToday, becameDemonTodaySeatId, today, tonightDeaths }) ?? true;
+  const { executedToday, becameDemonTodaySeatId, today = { deaths: [], dayAbilities: [] }, tonightDeaths = [], carried } = facts;
+  return moduleFor(c.id).wakes?.({ night, seat, executedToday, becameDemonTodaySeatId, today, tonightDeaths, carried }) ?? true;
 }
 
 /** The ST's checklist for one night, in official night order. */
@@ -94,9 +96,10 @@ export function buildNightChecklist(ctx: NightContext): ChecklistStep[] {
   const takesOver = firstNight ? [] : script.characterIds.map(getCharacter).filter(c => moduleFor(c.id).onDemonDeath);
 
   ctx.seats.forEach((seat, index) => {
-    if (!seat.aliveAtDusk) return;
+    if (!seat.aliveAtDusk && !moduleFor(seat.characterId).actsWhenDead) return;
     const acting = actingCharacterFor(seat);
-    const wakes = (c: Character) => wakesTonight(c, asSeat(seat, index), ctx.night, ctx);
+    const wakes = (c: Character) => wakesTonight(c, asSeat(seat, index), ctx.night, ctx)
+      || !!ctx.confirmed?.some(s => s.seatId === seat.seatId && s.actingAs === c.id && orderOf(c) !== null);
     if (seat.seatId === ctx.becameDemonTodaySeatId) {
       for (const c of takesOver) if (c.id !== acting.id && wakes(c)) entries.push({ order: orderOf(c)!, step: characterStep(seat, c) });
     }

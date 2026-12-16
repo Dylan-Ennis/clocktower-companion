@@ -155,6 +155,15 @@ export function killsResolution(landed: ReturnType<typeof landDeaths>): Resoluti
   return resolution(landed.deaths.length ? 'kill_succeeded' : landed.blockedBy ? 'blocked' : 'recorded', landed);
 }
 
+/** A step that is one death by the character's own ability (the Godfather's, the Moonchild's): it lands, or something stops it. */
+export function abilityDeath(seatId: string, by: Pick<ActionInput, 'seatId' | 'actingAs'>, state: NightState): Resolution {
+  const death: PlannedDeath = { seatId, cause: 'ability', sourceCharacterId: by.actingAs, sourceSeatId: by.seatId };
+  const { lands, blockedBy, extraEffects } = deathOutcome(death, state);
+  return resolution(blockedBy ? 'blocked' : 'recorded', {
+    deaths: lands ? [death] : [], effects: extraEffects, blockedBy: blockedBy ?? undefined, survivors: blockedBy ? [{ seatId, savedBy: blockedBy }] : [],
+  });
+}
+
 /** The character whose ability stops this death, or null: `deathOutcome` when only that matters. */
 export function deathBlockedBy(death: PlannedDeath, state: NightState): string | null {
   return deathOutcome(death, state).blockedBy;

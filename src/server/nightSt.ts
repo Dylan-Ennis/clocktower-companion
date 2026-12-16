@@ -43,7 +43,11 @@ export interface NightRowCharacter {
   realPrompt: boolean;
   submission: Submission | null;
   kill: { suggestion: KillSuggestion | null; confirmed: ConfirmedKill | null; locked: boolean } | null;
-  /** The step the Storyteller confirms: null while the player is still choosing, and for every character without one. */
+  /**
+   * The step the Storyteller confirms. Null for a character without one, when a step the
+   * Storyteller runs alone has nothing to say, and while the player is still choosing, unless their
+   * ability does something whatever they choose (the Pukka's kill of last night's player).
+   */
   step: {
     /** Today's suggestion, and what the Storyteller may change in it. */
     prefill: StepResult; choices: StepChoice[];
