@@ -1,4 +1,21 @@
-import type { CharacterModule } from '../types';
+import { demonAttack } from '../deaths';
+import { isHealthy } from '../health';
+import type { CharacterModule, StepChoice } from '../types';
 
-/** Behaviour comes in a later task. */
-export const shabaloth: CharacterModule = { id: 'shabaloth' };
+export const shabaloth: CharacterModule = {
+  id: 'shabaloth',
+  /**
+   * Kills the two players it chose, in that order. The Storyteller may first bring back one player it
+   * chose last night who is dead now, even if it was exorcised tonight. One it chose again tonight is
+   * left out: they would only die again.
+   */
+  resolve(action, state) {
+    const result = demonAttack(action, state);
+    const me = state.seats.find(s => s.seatId === action.seatId);
+    if (!me || !isHealthy(me, state.effects)) return result;
+    const chosen = state.lastNight?.find(c => c.seatId === me.seatId && c.actingAs === action.actingAs)?.targetSeatIds ?? [];
+    const seatIds = chosen.filter(id => !action.targetSeatIds.includes(id) && state.seats.some(s => s.seatId === id && !s.alive));
+    const choices: StepChoice[] = seatIds.length ? [{ kind: 'may_revive', seatIds, atMost: 1 }] : [];
+    return { ...result, choices };
+  },
+};

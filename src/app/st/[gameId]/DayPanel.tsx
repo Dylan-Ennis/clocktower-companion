@@ -16,6 +16,9 @@ const CAUSE: Record<string, string> = {
   demon_kill: 'killed by the Demon (marked late)',
 };
 
+/** After a name: dead for the table, whether really or not. */
+const markOf = (s: StView['seats'][number]) => (s.isAlive && !s.looksDead ? '' : ' †');
+
 /** The day, logged in a few taps: nominations, votes, the block, the execution, and public abilities. */
 export function DayPanel({ view, act, offsetMs }: { view: StView; act: Act; offsetMs: number }) {
   const day = view.day as DayView;
@@ -27,6 +30,7 @@ export function DayPanel({ view, act, offsetMs }: { view: StView; act: Act; offs
   const swFor = (seatId: string) => scarletWomanFor(view, seatId);
 
   const alive = view.seats.filter(s => s.isAlive);
+  const nominators = alive.filter(s => !s.looksDead);
   const nominatedBy = new Set(day.nominations.map(n => n.nominatorSeatId));
   const nominated = new Set(day.nominations.map(n => n.nomineeSeatId));
   const block = day.nominations.find(n => n.onTheBlock && !n.executed);
@@ -59,7 +63,7 @@ export function DayPanel({ view, act, offsetMs }: { view: StView; act: Act; offs
       )}
 
       <NewNomination
-        nominators={alive.filter(s => !nominatedBy.has(s.id))}
+        nominators={nominators.filter(s => !nominatedBy.has(s.id))}
         nominees={view.seats.filter(s => !nominated.has(s.id))}
         onNominate={(a, b) => act(() => post('nominate', { nominatorSeatId: a, nomineeSeatId: b }))}
       />
@@ -129,7 +133,7 @@ function NewNomination({ nominators, nominees, onNominate }: {
       </Select>
       <Select aria-label="Nominee" value={of} onChange={e => setOf(e.target.value)}>
         <option value="">Who is nominated?</option>
-        {nominees.map(s => <option key={s.id} value={s.id}>{s.displayName}{s.isAlive ? '' : ' †'}</option>)}
+        {nominees.map(s => <option key={s.id} value={s.id}>{s.displayName}{markOf(s)}</option>)}
       </Select>
       <Button block={false} disabled={!by || !of} onClick={() => { onNominate(by, of); setBy(''); setOf(''); }}>Nominate</Button>
     </div>
@@ -139,7 +143,7 @@ function NewNomination({ nominators, nominees, onNominate }: {
 function NominationRow({ n, view, day, nameOf, act, post }: {
   n: NominationView; view: StView; day: DayView; nameOf: (id: string) => string; act: Act; post: (path: string, body: unknown) => Promise<unknown>;
 }) {
-  const voters = view.seats.filter(s => s.isAlive || !s.ghostVoteUsed || n.yesSeatIds?.includes(s.id));
+  const voters = view.seats.filter(s => (s.isAlive && !s.looksDead) || !s.ghostVoteUsed || n.yesSeatIds?.includes(s.id));
   const [yes, setYes] = useState<string[]>(n.yesSeatIds ?? []);
   const fullSaved = JSON.stringify([...(n.yesSeatIds ?? [])].sort()) === JSON.stringify([...yes].sort());
   return (
@@ -195,7 +199,7 @@ function NominationRow({ n, view, day, nameOf, act, post }: {
                 <button key={s.id} aria-pressed={on} disabled={n.executed}
                   onClick={() => setYes(y => (on ? y.filter(x => x !== s.id) : [...y, s.id]))}
                   className={`min-h-12 rounded-full border px-3 ${on ? 'border-gold bg-gold/25' : 'border-gold/25 text-mist'}`}>
-                  {s.displayName}{s.isAlive ? '' : ' †'}
+                  {s.displayName}{markOf(s)}
                 </button>
               );
             })}
@@ -273,7 +277,7 @@ function SlayerBox({ view, day, daySeats, swFor, nameOf, onShoot }: {
 }) {
   // Only the real Slayer (or the Drunk who thinks they're the Slayer) can shoot; bluffed shots aren't logged.
   const shooter = slayerShooter(
-    view.seats.map(x => ({ id: x.id, characterId: x.currentCharacterId, isAlive: x.isAlive, drunkShownCharacterId: x.drunkShownCharacterId })),
+    view.seats.map(x => ({ id: x.id, characterId: x.currentCharacterId, isAlive: x.isAlive && !x.looksDead, drunkShownCharacterId: x.drunkShownCharacterId })),
     day.slayerUsedSeatIds,
   ) ?? '';
   const [target, setTarget] = useState('');
@@ -292,7 +296,7 @@ function SlayerBox({ view, day, daySeats, swFor, nameOf, onShoot }: {
         <p>{nameOf(shooter)} shoots</p>
         <Select aria-label="Target" value={target} onChange={e => { setTarget(e.target.value); setOverride(null); }}>
           <option value="">At whom?</option>
-          {view.seats.map(x => <option key={x.id} value={x.id}>{x.displayName}{x.isAlive ? '' : ' †'}</option>)}
+          {view.seats.map(x => <option key={x.id} value={x.id}>{x.displayName}{markOf(x)}</option>)}
         </Select>
       </div>
       {preview && (

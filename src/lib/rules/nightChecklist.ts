@@ -9,15 +9,21 @@ export interface NightSeat {
   drunkShownCharacterId: string | null;
   /** Alive at the start of this night. Build from the dusk snapshot so rows never vanish mid-night. */
   aliveAtDusk: boolean;
+  /** Really alive, but dead for everyone at the table since before this night (the Zombuul after its first death). */
+  looksDead?: boolean;
 }
 
-export interface NightContext {
+/**
+ * What decides which characters wake, besides the seats: the day just over, and this night's deaths
+ * so far. Left out, nothing happened.
+ */
+export type WakeFacts = Pick<WakeContext, 'executedToday' | 'becameDemonTodaySeatId'> & Partial<Pick<WakeContext, 'today' | 'tonightDeaths'>>;
+
+export interface NightContext extends WakeFacts {
   scriptId: string;
   night: number;
   playerCount: number;
   seats: NightSeat[];
-  executedToday: boolean;
-  becameDemonTodaySeatId: string | null;
 }
 
 export type ChecklistStep =
@@ -50,6 +56,16 @@ export const asSeat = (seat: NightSeat, index: number): SeatState => ({
   alignment: getCharacter(seat.characterId).defaultAlignment, aliveAtDusk: seat.aliveAtDusk, alive: seat.aliveAtDusk,
 });
 
+/**
+ * Whether this character wakes for this seat tonight: it has a night order, and its module's `wakes`
+ * (if any) agrees. The checklist and the phone's question both ask here.
+ */
+export function wakesTonight(c: Character, seat: SeatState, night: number, facts: WakeFacts): boolean {
+  if ((night === 1 ? c.firstNightOrder : c.otherNightOrder) === null) return false;
+  const { executedToday, becameDemonTodaySeatId, today = { deaths: [], dayAbilities: [] }, tonightDeaths = [] } = facts;
+  return moduleFor(c.id).wakes?.({ night, seat, executedToday, becameDemonTodaySeatId, today, tonightDeaths }) ?? true;
+}
+
 /** The ST's checklist for one night, in official night order. */
 export function buildNightChecklist(ctx: NightContext): ChecklistStep[] {
   if (!Number.isInteger(ctx.night) || ctx.night < 1) throw new RangeError(`Night numbers start at 1 (got ${ctx.night})`);
@@ -74,21 +90,17 @@ export function buildNightChecklist(ctx: NightContext): ChecklistStep[] {
     // The Drunk's row also reminds the ST that their ability never works.
     hints: showsAnother(seat) ? [...acting.hints, ...getCharacter(seat.characterId).hints] : acting.hints,
   });
-  /** Whether this character wakes for this seat tonight: it has a night order, and its module's `wakes` (if any) agrees. */
-  const wakes = (c: Character, wake: WakeContext) => orderOf(c) !== null && (moduleFor(c.id).wakes?.(wake) ?? true);
   // A character that can make someone the Demon by day (the Scarlet Woman) wakes them that night under its own name.
   const takesOver = firstNight ? [] : script.characterIds.map(getCharacter).filter(c => moduleFor(c.id).onDemonDeath);
 
   ctx.seats.forEach((seat, index) => {
     if (!seat.aliveAtDusk) return;
     const acting = actingCharacterFor(seat);
-    const wake: WakeContext = {
-      night: ctx.night, seat: asSeat(seat, index), executedToday: ctx.executedToday, becameDemonTodaySeatId: ctx.becameDemonTodaySeatId,
-    };
+    const wakes = (c: Character) => wakesTonight(c, asSeat(seat, index), ctx.night, ctx);
     if (seat.seatId === ctx.becameDemonTodaySeatId) {
-      for (const c of takesOver) if (c.id !== acting.id && wakes(c, wake)) entries.push({ order: orderOf(c)!, step: characterStep(seat, c) });
+      for (const c of takesOver) if (c.id !== acting.id && wakes(c)) entries.push({ order: orderOf(c)!, step: characterStep(seat, c) });
     }
-    if (wakes(acting, wake)) entries.push({ order: orderOf(acting)!, step: characterStep(seat, acting) });
+    if (wakes(acting)) entries.push({ order: orderOf(acting)!, step: characterStep(seat, acting) });
     // Told something at Start (the Lunatic): on the first night they have a row even if the Demon they think they are does nothing then.
     else if (firstNight && moduleFor(seat.characterId).info?.atStart) {
       const own = getCharacter(seat.characterId);

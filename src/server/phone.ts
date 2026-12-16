@@ -2,7 +2,7 @@ import type { Db } from '@/server/db';
 import { getCharacter } from '@/lib/characters';
 import type { SeatRow } from '@/server/games';
 import { hasOpenPrompt } from '@/server/nightPhone';
-import { publiclyAlive, tableView, type TableView } from '@/server/table';
+import { PUBLIC_LIFE_SQL, publiclyAlive, tableView, type PublicLifeRow, type TableView } from '@/server/table';
 
 /**
  * Everything a player's phone may know, right now. It never carries role or info content:
@@ -66,12 +66,11 @@ export async function phoneView(db: Db, seat: SeatRow): Promise<PhoneView> {
  * confirmed during the night never shows before dawn.
  */
 async function lifeOf(db: Db, seat: SeatRow, phase: string | null): Promise<Life> {
-  const { rows: [s] } = await db.query<{ is_alive: boolean; ghost_vote_used: boolean; alive_at_dusk: boolean | null }>(
-    `select s.is_alive, s.ghost_vote_used,
-            (select np.alive_at_dusk from night_prompts np where np.seat_id = s.id and np.phase = $2 and np.kind = 'dusk') as alive_at_dusk
+  const { rows: [s] } = await db.query<PublicLifeRow & { ghost_vote_used: boolean }>(
+    `select s.ghost_vote_used, ${PUBLIC_LIFE_SQL}
      from seats s where s.id = $1`,
     [seat.id, phase ?? '']);
-  const alive = publiclyAlive(phase, s.is_alive, s.alive_at_dusk);
+  const alive = publiclyAlive(phase, s);
   return { dead: !alive, ghostVoteUsed: s.ghost_vote_used };
 }
 

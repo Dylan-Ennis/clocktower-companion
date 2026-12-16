@@ -1,14 +1,18 @@
 import type { Db } from '@/server/db';
 import { charactersForScript, getCharacter } from '@/lib/characters';
+import { seemingDeath } from '@/lib/characters/abilities/deaths';
 import { dayOf } from '@/lib/characters/abilities/effects';
 import { isImpaired, liveEffects } from '@/lib/characters/abilities/health';
 import { moduleFor } from '@/lib/characters/abilities/registry';
+import { buildNightState } from '@/lib/characters/abilities/state';
+import type { DeathCause, NightState } from '@/lib/characters/abilities/types';
 import { demonSuccessor, onTheBlock, virginTrigger, voteThreshold, type DaySeat } from '@/lib/rules/day';
-import { loadActiveEffects } from '@/server/effects';
+import { loadActiveEffects, publiclyAliveSql, writeEffect } from '@/server/effects';
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
-import { lockNightGame, nightNumber, type NightGame, type Rings } from '@/server/night';
+import { loadNight, loadSnapshot, lockNightGame, nightNumber, type NightGame, type Rings } from '@/server/night';
 import { isUuid } from '@/server/sql';
+import { settleSeats } from '@/server/steps';
 
 /** A nomination of a player whose ability reacts to it (the Virgin): what should happen and what was recorded. */
 export interface VirginView { triggers: boolean; registrationPossible: boolean; recorded: 'virgin_triggered' | 'no_effect' | null }
@@ -31,6 +35,7 @@ export interface NominationView {
 
 export interface DayView {
   phase: string;
+  /** Who the table knows as alive: the count the vote threshold comes from. */
   aliveCount: number;
   threshold: number;
   loggingLevel: 'light' | 'full';
@@ -45,7 +50,10 @@ export interface DayView {
   shotsToday: { abilityId: string; shooterSeatId: string; targetSeatId: string; hit: boolean }[];
 }
 
+/** `alive` is the truth, for the rules of the game. What players see and may do goes by `publiclyAlive`. */
 export interface DaySeatRow extends DaySeat {
+  /** Alive as far as the table knows: false too for a player who only looks dead (the Zombuul). */
+  publiclyAlive: boolean;
   playerId: string;
   channelKey: string;
   ghostVoteUsed: boolean;
@@ -58,14 +66,14 @@ export interface DaySeatRow extends DaySeat {
 export async function daySeats(tx: Db, gameId: string, day: number): Promise<DaySeatRow[]> {
   const active = await loadActiveEffects(tx, gameId, dayOf(day));
   const { rows } = await tx.query<{
-    id: string; seat_number: number; current_character_id: string; is_alive: boolean; player_id: string; channel_key: string; ghost_vote_used: boolean;
+    id: string; seat_number: number; current_character_id: string; is_alive: boolean; publicly_alive: boolean; player_id: string; channel_key: string; ghost_vote_used: boolean;
   }>(
-    `select id, seat_number, current_character_id, is_alive, player_id, channel_key, ghost_vote_used
-     from seats where game_id = $1 order by seat_number`,
+    `select s.id, s.seat_number, s.current_character_id, s.is_alive, ${publiclyAliveSql('s')} as publicly_alive, s.player_id, s.channel_key, s.ghost_vote_used
+     from seats s where s.game_id = $1 order by s.seat_number`,
     [gameId]);
   const effects = liveEffects(active, rows.map(r => ({ seatId: r.id, characterId: r.current_character_id, alive: r.is_alive })));
   return rows.map(r => ({
-    seatId: r.id, seatNumber: r.seat_number, characterId: r.current_character_id, alive: r.is_alive,
+    seatId: r.id, seatNumber: r.seat_number, characterId: r.current_character_id, alive: r.is_alive, publiclyAlive: r.publicly_alive,
     impaired: isImpaired(r.id, effects), effects, playerId: r.player_id, channelKey: r.channel_key, ghostVoteUsed: r.ghost_vote_used,
   }));
 }
@@ -147,6 +155,9 @@ async function nominatedBefore(tx: Db, gameId: string, nomineePlayerId: string, 
   return rows.length > 0;
 }
 
+/** How many players the table knows as alive. */
+const publicCount = (seats: DaySeatRow[]) => seats.filter(s => s.publiclyAlive).length;
+
 /** The ST's day log, or null outside the day. */
 export async function dayView(db: Db, gameId: string): Promise<DayView | null> {
   const { rows: [game] } = await db.query<{ status: string; current_phase: string | null; logging_level: 'light' | 'full'; play_mode: 'in_person' | 'online' }>(
@@ -156,7 +167,7 @@ export async function dayView(db: Db, gameId: string): Promise<DayView | null> {
   const day = nightNumber(phase);
   const seats = await daySeats(db, gameId, day);
   const seatByPlayer = new Map(seats.map(s => [s.playerId, s]));
-  const aliveCount = seats.filter(s => s.alive).length;
+  const aliveCount = publicCount(seats);
 
   const noms = await nominationsOn(db, gameId, phase);
   const { rows: votes } = await db.query<{ nomination_id: string; voter_id: string; voted_yes: boolean }>(
@@ -208,7 +219,7 @@ export async function dayView(db: Db, gameId: string): Promise<DayView | null> {
   };
 }
 
-/** A nomination: the threshold is fixed from the living players right now. */
+/** A nomination: the threshold is fixed from the players the table knows as alive right now. */
 export async function addNomination(
   db: Db, gameId: string, nominatorSeatId: string, nomineeSeatId: string, opts: { byPhone?: boolean } = {},
 ): Promise<Rings & { nominationId: string }> {
@@ -216,11 +227,11 @@ export async function addNomination(
     const { game, phase, seats } = await lockDay(tx, gameId);
     const nominator = seatOf(seats, nominatorSeatId);
     const nominee = seatOf(seats, nomineeSeatId);
-    if (!nominator.alive) throw new AppError('BAD_REQUEST', 'Dead players cannot nominate');
+    if (!nominator.publiclyAlive) throw new AppError('BAD_REQUEST', 'Dead players cannot nominate');
     const noms = await nominationsOn(tx, gameId, phase);
     if (noms.some(n => n.nominator_id === nominator.playerId)) throw new AppError('BAD_REQUEST', 'They have already nominated today');
     if (noms.some(n => n.nominee_id === nominee.playerId)) throw new AppError('BAD_REQUEST', 'They have already been nominated today');
-    const alive = seats.filter(s => s.alive).length;
+    const alive = publicCount(seats);
     const { rows: [n] } = await tx.query<{ id: string }>(
       `insert into nominations (game_id, phase, nominator_id, nominee_id, vote_count, alive_count, threshold_needed)
        values ($1, $2, $3, $4, 0, $5, $6) returning id`,
@@ -271,7 +282,7 @@ export async function setVotes(db: Db, gameId: string, nominationId: string, inp
     const votedWhileAlive = new Set(before.filter(v => v.voted_yes && !v.was_ghost_vote).map(v => v.voter_id));
     await clearVotes(tx, n.id);
     const seats = await daySeats(tx, gameId, nightNumber(phase));
-    const living = (s: DaySeatRow) => s.alive || votedWhileAlive.has(s.playerId);
+    const living = (s: DaySeatRow) => s.publiclyAlive || votedWhileAlive.has(s.playerId);
     const voters = seats.filter(s => living(s) || !s.ghostVoteUsed);
     let count: number;
     if ('count' in input || 'delta' in input) {
@@ -347,14 +358,48 @@ export async function setGhostVote(db: Db, gameId: string, seatId: string, used:
 
 // ---------------------------------------------------------------- deaths by day
 
-/** `sourceCharacterId`: the character whose ability caused the death (null for an execution or the ST's call). */
+/**
+ * Saves a death that has no night step, and the seat as it then is. `sourceCharacterId`: the
+ * character whose ability caused the death (null for an execution or the ST's call). Pass `state`,
+ * the game just before the death, and a player whose ability turns it into one that only seems to
+ * happen (the Zombuul) gets the effects that say so and stays alive; without it every death is real.
+ */
 async function killSeat(
-  tx: Db, gameId: string, phase: string, seat: DaySeatRow, cause: string, causedByPlayerId: string | null, sourceCharacterId: string | null,
+  tx: Db, gameId: string, phase: string, seat: DaySeatRow, cause: DeathCause, causedByPlayerId: string | null, sourceCharacterId: string | null,
+  state?: NightState,
 ): Promise<void> {
   await tx.query(
     'insert into deaths (game_id, phase, player_id, cause, caused_by_player_id, source_character_id) values ($1, $2, $3, $4, $5, $6)',
     [gameId, phase, seat.playerId, cause, causedByPlayerId, sourceCharacterId]);
+  const seeming = state && seemingDeath({ seatId: seat.seatId, cause, sourceCharacterId: sourceCharacterId ?? '', sourceSeatId: null }, state);
+  if (seeming) {
+    for (const e of seeming) {
+      await writeEffect(tx, {
+        gameId, phase, playerId: seat.playerId, effect: e.effect, endsPhase: null, sourcePlayerId: seat.playerId, sourceCharacterId: e.sourceCharacterId, stepActionId: null,
+      });
+    }
+    return;
+  }
   await tx.query('update seats set is_alive = false, died_in_phase = $2, death_cause = $3 where id = $1', [seat.seatId, phase, cause]);
+}
+
+/**
+ * The game as it stands right now, as the death rules read it. At night that is the night so far,
+ * with the Storyteller's own poison calls in it, which no row holds before dawn.
+ */
+async function stateNow(tx: Db, gameId: string, phase: string, seats: DaySeatRow[]): Promise<NightState> {
+  const snapshot = phase.startsWith('N') ? await loadSnapshot(tx, gameId, phase) : [];
+  if (snapshot.length > 0) {
+    const night = await loadNight(tx, gameId, phase, snapshot);
+    return buildNightState(night, night.steps.length);
+  }
+  return {
+    night: nightNumber(phase), effects: seats[0]?.effects ?? [],
+    seats: seats.map(s => ({
+      seatId: s.seatId, seatNumber: s.seatNumber, characterId: s.characterId, shownCharacterId: null,
+      alignment: getCharacter(s.characterId).defaultAlignment, aliveAtDusk: s.alive, alive: s.alive,
+    })),
+  };
 }
 
 /** The Scarlet Woman becomes the Demon that died, if the ST asked and the rules allow it. */
@@ -403,7 +448,7 @@ export async function recordSlayerShot(
     const { game, phase, seats } = await lockDay(tx, gameId);
     const shooter = seatOf(seats, input.shooterSeatId);
     const target = seatOf(seats, input.targetSeatId);
-    if (!shooter.alive) throw new AppError('BAD_REQUEST', 'Dead players cannot use abilities');
+    if (!shooter.publiclyAlive) throw new AppError('BAD_REQUEST', 'Dead players cannot use abilities');
     // A recorded shot is the script's day shot, whoever takes it (anyone may claim to be the Slayer).
     const shotIds = await dayAbilityIds(tx, gameId, 'dayShot');
     const shotId = shotIds.includes(shooter.characterId) ? shooter.characterId : shotIds[0];
@@ -481,7 +526,8 @@ export const UNDOABLE_DEATH_SQL = `(d.cause in ('execution', 'slayer_shot', 'vir
 
 /**
  * The Storyteller marks a player dead. `demonKill` is for a kill the Storyteller forgot to confirm
- * last night: it is saved under today, as a Demon kill.
+ * last night: it is saved under today, as a Demon kill. Nothing protects a player from it, but a
+ * first death that only seems to happen (the Zombuul's) does that here too.
  */
 export async function markDeath(
   db: Db, gameId: string, seatId: string, opts: { scarletWomanTakesOver?: boolean; demonKill?: boolean } = {},
@@ -502,7 +548,8 @@ export async function markDeath(
     // Credited to the Demon only when it is clear who that is: exactly one other living Demon.
     const demons = seats.filter(s => s.alive && s.seatId !== seat.seatId && getCharacter(s.characterId).team === 'demon');
     const killer = opts.demonKill && demons.length === 1 ? demons[0] : null;
-    await killSeat(tx, gameId, game.current_phase, seat, opts.demonKill ? 'demon_kill' : 'other', killer?.playerId ?? null, killer?.characterId ?? null);
+    await killSeat(tx, gameId, game.current_phase, seat, opts.demonKill ? 'demon_kill' : 'other', killer?.playerId ?? null, killer?.characterId ?? null,
+      await stateNow(tx, gameId, game.current_phase, seats));
     if (opts.scarletWomanTakesOver) await scarletWomanTakeover(tx, gameId, game.current_phase, seats, seat, aliveBefore);
     await logEvent(tx, { gameId, phase: game.current_phase, actor: 'st', type: 'death', payload: { seatId, ...(opts.demonKill ? { demonKill: true } : {}) } });
     return { ring: everyone(game, seats) };
@@ -555,13 +602,23 @@ export async function undoDeath(db: Db, gameId: string, deathId: string): Promis
   });
 }
 
-/** Puts a seat back as it was before this death, with everything the death set off. */
+/**
+ * Puts a seat back as it was before this death, with everything the death set off. A death that
+ * only seemed to happen takes its effects with it; a real one after it has to be undone first.
+ */
 async function revertDeath(tx: Db, gameId: string, phase: string, d: DeathRow): Promise<void> {
+    const byHand = 'game_id = $1 and player_id = $2 and phase = $3 and step_action_id is null';
+    const of = [gameId, d.player_id, phase];
+    const { rows: [first] } = await tx.query<{ id: string }>(`select id from deaths where ${byHand} order by created_at, id limit 1`, of);
+    const { rows: seeming } = first?.id !== d.id ? { rows: [] } : await tx.query(`select 1 from status_effects where ${byHand} and effect = 'appears_dead'`, of);
+    const { rows: [seat] } = await tx.query<{ current_character_id: string; is_alive: boolean }>(
+      'select current_character_id, is_alive from seats where game_id = $1 and player_id = $2', [gameId, d.player_id]);
+    if (seeming.length > 0) {
+      if (!seat.is_alive) throw new AppError('INVALID_STATE', 'Undo their later death first');
+      await tx.query(`delete from status_effects where ${byHand} and effect in ('appears_dead', 'used')`, of);
+    }
     await tx.query('delete from deaths where id = $1', [d.id]);
-    const { rows: [seat] } = await tx.query<{ current_character_id: string }>(
-      `update seats set is_alive = true, died_in_phase = null, death_cause = null
-       where game_id = $1 and player_id = $2 returning current_character_id`,
-      [gameId, d.player_id]);
+    await settleSeats(tx, gameId, [d.player_id]);
     if (d.cause === 'execution') {
       await tx.query('update nominations set executed = false where game_id = $1 and phase = $2 and nominee_id = $3', [gameId, phase, d.player_id]);
     } else if (d.cause === 'slayer_shot' || d.cause === 'virgin_trigger') {

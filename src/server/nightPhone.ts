@@ -11,7 +11,8 @@ import { isUuid } from '@/server/sql';
 
 /**
  * What a phone may see of its own open prompt. The player list comes from the dusk snapshot,
- * so a death confirmed during the night never shows on anyone's phone before dawn.
+ * so a death confirmed during the night never shows on anyone's phone before dawn. Someone who
+ * only looks dead is dead here, like everywhere a phone can see.
  */
 export interface PromptView {
   promptId: string;
@@ -23,7 +24,7 @@ export interface PromptView {
   optional: boolean;
   /** The player also names one of `characters`. */
   chooseCharacter: boolean;
-  /** Who may be chosen, by who was alive at dusk. */
+  /** Who may be chosen, by who the table knew as alive at dusk. */
   targets: PromptTargets;
   /** Players who can't be chosen tonight. */
   notSeatIds: string[];
@@ -124,7 +125,7 @@ export async function openPrompt(db: Db, seat: SeatRow): Promise<PromptView | nu
     notSeatIds: p.not_seat_ids,
     allowSelf: p.allow_self,
     players: snapshot.map(s => ({
-      seatId: s.seatId, displayName: s.displayName, seatNumber: s.seatNumber, alive: s.aliveAtDusk, isYou: s.seatId === seat.id,
+      seatId: s.seatId, displayName: s.displayName, seatNumber: s.seatNumber, alive: s.aliveAtDusk && !s.looksDead, isYou: s.seatId === seat.id,
     })),
     ...(p.choose_character ? { characters: charactersForScript(p.script_id).map(c => ({ id: c.id, name: c.name })) } : {}),
   };

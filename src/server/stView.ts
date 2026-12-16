@@ -1,6 +1,7 @@
 import type { Db } from '@/server/db';
 import { charactersForScript, type Character } from '@/lib/characters';
 import { AppError } from '@/server/errors';
+import { appearsDeadSql } from '@/server/effects';
 import { dayView, UNDOABLE_DEATH_SQL, type DayView } from '@/server/day';
 import { winSuggestion, type WinReason, type WinSuggestion } from '@/server/endGame';
 import { nightView, type NightView } from '@/server/nightSt';
@@ -15,10 +16,12 @@ export interface StSeat {
   currentCharacterId: string | null;
   drunkShownCharacterId: string | null;
   alignment: 'good' | 'evil' | null;
+  /** Really alive. `looksDead`: but dead for everyone else at the table, with tonight's deaths in it. */
   isAlive: boolean;
+  looksDead: boolean;
   ghostVoteUsed: boolean;
   revealedRole: boolean;
-  /** This seat's death, if it happened in the current phase and the Storyteller can still undo it. */
+  /** This seat's (latest) death, if it happened in the current phase and the Storyteller can still undo it. */
   undoableDeathId: string | null;
 }
 
@@ -56,14 +59,14 @@ export async function stView(db: Db, gameId: string): Promise<StView> {
   const { rows: seatRows } = await db.query<{
     id: string; player_id: string; seat_number: number; display_name: string; released_at: string | null;
     current_character_id: string | null; drunk_shown_character_id: string | null; current_alignment: 'good' | 'evil' | null;
-    is_alive: boolean; ghost_vote_used: boolean; revealed_role: boolean; undoable_death_id: string | null;
+    is_alive: boolean; looks_dead: boolean; ghost_vote_used: boolean; revealed_role: boolean; undoable_death_id: string | null;
   }>(
     `select s.id, s.player_id, s.seat_number, p.display_name, s.released_at, s.current_character_id,
-            s.drunk_shown_character_id, s.current_alignment, s.is_alive, s.ghost_vote_used,
+            s.drunk_shown_character_id, s.current_alignment, s.is_alive, ${appearsDeadSql('s')} as looks_dead, s.ghost_vote_used,
             exists (select 1 from info_given i where i.game_id = s.game_id and i.player_id = s.player_id
                     and i.info_type = 'role' and i.viewed_at is not null) as revealed_role,
             (select d.id from deaths d where d.game_id = s.game_id and d.player_id = s.player_id and d.phase = $2
-                    and ${UNDOABLE_DEATH_SQL} limit 1) as undoable_death_id
+                    and ${UNDOABLE_DEATH_SQL} order by d.created_at desc, d.id limit 1) as undoable_death_id
      from seats s join players p on p.id = s.player_id
      where s.game_id = $1 order by s.seat_number`,
     [gameId, g.status === 'in_progress' ? (g.current_phase ?? '') : ''],
@@ -93,7 +96,7 @@ export async function stView(db: Db, gameId: string): Promise<StView> {
     seats: seatRows.map(r => ({
       id: r.id, playerId: r.player_id, seatNumber: r.seat_number, displayName: r.display_name, released: r.released_at !== null,
       currentCharacterId: r.current_character_id, drunkShownCharacterId: r.drunk_shown_character_id,
-      alignment: r.current_alignment, isAlive: r.is_alive, ghostVoteUsed: r.ghost_vote_used, revealedRole: r.revealed_role,
+      alignment: r.current_alignment, isAlive: r.is_alive, looksDead: r.looks_dead, ghostVoteUsed: r.ghost_vote_used, revealedRole: r.revealed_role,
       undoableDeathId: r.undoable_death_id,
     })),
     setup: s

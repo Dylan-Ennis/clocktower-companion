@@ -37,6 +37,11 @@ export function effectActiveIn(e: { phase: string; effect: EffectKind; endsPhase
   return phase === e.phase || (e.effect === 'poisoned' && e.phase.startsWith('N') && phase === dayOf(numberOf(e.phase)));
 }
 
+/** Whether a player looks dead but is really alive (the Zombuul after its first death). For the table they are dead. */
+export function appearsDead(seatId: string, effects: Pick<ActiveEffect, 'seatId' | 'effect'>[]): boolean {
+  return effects.some(e => e.seatId === seatId && e.effect === 'appears_dead');
+}
+
 /** Poison from the Storyteller's own call: it has no source, so it never ends early. */
 export function storytellerPoison(seatId: string): ActiveEffect {
   return { seatId, effect: 'poisoned', sourceSeatId: null, sourceCharacterId: null, needsLiveSource: false };

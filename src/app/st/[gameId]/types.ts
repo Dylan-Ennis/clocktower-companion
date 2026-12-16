@@ -16,10 +16,12 @@ export interface StSeat {
   currentCharacterId: string | null;
   drunkShownCharacterId: string | null;
   alignment: 'good' | 'evil' | null;
+  /** Really alive. `looksDead`: but dead for everyone else at the table, with tonight's deaths in it. */
   isAlive: boolean;
+  looksDead: boolean;
   ghostVoteUsed: boolean;
   revealedRole: boolean;
-  /** This seat's death, if it happened in the current phase and the Storyteller can still undo it. */
+  /** This seat's (latest) death, if it happened in the current phase and the Storyteller can still undo it. */
   undoableDeathId: string | null;
 }
 

@@ -5,8 +5,10 @@
  * hands it the hook lookup instead.
  */
 import { getCharacter } from '@/lib/characters';
-import { effectCounts, isHealthy } from './health';
-import type { ActiveEffect, CharacterModule, DeathAnswer, NightState, PlannedDeath, SeatState } from './types';
+import { appearsDead } from './effects';
+import { effectCounts, isHealthy, liveEffects } from './health';
+import { resolution } from './resolution';
+import type { ActionInput, ActiveEffect, CharacterModule, DeathAnswer, EffectKind, NightState, PlannedDeath, Resolution, SeatState } from './types';
 
 type DeathHooks = Pick<CharacterModule, 'blocksDeath' | 'preventsDeath' | 'onDemonDeath'>;
 
@@ -46,15 +48,37 @@ export interface DeathOutcome {
   lands: boolean;
   /** The character whose ability stopped it ('storyteller' for the Storyteller's own protection). Null if it lands, or if the seat is already dead. */
   blockedBy: string | null;
-  /** What the stopped death leaves behind: the Fool's ability is used. Part of the result the Storyteller confirms. */
+  /**
+   * What the death leaves behind: a stopped one, that the Fool's ability is used; one that only
+   * seems to happen, that the player appears dead and has used their ability. Part of the result
+   * the Storyteller confirms.
+   */
   extraEffects: ActiveEffect[];
+  /** It lands for the table, but the player is really still alive (the Zombuul's first death). */
+  onlySeems?: true;
+}
+
+/** An effect a seat's own ability leaves on itself, for the rest of the game. */
+const ownMark = (seat: SeatState, effect: EffectKind): ActiveEffect =>
+  ({ seatId: seat.seatId, effect, sourceSeatId: seat.seatId, sourceCharacterId: seat.characterId, needsLiveSource: false, endsPhase: null });
+
+/**
+ * Whether the dying player's own ability turns this death into one that only seems to happen, and
+ * the effects that leaves. For a death nothing is allowed to stop (marked by the Storyteller, or an
+ * execution that was let through); `deathOutcome` asks it too, after everything that could stop the death.
+ */
+export function seemingDeath(death: PlannedDeath, state: NightState): ActiveEffect[] | null {
+  if (death.unstoppable) return null;
+  const seat = hookAnswers(death, state).find(a => a.answer === 'appears_dead')?.seat;
+  return seat ? [ownMark(seat, 'appears_dead'), ownMark(seat, 'used')] : null;
 }
 
 /**
  * The one check every death goes through, by night and by day: does it land, and if not, who
  * stopped it. `state` is the moment just before the death, its effects the ones that still hold.
  * Effects on the seat come first, then abilities that always prevent, and abilities that work only
- * once come last, so they are never spent when something else already saved the player.
+ * once come last, so they are never spent when something else already saved the player. One that
+ * only seems to happen still lands: it is saved and announced like any other.
  */
 export function deathOutcome(death: PlannedDeath, state: NightState): DeathOutcome {
   const stopped = (blockedBy: string | null, extraEffects: ActiveEffect[] = []): DeathOutcome => ({ lands: false, blockedBy, extraEffects });
@@ -67,13 +91,61 @@ export function deathOutcome(death: PlannedDeath, state: NightState): DeathOutco
     const always = answers.find(a => a.answer === 'prevented');
     if (always) return stopped(always.seat.characterId);
     const once = answers.find(a => a.answer === 'prevented_once')?.seat;
-    if (once) {
-      return stopped(once.characterId, [{
-        seatId: once.seatId, effect: 'used', sourceSeatId: once.seatId, sourceCharacterId: once.characterId, needsLiveSource: false, endsPhase: null,
-      }]);
-    }
+    if (once) return stopped(once.characterId, [ownMark(once, 'used')]);
+    const seeming = seemingDeath(death, state);
+    if (seeming) return { lands: true, onlySeems: true, blockedBy: null, extraEffects: seeming };
   }
   return { lands: true, blockedBy: null, extraEffects: [] };
+}
+
+/**
+ * The deaths of one saved result that really killed. An `appears_dead` saved with them means that
+ * player's first death only seemed to happen; a later one in the same result (two marked by hand
+ * on the same night) is real. `deaths` in the order they happened.
+ */
+export function realDeaths<D extends { seatId: string }>(deaths: D[], effects: Pick<ActiveEffect, 'seatId' | 'effect'>[]): D[] {
+  return deaths.filter((d, i) => !appearsDead(d.seatId, effects) || deaths.findIndex(x => x.seatId === d.seatId) !== i);
+}
+
+/**
+ * Several deaths by one character, one after the other: each is judged with the earlier ones done,
+ * so a Tea Lady who dies first no longer protects anyone. Once the killer is dead, poisoned or
+ * drunk, the rest don't happen. `blockedBy` names whoever stopped the first death that was stopped.
+ */
+export function landDeaths(planned: PlannedDeath[], state: NightState): Pick<Resolution, 'deaths' | 'effects' | 'blockedBy'> {
+  const deaths: PlannedDeath[] = [];
+  const effects: ActiveEffect[] = [];
+  let blockedBy: string | undefined;
+  let now = state;
+  for (const death of planned) {
+    const killer = now.seats.find(s => s.seatId === death.sourceSeatId);
+    if (killer && (!killer.alive || !isHealthy(killer, now.effects))) break;
+    const { lands, onlySeems, blockedBy: by, extraEffects } = deathOutcome(death, now);
+    if (lands) deaths.push(death);
+    blockedBy ??= by ?? undefined;
+    effects.push(...extraEffects);
+    const seats = lands && !onlySeems ? now.seats.map(s => (s.seatId === death.seatId ? { ...s, alive: false } : s)) : now.seats;
+    now = { ...now, seats, effects: liveEffects([...now.effects, ...extraEffects], seats) };
+  }
+  return { deaths, effects, blockedBy };
+}
+
+/** A Demon's attack on the players it chose, in the order chosen: what most Demons do in their step. */
+export function demonAttack(action: ActionInput, state: NightState): Resolution {
+  const { seatId, actingAs, targetSeatIds } = action;
+  if (targetSeatIds.length === 0) return resolution('no_action');
+  const me = state.seats.find(s => s.seatId === seatId);
+  if (!me || !isHealthy(me, state.effects)) return resolution('poisoned_no_effect', { abilityWorked: false });
+  return killsResolution(landDeaths(targetSeatIds.map(t => demonKill(t, seatId, actingAs)), state));
+}
+
+export function demonKill(target: string, demonSeatId: string, demonCharacterId: string): PlannedDeath {
+  return { seatId: target, cause: 'demon_kill', sourceCharacterId: demonCharacterId, sourceSeatId: demonSeatId };
+}
+
+/** The result of a step that kills: someone died, or their death was stopped, or the chosen players were dead already. */
+export function killsResolution(landed: ReturnType<typeof landDeaths>): Resolution {
+  return resolution(landed.deaths.length ? 'kill_succeeded' : landed.blockedBy ? 'blocked' : 'recorded', landed);
 }
 
 /** The character whose ability stops this death, or null: `deathOutcome` when only that matters. */

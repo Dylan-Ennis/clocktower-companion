@@ -21,5 +21,5 @@ export function swFor(view: StView, seatId: string): string | null {
   if (!view.day) return null;
   const characterId = view.seats.find(s => s.id === seatId)?.currentCharacterId ?? null;
   const team = view.characters.find(c => c.id === characterId)?.team;
-  return team === 'demon' ? scarletWomanTakes(daySeatsOf(view), seatId, view.day.aliveCount) : null;
+  return team === 'demon' ? scarletWomanTakes(daySeatsOf(view), seatId, view.seats.filter(s => s.isAlive).length) : null;
 }

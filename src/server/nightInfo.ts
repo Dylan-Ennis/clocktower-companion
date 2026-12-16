@@ -14,7 +14,7 @@ import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
 import { buildNightChecklist } from '@/lib/rules/nightChecklist';
 import {
-  becameDemonToday, draftOf, executedToday, loadNight, loadSnapshot, lockNightGame, nightNumber, requireNight, SHOWN_LISTS_SQL,
+  draftOf, loadNight, loadSnapshot, loadWakeFacts, lockNightGame, nightNumber, requireNight, SHOWN_LISTS_SQL,
   type LoadedNight, type Rings, type ShownRow, type SnapshotSeat,
 } from '@/server/nightLoad';
 
@@ -295,8 +295,7 @@ export async function autoSendInfoAtDawn(tx: Db, gameId: string, phase: string, 
   const checklist = buildNightChecklist({
     scriptId: game.script_id, night, playerCount: snapshot.length,
     seats: snapshot.map(s => ({ seatId: s.seatId, characterId: s.characterId, drunkShownCharacterId: s.drunkShownCharacterId, aliveAtDusk: s.aliveAtDusk })),
-    executedToday: await executedToday(tx, gameId, night),
-    becameDemonTodaySeatId: await becameDemonToday(tx, gameId, night),
+    ...(await loadWakeFacts(tx, gameId, night)),
   });
   const { rows: answered } = await tx.query<{ player_id: string }>(
     `select distinct player_id from info_given where game_id = $1 and phase = $2 and step_action_id is null
@@ -468,8 +467,7 @@ async function wakesTonight(tx: Db, gameId: string, phase: string, snapshot: Sna
   const rows = buildNightChecklist({
     scriptId: game.script_id, night, playerCount: snapshot.length,
     seats: snapshot.map(s => ({ seatId: s.seatId, characterId: s.characterId, drunkShownCharacterId: s.drunkShownCharacterId, aliveAtDusk: s.aliveAtDusk })),
-    executedToday: await executedToday(tx, gameId, night),
-    becameDemonTodaySeatId: await becameDemonToday(tx, gameId, night),
+    ...(await loadWakeFacts(tx, gameId, night)),
   });
   return rows.some(r => r.kind === 'character' && r.seatId === seatId);
 }

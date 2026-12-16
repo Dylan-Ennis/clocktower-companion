@@ -17,7 +17,7 @@ import { applyResolution, confirmStep, prefillKey, undoGenericStep, undoStep } f
 import { stView } from '@/server/stView';
 import { createTestDb } from '@/server/testDb';
 
-// 7 players, 5/0/1/1. Only the Sailor and the Innkeeper have behaviour so far.
+// 7 players, 5/0/1/1.
 const SEVEN = ['sailor', 'innkeeper', 'tealady', 'pacifist', 'fool', 'mastermind', 'zombuul'];
 // 10 players, 7/0/2/1.
 const TB_TEN = ['monk', 'ravenkeeper', 'soldier', 'mayor', 'empath', 'chef', 'washerwoman', 'poisoner', 'scarletwoman', 'imp'];
@@ -97,7 +97,7 @@ describe('a Bad Moon Rising night', () => {
       prefill: drunk('fool'), choices: [{ kind: 'pick_drunk', seatIds: [id('fool'), id('sailor')] }], confirmed: null, outOfDate: false,
     });
     await submit('zombuul', 'fool');
-    expect(await row('zombuul')).toMatchObject({ step: null, kill: null }); // no behaviour yet
+    expect(await row('zombuul')).toMatchObject({ step: { prefill: { outcome: 'blocked', blockedBy: 'fool' } }, kill: null });
   });
 
   it('confirming the Sailor writes one drunk row that lasts until dusk, and undo removes it', async () => {
@@ -351,18 +351,7 @@ describe('steps the Storyteller runs alone, and the other choices', () => {
 });
 
 describe('a death that something stops', () => {
-  // No Bad Moon Rising Demon has behaviour yet, so the Zombuul is lent the plainest kill there is.
-  const zombuul = moduleFor('zombuul');
-  beforeEach(async () => {
-    zombuul.resolve = (action, state) => {
-      const death: PlannedDeath = { seatId: action.targetSeatIds[0], cause: 'demon_kill', sourceCharacterId: 'zombuul', sourceSeatId: action.seatId };
-      const { lands, blockedBy, extraEffects } = deathOutcome(death, state);
-      if (lands) return resolution('kill_succeeded', { deaths: [death] });
-      return resolution(blockedBy ? 'blocked' : 'recorded', { effects: extraEffects, blockedBy: blockedBy ?? undefined });
-    };
-    await nightTwo(SEVEN, 'bad-moon-rising');
-  });
-  afterEach(() => { delete zombuul.resolve; });
+  beforeEach(() => nightTwo(SEVEN, 'bad-moon-rising'));
   const blockedBy = async (phase = 'N2') =>
     (await db.query<{ blocked_by_character_id: string | null }>(
       'select blocked_by_character_id from night_actions where game_id = $1 and phase = $2 and player_id = $3', [g.gameId, phase, player('zombuul')])).rows[0].blocked_by_character_id;
@@ -441,17 +430,9 @@ describe('a death that something stops', () => {
 });
 
 describe('what becomes of a step when its character dies or is drunk', () => {
-  // 7 players, 5/0/1/1. The Zombuul is lent a plain kill; it acts before the Assassin.
+  // 7 players, 5/0/1/1. The Zombuul acts before the Assassin.
   const CAST = ['sailor', 'innkeeper', 'pacifist', 'gossip', 'fool', 'assassin', 'zombuul'];
-  const zombuul = moduleFor('zombuul');
-  beforeEach(async () => {
-    zombuul.resolve = (action, state) => {
-      const death: PlannedDeath = { seatId: action.targetSeatIds[0], cause: 'demon_kill', sourceCharacterId: 'zombuul', sourceSeatId: action.seatId };
-      return resolution('recorded', { deaths: deathOutcome(death, state).lands ? [death] : [] });
-    };
-    await nightTwo(CAST, 'bad-moon-rising');
-  });
-  afterEach(() => { delete zombuul.resolve; });
+  beforeEach(() => nightTwo(CAST, 'bad-moon-rising'));
   const NOTHING: StepResult = { outcome: 'no_action', deaths: [], effects: [], revivals: [], roleChanges: [], infoFor: [] };
 
   it('an Assassin the Demon killed earlier tonight kills nobody and keeps nothing as used', async () => {
@@ -534,7 +515,6 @@ describe('the choices of the once-per-game characters and the Exorcist', () => {
   const CAST = ['gambler', 'courtier', 'professor', 'exorcist', 'chambermaid', 'sailor', 'fool', 'devilsadvocate', 'assassin', 'po'];
   const po = moduleFor('po');
   beforeEach(() => nightTwo(CAST, 'bad-moon-rising'));
-  afterEach(() => { delete po.resolve; });
   const pick = async (who: string, targets: string[], characterId?: string) =>
     submitPrompt(db, g.seatOf(who), { promptId: (await openPrompt(db, g.seatOf(who)))!.promptId, targetSeatIds: targets.map(id), characterId });
   const asked = async (who: string) => (await openPrompt(db, g.seatOf(who)))!.title;
@@ -642,10 +622,6 @@ describe('the choices of the once-per-game characters and the Exorcist', () => {
     });
 
     it('an unconfirmed kill does not spend the ability of the player it would have hit', async () => {
-      po.resolve = (a, state) => {
-        const { extraEffects } = deathOutcome({ seatId: a.targetSeatIds[0], cause: 'demon_kill', sourceCharacterId: 'po', sourceSeatId: a.seatId }, state);
-        return resolution('blocked', { effects: extraEffects, blockedBy: 'fool' });
-      };
       await pick('po', ['fool']);
       expect((await prefill('po')).effects).toEqual([{ seatId: id('fool'), effect: 'used', endsPhase: null }]);
       await dawn(db, g.gameId);
@@ -654,7 +630,9 @@ describe('the choices of the once-per-game characters and the Exorcist', () => {
   });
 
   describe('an exorcised Demon (ruling B2)', () => {
-    // The Po's own behaviour comes later. Lent one that kills its picks and, like the Pukka, has a death left from last night.
+    // The Po is lent a step that kills its picks and, like the Pukka, has a death left from last night.
+    const own = po.resolve;
+    afterEach(() => { po.resolve = own; });
     const seen: unknown[] = [];
     beforeEach(() => {
       seen.length = 0;
@@ -707,6 +685,155 @@ describe('the choices of the once-per-game characters and the Exorcist', () => {
       expect(await revealNext(db, g.seatOf('po'))).toEqual({ kind: 'info', text: 'The Exorcist chose you tonight. They are P4.' });
       expect(await revealNext(db, g.seatOf('fool'))).toEqual({ kind: 'nothing', text: 'Nothing new for you tonight.' });
     });
+  });
+});
+
+describe('the Demons, night after night', () => {
+  const nextNight = async () => {
+    await dawn(db, g.gameId);
+    for (const s of g.seats) await revealNext(db, s);
+    await openNight(db, g.gameId);
+  };
+  const alive = async (who: string) => (await db.query<{ is_alive: boolean }>('select is_alive from seats where id = $1', [id(who)])).rows[0].is_alive;
+  const deathsIn = async (phase: string) =>
+    (await db.query<{ player_id: string }>('select player_id from deaths where game_id = $1 and phase = $2 order by created_at', [g.gameId, phase])).rows.map(d => d.player_id);
+  // 10 players, 7/0/2/1.
+  const castWith = (demon: string) => ['innkeeper', 'courtier', 'professor', 'exorcist', 'chambermaid', 'gossip', 'fool', 'godfather', 'assassin', demon];
+
+  describe('the Pukka', () => {
+    beforeEach(async () => {
+      db = await createTestDb();
+      g = await startedGame(db, castWith('pukka'), { scriptId: 'bad-moon-rising' });
+      await openNight(db, g.gameId);
+      await submit('pukka', 'fool');
+      await confirm('pukka');
+    });
+
+    it('poisons from night 1 through the next day, and kills the next night: a poisoned Fool gets no help', async () => {
+      expect(await effects()).toMatchObject([{ effect: 'poisoned', player_id: player('fool'), ends_phase: 'N2', source_character_id: 'pukka' }]);
+      expect(await deathsIn('N1')).toEqual([]);
+      await dawn(db, g.gameId);
+      expect((await dayView(db, g.gameId))!.impairedSeatIds).toEqual([id('fool')]);
+      for (const s of g.seats) await revealNext(db, s);
+      await openNight(db, g.gameId);
+      await submit('pukka', 'gossip');
+      await confirm('pukka');
+      expect(await deathsIn('N2')).toEqual([player('fool')]);
+      await dawn(db, g.gameId);
+      expect((await dayView(db, g.gameId))!.impairedSeatIds).toEqual([id('gossip')]);
+    });
+
+    it('Review Focus 3: a victim the Innkeeper keeps safe lives, healthy for the rest of the night and after', async () => {
+      await nextNight();
+      await submit('innkeeper', 'fool', 'gossip');
+      const p = await prefill('innkeeper');
+      await confirm('innkeeper', { ...p, effects: p.effects.map(e => (e.effect === 'drunk' ? { ...e, seatId: id('gossip') } : e)) });
+      await submit('pukka', 'chambermaid');
+      expect(await prefill('pukka')).toMatchObject({ outcome: 'blocked', blockedBy: 'innkeeper', deaths: [] });
+      await confirm('pukka');
+      expect((await row('pukka')).step!.outOfDate).toBe(false);
+      await nextNight();
+      expect(await alive('fool')).toBe(true);
+      await submit('pukka', 'fool'); // and the old poison is not still waiting for them
+      expect((await prefill('pukka')).deaths).toEqual([{ seatId: id('chambermaid'), cause: 'demon_kill' }]);
+    });
+
+    it('drunk on the night of the death: nobody dies, the victim is healthy meanwhile, and dies once the Pukka is sober', async () => {
+      await nextNight();
+      await setPoisonOverride(db, g.gameId, id('pukka'), true);
+      await submit('pukka', 'gossip');
+      expect(await prefill('pukka')).toMatchObject({ outcome: 'poisoned_no_effect', deaths: [], effects: [{ seatId: id('fool'), effect: 'poisoned', endsPhase: 'N3' }] });
+      await confirm('pukka');
+      await dawn(db, g.gameId);
+      expect((await dayView(db, g.gameId))!.impairedSeatIds).toEqual([id('pukka')]);
+      for (const s of g.seats) await revealNext(db, s);
+      await openNight(db, g.gameId);
+      await submit('pukka', 'chambermaid');
+      expect((await prefill('pukka')).deaths).toEqual([{ seatId: id('fool'), cause: 'demon_kill' }]);
+    });
+
+    it('a Pukka executed by day takes its poison with it', async () => {
+      await dawn(db, g.gameId);
+      await markDeath(db, g.gameId, id('pukka'));
+      expect((await dayView(db, g.gameId))!.impairedSeatIds).toEqual([]);
+    });
+
+    it('exorcised: last night’s victim still dies, nobody new is poisoned', async () => {
+      await nextNight();
+      await submit('exorcist', 'pukka');
+      await confirm('exorcist');
+      await submit('pukka', 'gossip');
+      expect(await prefill('pukka')).toMatchObject({ outcome: 'exorcised', effects: [], deaths: [{ seatId: id('fool') }] });
+      await confirm('pukka');
+      await nextNight();
+      await submit('pukka', 'innkeeper');
+      expect(await prefill('pukka')).toMatchObject({ outcome: 'recorded', deaths: [] });
+    });
+  });
+
+  describe('the Shabaloth', () => {
+    beforeEach(() => nightTwo(castWith('shabaloth'), 'bad-moon-rising'));
+    const bring = async (...who: string[]) => confirm('shabaloth', { ...(await prefill('shabaloth')), revivals: who.map(id) });
+
+    it('kills two, and the next night may bring one of them back, with their ability as new', async () => {
+      const p = (await openPrompt(db, g.seatOf('courtier')))!;
+      await submitPrompt(db, g.seatOf('courtier'), { promptId: p.promptId, targetSeatIds: [], characterId: 'sailor' });
+      await confirm('courtier');
+      await submit('shabaloth', 'courtier', 'gossip');
+      await confirm('shabaloth');
+      expect(await deathsIn('N2')).toEqual([player('courtier'), player('gossip')]);
+      await nextNight();
+      await submit('shabaloth', 'chambermaid', 'innkeeper');
+      expect((await row('shabaloth')).step).toMatchObject({
+        prefill: { revivals: [], deaths: [{ seatId: id('chambermaid') }, { seatId: id('innkeeper') }] },
+        choices: [{ kind: 'may_revive', seatIds: [id('courtier'), id('gossip')], atMost: 1 }],
+      });
+      expect((await errOf(bring('courtier', 'gossip')))?.code).toBe('INVALID_INPUT');
+      await bring('courtier');
+      expect([await alive('courtier'), await alive('gossip'), await alive('chambermaid')]).toEqual([true, false, false]);
+      await undo('shabaloth');
+      expect([await alive('courtier'), await alive('chambermaid')]).toEqual([false, true]);
+      await bring('courtier');
+      await nextNight();
+      expect((await openPrompt(db, g.seatOf('courtier')))!.chooseCharacter).toBe(true); // asked again: the use is theirs once more
+      await submit('shabaloth', 'professor', 'exorcist');
+      expect((await row('shabaloth')).step!.choices).toEqual([{ kind: 'may_revive', seatIds: [id('chambermaid'), id('innkeeper')], atMost: 1 }]);
+    });
+
+    it('what it chose while exorcised or poisoned brings nobody back', async () => {
+      await submit('exorcist', 'shabaloth');
+      await confirm('exorcist');
+      await submit('shabaloth', 'gossip', 'courtier');
+      await confirm('shabaloth');
+      await dawn(db, g.gameId);
+      await markDeath(db, g.gameId, id('gossip'));
+      for (const s of g.seats) await revealNext(db, s);
+      await openNight(db, g.gameId);
+      await setPoisonOverride(db, g.gameId, id('shabaloth'), true);
+      await submit('shabaloth', 'courtier', 'professor');
+      await setPoisonOverride(db, g.gameId, id('shabaloth'), null);
+      expect((await row('shabaloth')).step!.choices).toEqual([]);
+      await setPoisonOverride(db, g.gameId, id('shabaloth'), true);
+      await confirm('shabaloth');
+      await dawn(db, g.gameId);
+      await markDeath(db, g.gameId, id('courtier'));
+      for (const s of g.seats) await revealNext(db, s);
+      await openNight(db, g.gameId);
+      await submit('shabaloth', 'professor', 'innkeeper');
+      expect((await row('shabaloth')).step!.choices).toEqual([]);
+    });
+  });
+
+  it('the Po: nobody one night, three the next', async () => {
+    await nightTwo(castWith('po'), 'bad-moon-rising');
+    await submit('po');
+    expect(await prefill('po')).toMatchObject({ outcome: 'no_action', deaths: [] });
+    await confirm('po');
+    await nextNight();
+    await submit('po', 'gossip', 'innkeeper', 'chambermaid');
+    await confirm('po');
+    expect(await deathsIn('N3')).toEqual([player('gossip'), player('innkeeper'), player('chambermaid')]);
+    expect(await action('po', 'N3')).toMatchObject({ outcome: 'kill_succeeded' });
   });
 });
 

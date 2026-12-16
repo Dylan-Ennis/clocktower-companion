@@ -382,6 +382,8 @@ function Grimoire({ view, act }: { view: StView; act: (fn: () => Promise<unknown
         {view.seats.map((s: StSeat) => {
           const c = s.currentCharacterId ? byId.get(s.currentCharacterId) : undefined;
           const shown = s.drunkShownCharacterId ? byId.get(s.drunkShownCharacterId) : undefined;
+          // The only screen that knows of a player who looks dead but isn't. The table treats them as dead, ghost vote and all.
+          const votesAsDead = !s.isAlive || s.looksDead;
           return (
             <li key={s.id} className={`rounded-xl border p-3 ${s.isAlive ? 'border-gold/20 bg-dusk/50' : 'border-mist/15 bg-ink/40'}`}>
               <div className="flex items-center justify-between gap-2">
@@ -391,6 +393,8 @@ function Grimoire({ view, act }: { view: StView; act: (fn: () => Promise<unknown
                 </span>
                 {!s.isAlive ? (
                   <span className="shrink-0 rounded-full bg-blood/30 px-2 text-sm text-blood-bright">† dead</span>
+                ) : s.looksDead ? (
+                  <span className="shrink-0 rounded-full bg-ember/20 px-2 text-sm text-ember">alive (looks dead)</span>
                 ) : showSeen && (
                   <span className={`shrink-0 rounded-full px-2 text-sm ${s.revealedRole ? 'bg-dusk text-mist' : 'bg-ember/20 text-ember'}`}>
                     {s.revealedRole ? '✓ seen' : 'not seen'}
@@ -403,7 +407,7 @@ function Grimoire({ view, act }: { view: StView; act: (fn: () => Promise<unknown
                 {shown && <span className="block text-sm text-mist">(thinks {shown.name})</span>}
               </p>
               {view.game.status === 'in_progress' && <div className="mt-2 flex flex-wrap gap-2">
-                {!s.isAlive && (
+                {votesAsDead && (
                   <button className={chip}
                     onClick={() => act(() => api(`/api/games/${view.game.id}/st/ghost-vote`, { method: 'POST', body: { seatId: s.id, used: !s.ghostVoteUsed } }))}>
                     Ghost vote: {s.ghostVoteUsed ? 'used' : 'ready'}

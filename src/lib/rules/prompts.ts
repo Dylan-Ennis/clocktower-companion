@@ -1,7 +1,7 @@
 import { getCharacter, type ActionType, type Character, type PromptTargets } from '@/lib/characters';
 import { moduleFor } from '@/lib/characters/abilities/registry';
 import type { PromptContext } from '@/lib/characters/abilities/types';
-import { actingCharacterFor, asSeat, type NightSeat } from '@/lib/rules/nightChecklist';
+import { actingCharacterFor, asSeat, wakesTonight, type NightSeat, type WakeFacts } from '@/lib/rules/nightChecklist';
 
 export interface PlayerPrompt {
   /** How many players to choose: exactly this many (0 when only a character is asked for). */
@@ -10,7 +10,7 @@ export interface PlayerPrompt {
   optional: boolean;
   /** The player also names a character from the script. */
   chooseCharacter: boolean;
-  /** Who may be chosen, going by who was alive at dusk. */
+  /** Who may be chosen, going by who the table knew as alive at dusk. */
   targets: PromptTargets;
   /** Seats that can't be chosen (the Exorcist's choice of last night). */
   notSeatIds: string[];
@@ -60,15 +60,16 @@ function basePrompt(c: Character): PlayerPrompt {
 }
 
 /** What a prompt depends on besides the seat itself. `seats`: everyone at dusk, in seat order. */
-export interface PromptHistory extends Pick<PromptContext, 'lastNight' | 'lastActed' | 'used'> {
+export interface PromptHistory extends Pick<PromptContext, 'lastNight' | 'lastActed' | 'used'>, Partial<WakeFacts> {
   seats: NightSeat[];
 }
 
-/** Whether a prompt allows this player as a choice, for the seat that is asked. */
+/** Whether a prompt allows this player as a choice, for the seat that is asked. One who looks dead is chosen like the dead. */
 export function mayChoose(
-  prompt: Pick<PlayerPrompt, 'targets' | 'notSeatIds' | 'allowSelf'>, askedSeatId: string, target: { seatId: string; aliveAtDusk: boolean },
+  prompt: Pick<PlayerPrompt, 'targets' | 'notSeatIds' | 'allowSelf'>, askedSeatId: string, target: Pick<NightSeat, 'seatId' | 'aliveAtDusk' | 'looksDead'>,
 ): boolean {
-  return (prompt.targets === 'any' || target.aliveAtDusk === (prompt.targets === 'alive'))
+  const alive = target.aliveAtDusk && !target.looksDead;
+  return (prompt.targets === 'any' || alive === (prompt.targets === 'alive'))
     && !prompt.notSeatIds.includes(target.seatId)
     && (prompt.allowSelf || target.seatId !== askedSeatId);
 }
@@ -81,14 +82,14 @@ export function duskPromptFor(seat: NightSeat, night: number, becameDemonTodaySe
   if (!Number.isInteger(night) || night < 1) throw new RangeError(`Night numbers start at 1 (got ${night})`);
   if (!seat.aliveAtDusk) return DECOY_PROMPT;
   const acting = actingCharacterFor(seat);
-  const actsTonight = (night === 1 ? acting.firstNightOrder : acting.otherNightOrder) !== null;
-  if (!choosesByPrompt(acting) || !actsTonight) return DECOY_PROMPT;
+  const at = history?.seats.findIndex(s => s.seatId === seat.seatId) ?? 0;
+  const me = asSeat(seat, at);
+  if (!choosesByPrompt(acting) || !wakesTonight(acting, me, night, { executedToday: false, ...history, becameDemonTodaySeatId })) return DECOY_PROMPT;
 
   const base = basePrompt(acting);
   const ask = moduleFor(acting.id).prompt;
-  const at = history?.seats.findIndex(s => s.seatId === seat.seatId) ?? 0;
   const prompt = ask ? ask(base, {
-    night, seat: asSeat(seat, at), lastNight: history?.lastNight ?? null, lastActed: history?.lastActed ?? null, used: history?.used ?? false,
+    night, seat: me, lastNight: history?.lastNight ?? null, lastActed: history?.lastActed ?? null, used: history?.used ?? false,
   }) : base;
   if (!prompt) return DECOY_PROMPT;
   // Nobody can answer a prompt with too few players to choose from.

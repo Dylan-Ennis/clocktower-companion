@@ -7,6 +7,7 @@ import { buildNightState, judgedAt, standingAt } from '@/lib/characters/abilitie
 import type { StepChoice, StepResult } from '@/lib/characters/abilities/types';
 import { checkInfo, infoGivenOnNight, infoKindFor, infoNote, startInfoKindFor, suggestInfo, type InfoDraft, type InfoKind, type RavenPreset } from '@/lib/rules/info';
 import { triggeredPromptFor } from '@/lib/rules/prompts';
+import { appearsDeadSql } from '@/server/effects';
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
 import {
@@ -51,7 +52,7 @@ export interface NightRowCharacter {
     outOfDate: boolean;
   } | null;
   trigger: { state: TriggerState; submission: Submission | null } | null;
-  /** Died during this night (the Demon's kill, or marked dead by hand). */
+  /** Really died during this night (the Demon's kill, or marked dead by hand), not only for the table. */
   diedTonight: boolean;
   /** Info the ST sends this seat tonight (not the Ravenkeeper: see raven). None for a player who died tonight. */
   info: InfoPanel | null;
@@ -142,7 +143,7 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
   const { facts, actions, overrides } = tonight;
   const { rows: died } = await db.query<{ seat_id: string }>(
     `select s.id as seat_id from deaths d join seats s on s.game_id = d.game_id and s.player_id = d.player_id
-     where d.game_id = $1 and d.phase = $2`, [gameId, phase]);
+     where d.game_id = $1 and d.phase = $2 and not ${appearsDeadSql('s')}`, [gameId, phase]);
   const diedTonight = new Set(died.map(d => d.seat_id));
   const locked = prompts.some(p => p.kind === 'triggered');
   const impAction = killActionOf(actions);

@@ -1,6 +1,6 @@
+import { demonAttack } from '../deaths';
 import type { CharacterModule } from '../types';
 
-/** The kills come in a later task. */
 export const po: CharacterModule = {
   id: 'po',
   /**
@@ -9,4 +9,6 @@ export const po: CharacterModule = {
    */
   prompt: (base, { lastActed }) => (lastActed?.choseNobody
     ? { ...base, count: 3, optional: false, title: 'Choose three players to kill' } : base),
+  /** Nobody, or every player it chose (one, or three), one after the other. */
+  resolve: demonAttack,
 };

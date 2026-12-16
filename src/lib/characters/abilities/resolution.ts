@@ -30,6 +30,7 @@ export function allowedResults(suggestion: Resolution, wanted: StepResult): Reso
         });
       case 'may_revive': {
         const back = choice.seatIds.filter(id => wanted.revivals.includes(id)).map(seatId => ({ seatId }));
+        if (choice.atMost !== undefined && back.length > choice.atMost) return [];
         return results.map(r => ({ ...r, revivals: [...r.revivals.filter(v => !choice.seatIds.includes(v.seatId)), ...back] }));
       }
       default:

@@ -6,6 +6,7 @@
  * Storyteller did by hand.
  */
 import { getCharacter } from '@/lib/characters';
+import { realDeaths } from '@/lib/characters/abilities/deaths';
 import { phaseRank } from '@/lib/characters/abilities/effects';
 import { effectCounts } from '@/lib/characters/abilities/health';
 import { moduleOrNull } from '@/lib/characters/abilities/registry';
@@ -51,17 +52,29 @@ function hasOldRows(action: { character_id_used: string } | null): boolean {
  * death. Steps are saved and taken back in any order, so the seat can't follow from the change just
  * made. The order is the phases', then the night order of each step's character. Within a step the
  * deaths come first, as `applyResolution` writes them. A row with no step (a death marked by hand,
- * or one the code before steps wrote) comes before that phase's steps.
+ * or one the code before steps wrote) comes before that phase's steps. A death that only seemed to
+ * happen (an `appears_dead` row with the same phase and step, `realDeaths`) leaves the seat alive,
+ * so write or remove the effects before calling this.
  */
-async function settleSeats(tx: Db, gameId: string, playerIds: string[]): Promise<void> {
+export async function settleSeats(tx: Db, gameId: string, playerIds: string[]): Promise<void> {
   if (playerIds.length === 0) return;
-  const { rows } = await tx.query<{ player_id: string; phase: string; cause: string | null; acting: string | null }>(
-    `select d.player_id, d.phase, d.cause::text as cause, a.character_id_used as acting
+  const { rows: saved } = await tx.query<{ player_id: string; phase: string; cause: string | null; acting: string | null; step: string | null }>(
+    `select d.player_id, d.phase, d.cause::text as cause, a.character_id_used as acting, d.step_action_id as step, d.created_at, d.id
      from deaths d left join night_actions a on a.id = d.step_action_id where d.game_id = $1 and d.player_id = any($2::uuid[])
      union all
-     select r.player_id, r.phase, null, a.character_id_used
-     from revivals r left join night_actions a on a.id = r.step_action_id where r.game_id = $1 and r.player_id = any($2::uuid[])`,
+     select r.player_id, r.phase, null, a.character_id_used, r.step_action_id, null, r.id
+     from revivals r left join night_actions a on a.id = r.step_action_id where r.game_id = $1 and r.player_id = any($2::uuid[])
+     order by created_at, id`,
     [gameId, playerIds]);
+  const { rows: seeming } = await tx.query<{ player_id: string; phase: string; step: string | null }>(
+    `select player_id, phase, step_action_id as step from status_effects
+     where game_id = $1 and player_id = any($2::uuid[]) and effect = 'appears_dead'`, [gameId, playerIds]);
+  /** One player's rows from one step (or one phase, by hand): what `realDeaths` reads together. */
+  const together = (r: { player_id: string; phase: string; step: string | null }) => ({ seatId: `${r.player_id} ${r.phase} ${r.step ?? ''}` });
+  const real = new Set(realDeaths(
+    saved.filter(r => r.cause !== null).map(row => ({ ...together(row), row })), seeming.map(e => ({ ...together(e), effect: 'appears_dead' as const })),
+  ).map(d => d.row));
+  const rows = saved.filter(r => r.cause === null || real.has(r));
   rows.sort((a, b) =>
     phaseRank(a.phase) - phaseRank(b.phase) || stepOrder(a.phase, a.acting) - stepOrder(b.phase, b.acting) || Number(a.cause === null) - Number(b.cause === null));
   for (const playerId of new Set(playerIds)) {
@@ -137,9 +150,9 @@ export async function undoStep(tx: Db, gameId: string, phase: string, stepAction
     `delete from deaths where ${stepRowsWhere(old ? OLD_KILL_DEATHS : null)} returning player_id`, params);
   const { rows: revived } = await tx.query<{ player_id: string }>(
     `delete from revivals where ${stepRowsWhere(null)} returning player_id`, params);
+  await tx.query(`delete from status_effects where ${stepRowsWhere(null)}`, params);
   await settleSeats(tx, gameId, [...deaths, ...revived].map(r => r.player_id));
 
-  await tx.query(`delete from status_effects where ${stepRowsWhere(null)}`, params);
   await tx.query(`delete from info_given where ${stepRowsWhere(null)}`, params);
 
   const { rows: changes } = await tx.query<{ id: string; player_id: string; from_character_id: string; from_alignment: string }>(
@@ -213,15 +226,18 @@ export interface GenericStep {
 }
 
 /**
- * What the step would do now: the module's answer, with the two rules that hold for every
- * character. The dead lose their ability at once, whatever they chose while alive. An exorcised
+ * What the step would do now: the module's answer, with the rules that hold for every character.
+ * The dead lose their ability at once, whatever they chose while alive. Someone who only believes
+ * they are a Demon (the Lunatic) chooses like one and nothing comes of it. An exorcised
  * player's choice tonight counts for nothing, but what their ability does without one (a death
  * left from last night, someone coming back to life) still happens.
  */
 function suggestionFor(action: ActionInput, state: NightState, resolve: (action: ActionInput, state: NightState) => Resolution): Resolution {
   const { seatId, actingAs } = action;
-  const acts = moduleOrNull(actingAs)?.actsWhenDead || state.seats.some(s => s.seatId === seatId && s.alive);
-  if (!acts) return resolution('no_action', { abilityWorked: false });
+  const me = state.seats.find(s => s.seatId === seatId);
+  const acts = moduleOrNull(actingAs)?.actsWhenDead || me?.alive;
+  const isDemon = (characterId: string) => getCharacter(characterId).team === 'demon';
+  if (!me || !acts || (isDemon(actingAs) && !isDemon(me.characterId))) return resolution('no_action', { abilityWorked: false });
   const exorcised = state.effects.some(e => e.seatId === seatId && e.effect === 'exorcised' && effectCounts(e, state.effects));
   if (!exorcised) return resolve(action, state);
   return { ...resolve({ ...action, targetSeatIds: [], targetCharacterId: null }, state), outcome: 'exorcised', abilityWorked: false };

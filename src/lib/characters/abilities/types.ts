@@ -30,6 +30,8 @@ export interface NightState {
   effects: ActiveEffect[];           // grows as steps resolve in night order
   /** This game and night (game id and phase), to seed a "random" suggestion: add the seat id and pass it to `seededPick`. */
   seed?: string;
+  /** What each seat chose last night, for the nights its ability was free to work (the Shabaloth brings someone back from these). */
+  lastNight?: { seatId: string; actingAs: string; targetSeatIds: string[] }[];
 }
 export interface ActionInput {
   seatId: string; actingAs: string;
@@ -57,7 +59,7 @@ export type DeathAnswer = 'prevented' | 'prevented_once' | 'appears_dead' | 'red
 export type StepChoice =
   | { kind: 'death_redirect' } | { kind: 'new_demon' } // the kill box only
   | { kind: 'pick_drunk'; seatIds: string[] }   // which one is drunk (the first `drunk` effect on one of these seats)
-  | { kind: 'may_revive'; seatIds: string[] }   // who may come back: any of them, or nobody
+  | { kind: 'may_revive'; seatIds: string[]; atMost?: number } // who may come back: any of them (at most this many), or nobody
   | { kind: 'pick_victim'; seatIds: string[] }; // who dies (the first death of one of these seats)
 
 /**
@@ -93,7 +95,19 @@ export interface Resolution {
   blockedBy?: string;
 }
 
-export interface WakeContext { night: number; seat: SeatState; executedToday: boolean; becameDemonTodaySeatId: string | null }
+/** What happened during the day before a night. */
+export interface DayEvents {
+  /** Who died that day, in order; one who only seemed to die counts. A Demon kill marked late belongs to the night before, so it is not here. */
+  deaths: { seatId: string; characterId: string; team: Team; cause: DeathCause }[];
+  dayAbilities: { seatId: string; characterId: string; targetSeatId: string | null; result: string }[];
+}
+
+export interface WakeContext {
+  night: number; seat: SeatState; executedToday: boolean; becameDemonTodaySeatId: string | null;
+  today: DayEvents;
+  /** Deaths of this night so far, in order. Empty at dusk, when the prompts go out. */
+  tonightDeaths: { seatId: string; cause: DeathCause }[];
+}
 
 /** A choice from an earlier night. */
 export interface PastChoice { targetSeatIds: string[]; characterId: string | null; choseNobody: boolean }
@@ -154,9 +168,10 @@ export interface CharacterModule {
    * effect ends when its source dies and pauses while its source is drunk or poisoned, so one
    * normally sets both, `drunk` and `poisoned` included: health.ts follows the chain, and leaves
    * a player drunk by their own doing drunk. What is a mark and not an ability at work (`used`)
-   * sets neither. Trouble Brewing's effects keep what they had.
+   * sets neither. Trouble Brewing's effects keep what they had. One that is `untilNextStep` ends
+   * when its source's next step is done: that step makes it again if it goes on (the Pukka's poison).
    */
-  effectTraits?: Partial<Record<EffectKind, { needsLiveSource?: boolean; needsHealthySource?: boolean }>>;
+  effectTraits?: Partial<Record<EffectKind, { needsLiveSource?: boolean; needsHealthySource?: boolean; untilNextStep?: true }>>;
   /** The suggested result of this character's night step, which the Storyteller confirms. `state` is the night just before it. */
   resolve?(action: ActionInput, state: NightState): Resolution;
   /** The sentence someone else reads when this character's step sends them info (default: the plain one for that kind of info). */

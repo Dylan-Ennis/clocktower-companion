@@ -32,12 +32,14 @@ interface Names { nameOf: (seatId: string | null) => string; charName: (characte
 
 /** A step's result as plain sentences: "Ann is drunk until dusk." */
 function sentences(r: StepResult, actor: string, { nameOf, charName, night }: Names): string[] {
+  // A death that only seems to happen comes with this effect on the same player.
+  const seems = (seatId: string) => r.effects.some(e => e.effect === 'appears_dead' && e.seatId === seatId);
   const said = [
-    ...(r.blockedBy ? [`The ${charName(r.blockedBy)}’s ability stops the kill.`] : []),
-    ...r.deaths.map(d => `${nameOf(d.seatId)} dies.`),
+    ...(r.blockedBy ? [`The ${charName(r.blockedBy)}’s ability stops ${r.deaths.length ? 'a' : 'the'} kill.`] : []),
+    ...r.deaths.map(d => (seems(d.seatId) ? `${nameOf(d.seatId)} seems to die, but is still alive. Announce it as a death.` : `${nameOf(d.seatId)} dies.`)),
     ...r.revivals.map(id => `${nameOf(id)} comes back to life.`),
     ...r.roleChanges.map(c => `${nameOf(c.seatId)} becomes the ${charName(c.toCharacterId)}.`),
-    ...r.effects.map(e => `${nameOf(e.seatId)} ${EFFECT[e.effect]}${until(e.endsPhase, night)}.`),
+    ...r.effects.filter(e => e.effect !== 'appears_dead').map(e => `${nameOf(e.seatId)} ${EFFECT[e.effect]}${until(e.endsPhase, night)}.`),
     ...r.infoFor.map(i => `${nameOf(i.seatId)} learns something at dawn.`),
   ];
   // A poisoned or drunk player may still use up an ability, so there can be more to say.
@@ -142,6 +144,21 @@ function Choice({ choice, result, nameOf, group, onPick }: {
     }
     case 'may_revive': {
       const revived = choice.seatIds.filter(id => result.revivals.includes(id));
+      if (choice.atMost === 1) {
+        return (
+          <fieldset className="mt-2">
+            <legend className="text-sm text-mist">Who comes back to life?</legend>
+            <div className="flex flex-wrap gap-x-6">
+              {[null, ...choice.seatIds].map(id => (
+                <label key={id ?? 'nobody'} className="flex min-h-12 items-center gap-2">
+                  <input type="radio" name={group} className="h-5 w-5 accent-gold" checked={(revived[0] ?? null) === id} onChange={() => onPick({ revived: id ? [id] : [] })} />
+                  {id ? nameOf(id) : 'Nobody'}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        );
+      }
       return (
         <fieldset className="mt-2">
           <legend className="text-sm text-mist">Who comes back to life?</legend>

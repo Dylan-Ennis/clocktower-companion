@@ -1,15 +1,16 @@
 import type { Db } from '@/server/db';
+import { appearsDead } from '@/lib/characters/abilities/effects';
 import { automaticEffects, buildNightState, drunkAt, judgedAt, standingAt } from '@/lib/characters/abilities/state';
 import type { EffectKind, PastChoice } from '@/lib/characters/abilities/types';
 import { getCharacter } from '@/lib/characters';
 import { moduleFor } from '@/lib/characters/abilities/registry';
 import { actingCharacterFor, type NightSeat } from '@/lib/rules/nightChecklist';
 import { duskPromptFor, type PromptHistory } from '@/lib/rules/prompts';
-import { loadCarriedEffects, writeEffect } from '@/server/effects';
+import { appearsDeadSql, loadCarriedEffects, writeEffect } from '@/server/effects';
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
 import { autoSendInfoAtDawn, dropInfoForTheDeadAtDawn, recheckInfoAtDawn } from '@/server/nightInfo';
-import { becameDemonToday, loadNight, loadSnapshot, lockNightGame, nightNumber, requireNight, type NightGame, type Rings } from '@/server/nightLoad';
+import { loadNight, loadSnapshot, loadWakeFacts, lockNightGame, nightNumber, requireNight, type NightGame, type Rings } from '@/server/nightLoad';
 import { HIDDEN_PROMPT, writePrompt } from '@/server/nightPhone';
 import { genericStep, hasOutOfDateStep } from '@/server/steps';
 
@@ -37,7 +38,7 @@ async function everyone(tx: Db, game: NightGame): Promise<string[]> {
  * one it made at all, and whether its once-per-game ability is spent. A choice is one the player
  * made on a real prompt as the same character, on a night they were not exorcised.
  */
-async function loadPromptHistory(tx: Db, gameId: string, phase: string): Promise<(seat: NightSeat) => Omit<PromptHistory, 'seats'>> {
+async function loadPromptHistory(tx: Db, gameId: string, phase: string): Promise<(seat: NightSeat) => Pick<PromptHistory, 'lastNight' | 'lastActed' | 'used'>> {
   const { rows: choices } = await tx.query<{
     seat_id: string; phase: string; acting_character_id: string; t1: string | null; t2: string | null; t3: string | null; target_character_id: string | null;
   }>(
@@ -92,19 +93,21 @@ export async function openNight(db: Db, gameId: string): Promise<Rings> {
     }
     const night = nightNumber(phase);
 
-    const becameDemonTodaySeatId = await becameDemonToday(tx, gameId, night);
+    const wakeFacts = await loadWakeFacts(tx, gameId, night);
 
     const { rows } = await tx.query<{
-      id: string; current_character_id: string; drunk_shown_character_id: string | null; is_alive: boolean;
+      id: string; current_character_id: string; drunk_shown_character_id: string | null; is_alive: boolean; looks_dead: boolean;
     }>(
-      'select id, current_character_id, drunk_shown_character_id, is_alive from seats where game_id = $1 order by seat_number',
+      `select s.id, s.current_character_id, s.drunk_shown_character_id, s.is_alive, ${appearsDeadSql('s', 'at_dusk')} as looks_dead
+       from seats s where s.game_id = $1 order by s.seat_number`,
       [gameId],
     );
     const seats = rows.map((s): NightSeat => ({
       seatId: s.id, characterId: s.current_character_id, drunkShownCharacterId: s.drunk_shown_character_id, aliveAtDusk: s.is_alive,
+      looksDead: s.looks_dead,
     }));
     const historyOf = await loadPromptHistory(tx, gameId, phase);
-    const asked = seats.map(seat => ({ seat, prompt: duskPromptFor(seat, night, becameDemonTodaySeatId, { seats, ...historyOf(seat) }) }));
+    const asked = seats.map(seat => ({ seat, prompt: duskPromptFor(seat, night, wakeFacts.becameDemonTodaySeatId, { seats, ...historyOf(seat), ...wakeFacts }) }));
     // A Demon who is asked something tonight sees it only after this seat (the Lunatic, if they really
     // choose tonight) has chosen. The decoy never waits: it is no choice the Lunatic's could matter to.
     const demonWaitsFor = asked.find(a => a.prompt.recordAs === 'night_action' && moduleFor(a.seat.characterId).demonWaitsForMe)?.seat.seatId ?? null;
@@ -189,11 +192,13 @@ export async function dawn(db: Db, gameId: string): Promise<Rings> {
     }
 
     // Choosing is what spends a once-per-game ability, so an unconfirmed step still does that, and
-    // only that. Not someone else's (the Fool's, whom an unconfirmed kill would have hit).
+    // only that. Not someone else's (the Fool's, whom an unconfirmed kill would have hit), nor what
+    // the chooser's own death would have used up (a Zombuul who chose itself).
     for (const index of night.steps.keys()) {
       const g = genericStep(night, index);
       if (!g?.step.action || g.confirmed) continue;
       const { seatId, action } = g.step;
+      if (appearsDead(seatId, g.suggestion.effects)) continue;
       for (const e of g.suggestion.effects.filter(x => x.effect === 'used' && x.seatId === seatId && x.sourceSeatId === seatId)) {
         await save(seatId, 'used', { endsPhase: null, sourcePlayerId: players.get(seatId)!, sourceCharacterId: e.sourceCharacterId, stepActionId: action!.id });
       }

@@ -3,6 +3,7 @@
  * and which effects hold. Pure. It reads the modules through the registry, so no character module
  * may import this file at runtime (types are fine).
  */
+import { realDeaths } from './deaths';
 import { storytellerPoison } from './effects';
 import { effectCounts, isHealthy, liveEffects } from './health';
 import { moduleOrNull } from './registry';
@@ -34,8 +35,9 @@ export interface NightInput {
   overrides: Record<string, boolean | null>;
   /** In night order. */
   steps: NightStep[];
-  /** Handed on as `NightState.seed`. */
+  /** Handed on as they are to `NightState`. */
   seed?: string;
+  lastNight?: NightState['lastNight'];
 }
 
 /**
@@ -75,7 +77,7 @@ export function automaticEffects<S extends NightStep>(input: NightInput & { step
 }
 
 function walkNight(input: NightInput, beforeIndex: number): { state: NightState; automatic: { effect: ActiveEffect; index: number }[] } {
-  const { night, overrides, seed } = input;
+  const { night, overrides, seed, lastNight } = input;
   let seats = input.seats;
   let effects: ActiveEffect[] = [];
   const automatic: { effect: ActiveEffect; index: number }[] = [];
@@ -100,7 +102,7 @@ function walkNight(input: NightInput, beforeIndex: number): { state: NightState;
   const change = (seatId: string, to: Partial<SeatState>) => {
     seats = seats.map(s => (s.seatId === seatId ? { ...s, ...to } : s));
   };
-  const now = (): NightState => ({ night, seats, effects: liveEffects(effects, seats), seed });
+  const now = (): NightState => ({ night, seats, effects: liveEffects(effects, seats), seed, ...(lastNight ? { lastNight } : {}) });
 
   add(input.carried);
   add(Object.keys(overrides).filter(seatId => overrides[seatId] === true).map(storytellerPoison));
@@ -114,8 +116,9 @@ function walkNight(input: NightInput, beforeIndex: number): { state: NightState;
       if (actor && isHealthy(actor, liveEffects(effects, input.seats))) addAutomatic(resolveAuto(action, state).map(withSourceNeeds), index);
     }
     if (confirmed) {
+      effects = effects.filter(e => !endsWithStep(e, seatId, actingAs));
       add(confirmed.effects.map(e => withSourceNeeds({ ...e, sourceCharacterId: sourceCharacterOf(e, actingAs) })));
-      for (const d of confirmed.deaths) change(d.seatId, { alive: false });
+      for (const d of realDeaths(confirmed.deaths, confirmed.effects)) change(d.seatId, { alive: false });
       for (const c of confirmed.roleChanges) change(c.seatId, { characterId: c.toCharacterId, alignment: c.toAlignment });
       for (const r of confirmed.revivals) {
         // What they did before they died has ended. Coming back does not bring it back.
@@ -139,6 +142,11 @@ export function sourceCharacterOf(e: Pick<ActiveEffect, 'sourceCharacterId'>, ac
  */
 export function endedByRevival(e: ActiveEffect, revivedSeatId: string): boolean {
   return (e.needsLiveSource && e.sourceSeatId === revivedSeatId) || (e.effect === 'used' && e.seatId === revivedSeatId);
+}
+
+/** Whether an effect made before is over once this step of its source is done (the Pukka's poison of last night). */
+function endsWithStep(e: ActiveEffect, seatId: string, actingAs: string): boolean {
+  return e.sourceSeatId === seatId && e.sourceCharacterId === actingAs && !!moduleOrNull(actingAs)?.effectTraits?.[e.effect]?.untilNextStep;
 }
 
 const withSourceNeeds = (e: ActiveEffect): ActiveEffect => ({ ...e, ...sourceNeeds(e.sourceCharacterId, e.effect) });
