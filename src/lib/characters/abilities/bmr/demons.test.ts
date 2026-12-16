@@ -169,6 +169,14 @@ describe('several deaths in one step', () => {
   it('stops once whoever kills is dead', () => {
     expect(land(night(dead(seats, 'tealady')), 'po', 'gossip').died).toEqual(['po']);
   });
+
+  it('says who survives and what saved them; someone already dead is no survivor', () => {
+    const survivors = (state: NightState, ...who: string[]) => act('po', state, ...who).survivors;
+    expect(survivors(night(seats), 'gossip', 'pacifist', 'fool')).toEqual([
+      { seatId: 'gossip', savedBy: 'tealady' }, { seatId: 'pacifist', savedBy: 'tealady' }, { seatId: 'fool', savedBy: 'fool' }]);
+    expect(survivors(night(dead(seats, 'tealady')), 'po', 'gossip', 'goon')).toEqual([{ seatId: 'gossip', savedBy: null }, { seatId: 'goon', savedBy: null }]);
+    expect(survivors(night(dead(seats, 'tealady')), 'tealady', 'gossip') ?? []).toEqual([]);
+  });
 });
 
 describe('the Pukka', () => {
@@ -230,6 +238,20 @@ describe('the Pukka', () => {
 
   it('a Pukka that chose itself dies the next night', () => {
     expect(died(act('pukka', night(CAST, [poison('pukka')]), 'minstrel'))).toEqual(['pukka']);
+    // Dead, it has no other victim to keep poisoned.
+    expect(made(act('pukka', night(CAST, [poison('pukka'), poison('gossip')]), 'minstrel'))).toEqual([['minstrel', 'poisoned', 'N4']]);
+  });
+
+  it('its own new poison makes it drunk (it was sober only because of the player it chose): nobody dies, and the old poison waits', () => {
+    const cast = circle('pukka', 'sailor', 'courtier', 'gossip', 'goon');
+    // The Courtier made the Pukka drunk, but the Sailor made the Courtier drunk. Poison the Sailor, and the Courtier works again.
+    const state = night(cast, [poison('gossip'), effect('pukka', 'drunk', 'courtier'), effect('courtier', 'drunk', 'sailor', 'D3')]);
+    const r = act('pukka', state, 'sailor');
+    expect(died(r)).toEqual([]);
+    expect(made(r)).toEqual([['sailor', 'poisoned', 'N4'], ['gossip', 'poisoned', 'N4']]);
+    expect(r.survivors).toEqual([{ seatId: 'gossip', savedBy: null }]);
+    expect(made(act('pukka', state, 'goon'))).toEqual([['goon', 'poisoned', 'N4']]); // anyone else: it stays sober and kills
+    expect(died(act('pukka', state, 'goon'))).toEqual(['gossip']);
   });
 
   describe('in the night order', () => {

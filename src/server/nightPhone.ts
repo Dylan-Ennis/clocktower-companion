@@ -172,9 +172,13 @@ export async function submitPrompt(db: Db, seat: SeatRow, input: { promptId: str
     const [t1, t2, t3] = targets.map(t => playerOf.get(t)!);
 
     if (p.record_as === 'night_action') {
+      // There is an action already if the Storyteller confirmed what happens whatever they choose
+      // (`actsUnanswered`). The choice goes into it, and that step is then out of date if it changes it.
       await tx.query(
         `insert into night_actions (game_id, phase, player_id, character_id_used, target_1_id, target_2_id, target_3_id, target_character_id)
-         values ($1, $2, $3, $4, $5, $6, $7, $8)`,
+         values ($1, $2, $3, $4, $5, $6, $7, $8)
+         on conflict (game_id, phase, player_id) do update set target_1_id = excluded.target_1_id, target_2_id = excluded.target_2_id,
+           target_3_id = excluded.target_3_id, target_character_id = excluded.target_character_id, submitted_at = excluded.submitted_at`,
         [seat.gameId, p.phase, seat.playerId, p.acting_character_id, t1 ?? null, t2 ?? null, t3 ?? null, characterId],
       );
       // The one exception to "all info at dawn": the Ravenkeeper's preset answer shows at once.

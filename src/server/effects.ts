@@ -24,14 +24,15 @@ const PLAIN_ALIAS = /^[a-z_][a-z0-9_]*$/;
 
 /**
  * SQL: whether the `seats` row `alias` looks dead while the player is really alive (the Zombuul
- * after its first death). 'at_dusk', for a night in progress: since before this night, so a death
- * that only seemed to happen tonight does not show yet. The alias becomes part of the query, so
+ * after its first death). 'at_dusk', for a night in progress: whether the table already took them
+ * for dead when it began. A death that only seemed to happen tonight does not show yet, and a real
+ * one tonight changes nothing, so this asks nothing about who is alive now. The alias becomes part of the query, so
  * only a plain name written in the code is taken, never anything from outside.
  */
 export function appearsDeadSql(alias: string, when: 'now' | 'at_dusk' = 'now'): string {
   if (!PLAIN_ALIAS.test(alias)) throw new Error(`Not a plain table alias: ${alias}`);
   const beforeTonight = `and ad.phase is distinct from (select g_ad.current_phase from games g_ad where g_ad.id = ${alias}.game_id)`;
-  return `(${alias}.is_alive and exists (select 1 from status_effects ad where ad.game_id = ${alias}.game_id and ad.player_id = ${alias}.player_id
+  return `(${when === 'now' ? `${alias}.is_alive and ` : ''}exists (select 1 from status_effects ad where ad.game_id = ${alias}.game_id and ad.player_id = ${alias}.player_id
     and ad.effect = 'appears_dead' ${when === 'at_dusk' ? beforeTonight : ''}))`;
 }
 

@@ -6,12 +6,14 @@ import type { ActiveEffect, CharacterModule } from '../types';
 
 export const pukka: CharacterModule = {
   id: 'pukka',
+  actsUnanswered: true,
   /** The poison ends with the Pukka, waits while the Pukka is drunk or poisoned, and is over once the Pukka's next step is done. */
   effectTraits: { poisoned: { needsLiveSource: true, needsHealthySource: true, untilNextStep: true } },
   /**
    * Every night one player is poisoned, and the one poisoned the night before dies, still poisoned,
    * or is saved; either way their poison is over. A Pukka who is drunk or poisoned does neither, and
-   * last night's poison stays for a later night. Poison it gave itself doesn't stop it.
+   * last night's poison stays for a later night; so it does if the new poison is what makes the
+   * Pukka drunk or poisoned. Poison it gave itself doesn't stop it.
    */
   resolve(action, state) {
     const { seatId } = action;
@@ -33,6 +35,9 @@ export const pukka: CharacterModule = {
     const others = [...state.effects, ...poisoned].filter(e => !ownPoison(e));
     const landed = landDeaths(victims.map(v => demonKill(v, seatId, 'pukka')), { ...state, effects: others });
     const kills = killsResolution(landed);
-    return { ...kills, effects: [...poisoned, ...kills.effects] };
+    // Not killed, because the Pukka is now drunk or poisoned itself: their poison waits too.
+    const dead = landed.deaths.some(d => d.seatId === seatId);
+    const waiting = dead ? [] : landed.survivors.filter(s => s.savedBy === null && !action.targetSeatIds.includes(s.seatId));
+    return { ...kills, effects: [...poisoned, ...waiting.map(s => poison(s.seatId)), ...kills.effects] };
   },
 };

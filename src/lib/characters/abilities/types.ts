@@ -93,6 +93,11 @@ export interface Resolution {
   roleChangeCause: 'starpass' | 'scarlet_woman' | 'ability';
   /** The character whose ability stopped the death (`deathOutcome`), or 'storyteller'; saved as the action's `blocked_by_character_id`. */
   blockedBy?: string;
+  /**
+   * For the Storyteller to read, never saved: who was to die and lives, and the character whose
+   * ability saved them. Null: the killer died, or became drunk or poisoned, before their turn came.
+   */
+  survivors?: { seatId: string; savedBy: string | null }[];
 }
 
 /** What happened during the day before a night. */
@@ -178,6 +183,11 @@ export interface CharacterModule {
   stepInfoText?(draft: InfoDraft, ctx: InfoContext): string;
   /** This character acts because they died (the Moonchild). Everyone else who is dead when their step comes does nothing. */
   actsWhenDead?: true;
+  /**
+   * Its step does something whatever the player chooses (the death the Pukka left from last night),
+   * so the Storyteller is offered it, with no choice in it, while the player is still choosing.
+   */
+  actsUnanswered?: true;
   /** 'kill': the Storyteller confirms `resolve` in the kill box (the Imp). Every other `resolve` gets the generic step. */
   stepBox?: 'kill';
   /** Whether an effect this character put on the dying seat stops the death. Asked only while the effect counts. */

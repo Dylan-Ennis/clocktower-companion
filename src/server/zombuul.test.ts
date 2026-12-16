@@ -225,6 +225,55 @@ describe('the nights after', () => {
   });
 });
 
+describe('the second, real death, at night: hidden until dawn like any other', () => {
+  // Both died on day 1, the Gossip for real. From then on no screen may tell them apart.
+  beforeEach(async () => {
+    await dayOne();
+    await mark('zombuul');
+    await mark('gossip');
+    await openNight(db, g.gameId);
+  });
+  const seenOf = async (who: string) => {
+    const phone = await phoneView(db, g.seatOf(who));
+    const { dead, ghostVoteUsed } = (await tableView(db, g.gameId)).seats[g.seatOf(who).seatNumber - 1];
+    return {
+      table: { dead, ghostVoteUsed }, life: 'life' in phone && phone.life,
+      listed: (await openPrompt(db, g.seatOf('sailor')))!.players.find(p => p.seatId === id(who))!.alive,
+      ownList: (await openPrompt(db, g.seatOf(who)))!.players.find(p => p.isYou)!.alive,
+      refused: await errOf(pick('devilsadvocate', who)),
+    };
+  };
+  const bothDead = async () => {
+    const seen = await seenOf('zombuul');
+    expect(seen).toEqual(await seenOf('gossip'));
+    expect(seen).toMatchObject({ table: { dead: true }, life: { dead: true }, listed: false, ownList: false, refused: { code: 'INVALID_TARGETS' } });
+  };
+
+  it('marked by hand, and undone', async () => {
+    await bothDead();
+    await mark('zombuul');
+    expect(await saved('zombuul')).toMatchObject({ alive: false, deaths: ['D1 other', 'N2 other'] });
+    await bothDead();
+    await undoDeath(db, g.gameId, (await stSeat('zombuul')).undoableDeathId!);
+    expect(await saved('zombuul')).toMatchObject({ alive: true, deaths: ['D1 other'], effects: ['D1 appears_dead', 'D1 used'] });
+    expect(await stSeat('zombuul')).toMatchObject({ isAlive: true, looksDead: true });
+    await bothDead();
+  });
+
+  it('by a confirmed step, and undone', async () => {
+    await pick('assassin', 'zombuul');
+    await confirm('assassin');
+    expect(await saved('zombuul')).toMatchObject({ alive: false, deaths: ['D1 other', 'N2 ability'] });
+    await bothDead();
+    await undoGenericStep(db, g.gameId, id('assassin'));
+    expect(await saved('zombuul')).toMatchObject({ alive: true, deaths: ['D1 other'] });
+    await bothDead();
+    await confirm('assassin');
+    await toDay();
+    expect(await shownDead('zombuul')).toBe(true);
+  });
+});
+
 describe('the first death, at night', () => {
   beforeEach(async () => {
     await dayOne();

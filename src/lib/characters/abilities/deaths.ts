@@ -110,24 +110,31 @@ export function realDeaths<D extends { seatId: string }>(deaths: D[], effects: P
 /**
  * Several deaths by one character, one after the other: each is judged with the earlier ones done,
  * so a Tea Lady who dies first no longer protects anyone. Once the killer is dead, poisoned or
- * drunk, the rest don't happen. `blockedBy` names whoever stopped the first death that was stopped.
+ * drunk, the rest don't happen. `blockedBy` names whoever stopped the first death that was stopped;
+ * `survivors` says it for each player who lives.
  */
-export function landDeaths(planned: PlannedDeath[], state: NightState): Pick<Resolution, 'deaths' | 'effects' | 'blockedBy'> {
+export function landDeaths(planned: PlannedDeath[], state: NightState): Pick<Resolution, 'deaths' | 'effects' | 'blockedBy'> & Required<Pick<Resolution, 'survivors'>> {
   const deaths: PlannedDeath[] = [];
   const effects: ActiveEffect[] = [];
+  const survivors: { seatId: string; savedBy: string | null }[] = [];
   let blockedBy: string | undefined;
   let now = state;
-  for (const death of planned) {
+  for (const [i, death] of planned.entries()) {
     const killer = now.seats.find(s => s.seatId === death.sourceSeatId);
-    if (killer && (!killer.alive || !isHealthy(killer, now.effects))) break;
+    if (killer && (!killer.alive || !isHealthy(killer, now.effects))) {
+      const left = planned.slice(i).filter(d => now.seats.some(s => s.seatId === d.seatId && s.alive));
+      survivors.push(...left.map(d => ({ seatId: d.seatId, savedBy: null })));
+      break;
+    }
     const { lands, onlySeems, blockedBy: by, extraEffects } = deathOutcome(death, now);
     if (lands) deaths.push(death);
+    if (by) survivors.push({ seatId: death.seatId, savedBy: by });
     blockedBy ??= by ?? undefined;
     effects.push(...extraEffects);
     const seats = lands && !onlySeems ? now.seats.map(s => (s.seatId === death.seatId ? { ...s, alive: false } : s)) : now.seats;
     now = { ...now, seats, effects: liveEffects([...now.effects, ...extraEffects], seats) };
   }
-  return { deaths, effects, blockedBy };
+  return { deaths, effects, blockedBy, survivors };
 }
 
 /** A Demon's attack on the players it chose, in the order chosen: what most Demons do in their step. */

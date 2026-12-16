@@ -29,8 +29,10 @@ export interface SnapshotSeat extends FactSeat {
   drunkShownCharacterId: string | null;
   /** The phone asked for a real night choice (false: the decoy question). */
   realPrompt: boolean;
-  /** Really alive, but dead for everyone at the table since before this night. */
+  /** Dead for everyone at the table since before this night, though really alive then. */
   looksDead: boolean;
+  /** They have answered their dusk prompt. */
+  answered: boolean;
 }
 
 export interface NightGame {
@@ -70,10 +72,11 @@ export function requireNight(game: NightGame): string {
 export async function loadSnapshot(tx: Db, gameId: string, phase: string): Promise<SnapshotSeat[]> {
   const { rows } = await tx.query<{
     seat_id: string; seat_number: number; character_id: string; acting_character_id: string; alive_at_dusk: boolean;
-    player_id: string; display_name: string; channel_key: string; drunk_shown_character_id: string | null; real_prompt: boolean; looks_dead: boolean;
+    player_id: string; display_name: string; channel_key: string; drunk_shown_character_id: string | null; real_prompt: boolean; looks_dead: boolean; answered: boolean;
   }>(
     `select np.seat_id, s.seat_number, np.character_id, np.acting_character_id, np.alive_at_dusk,
             s.player_id, p.display_name, s.channel_key, s.drunk_shown_character_id, np.record_as = 'night_action' as real_prompt,
+            np.submitted_at is not null as answered,
             ${appearsDeadSql('s', 'at_dusk')} as looks_dead
      from night_prompts np
      join seats s on s.id = np.seat_id
@@ -85,7 +88,7 @@ export async function loadSnapshot(tx: Db, gameId: string, phase: string): Promi
   return rows.map(r => ({
     seatId: r.seat_id, seatNumber: r.seat_number, characterId: r.character_id, actingAs: r.acting_character_id,
     aliveAtDusk: r.alive_at_dusk, playerId: r.player_id, displayName: r.display_name, channelKey: r.channel_key,
-    drunkShownCharacterId: r.drunk_shown_character_id, realPrompt: r.real_prompt, looksDead: r.looks_dead,
+    drunkShownCharacterId: r.drunk_shown_character_id, realPrompt: r.real_prompt, looksDead: r.looks_dead, answered: r.answered,
   }));
 }
 
@@ -229,7 +232,7 @@ export function usesKillBox(characterId: string): boolean {
 // ---------------------------------------------------------------- the night as the state builder reads it
 export interface LoadedStep extends NightStep {
   action: LoadedAction | null;
-  /** The player has a choice to make tonight and has not made it yet. */
+  /** The player has a choice to make tonight and has not made it yet. (A step confirmed without it has an action all the same.) */
   waiting: boolean;
 }
 
@@ -256,10 +259,11 @@ export async function loadNight(tx: Db, gameId: string, phase: string, snapshot:
     if (step.kind !== 'character') return [];
     const c = getCharacter(step.actingAs);
     const action = actions.find(a => a.seatId === step.seatId && a.actingAs === step.actingAs) ?? null;
+    const seat = snapshot.find(s => s.seatId === step.seatId);
     return [{
       seatId: step.seatId, actingAs: step.actingAs, order: (night === 1 ? c.firstNightOrder : c.otherNightOrder) ?? Number.POSITIVE_INFINITY,
       action, confirmed: action ? (saved.ofAction.get(action.id) ?? null) : null,
-      waiting: !action && !!snapshot.find(s => s.seatId === step.seatId)?.realPrompt,
+      waiting: !!seat?.realPrompt && !seat.answered,
     }];
   });
   if (saved.byHand) addDeathsByHand(steps, saved.byHand, snapshot);

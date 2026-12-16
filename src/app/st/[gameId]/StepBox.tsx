@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { Button, Select } from '@/components/ui';
 import type { EffectKind, NightRowCharacter, StepChoice, StepResult } from './types';
+import { listed } from './words';
 
 type Act = (fn: () => Promise<unknown>) => Promise<void>;
 type Post = (path: string, body?: unknown) => Promise<unknown>;
@@ -30,13 +31,18 @@ function until(endsPhase: string | null, night: string): string {
 
 interface Names { nameOf: (seatId: string | null) => string; charName: (characterId: string) => string; night: string }
 
-/** A step's result as plain sentences: "Ann is drunk until dusk." */
-function sentences(r: StepResult, actor: string, { nameOf, charName, night }: Names): string[] {
+type Survivors = NonNullable<NightRowCharacter['step']>['survivors'];
+
+/** A step's result as plain sentences: "Ann is drunk until dusk." `survivors`: those it leaves alive, if known. */
+function sentences(r: StepResult, actor: string, { nameOf, charName, night }: Names, survivors: Survivors = []): string[] {
+  const saved = survivors.flatMap(s => (s.savedBy ? [`${nameOf(s.seatId)} survives: the ${charName(s.savedBy)}’s ability stops the kill.`] : []));
+  const spared = survivors.filter(s => !s.savedBy).map(s => nameOf(s.seatId));
   // A death that only seems to happen comes with this effect on the same player.
   const seems = (seatId: string) => r.effects.some(e => e.effect === 'appears_dead' && e.seatId === seatId);
   const said = [
-    ...(r.blockedBy ? [`The ${charName(r.blockedBy)}’s ability stops ${r.deaths.length ? 'a' : 'the'} kill.`] : []),
+    ...(r.blockedBy && !saved.length ? [`The ${charName(r.blockedBy)}’s ability stops ${r.deaths.length ? 'a' : 'the'} kill.`] : saved),
     ...r.deaths.map(d => (seems(d.seatId) ? `${nameOf(d.seatId)} seems to die, but is still alive. Announce it as a death.` : `${nameOf(d.seatId)} dies.`)),
+    ...(spared.length ? [`The ${actor} died, or is now drunk or poisoned, before the rest: ${listed(spared)} ${spared.length === 1 ? 'survives' : 'survive'}.`] : []),
     ...r.revivals.map(id => `${nameOf(id)} comes back to life.`),
     ...r.roleChanges.map(c => `${nameOf(c.seatId)} becomes the ${charName(c.toCharacterId)}.`),
     ...r.effects.filter(e => e.effect !== 'appears_dead').map(e => `${nameOf(e.seatId)} ${EFFECT[e.effect]}${until(e.endsPhase, night)}.`),
@@ -73,7 +79,7 @@ export function StepBox({ row, actor, names, act, post }: { row: NightRowCharact
     return (
       <div className="mt-3 rounded-lg border border-gold/30 bg-ink/50 p-3">
         <p className="font-display text-xs uppercase tracking-[0.2em] text-gold">Confirmed</p>
-        <Lines lines={sentences(step.confirmed, actor, names)} />
+        <Lines lines={sentences(step.confirmed, actor, names, step.survivors)} />
         <ChangeButton seatId={row.seatId} act={act} post={post} />
       </div>
     );
@@ -93,7 +99,7 @@ function ChangeButton({ seatId, act, post }: { seatId: string; act: Act; post: P
 }
 
 function StepForm({ row, actor, names, act, post }: { row: NightRowCharacter; actor: string; names: Names; act: Act; post: Post }) {
-  const { prefill, choices, confirmed, outOfDate } = row.step!;
+  const { prefill, choices, confirmed, outOfDate, survivors } = row.step!;
   const [picks, setPicks] = useState<Picks>({});
   const result = withPicks(prefill, choices, picks);
   const pick = (p: Picks) => setPicks({ ...picks, ...p });
@@ -104,9 +110,9 @@ function StepForm({ row, actor, names, act, post }: { row: NightRowCharacter; ac
         {outOfDate && <span className="rounded-full border border-ember/60 bg-ember/30 px-3 py-0.5 text-sm">Out of date: check again</span>}
       </div>
       {outOfDate && confirmed && (
-        <p className="mt-1 text-sm text-mist">Something earlier changed. You confirmed: {sentences(confirmed, actor, names).join(' ')}</p>
+        <p className="mt-1 text-sm text-mist">Something has changed since. You confirmed: {sentences(confirmed, actor, names).join(' ')}</p>
       )}
-      <Lines lines={sentences(result, actor, names)} />
+      <Lines lines={sentences(result, actor, names, survivors)} />
       {choices.map(c => <Choice key={c.kind} choice={c} result={result} nameOf={names.nameOf} group={`${row.seatId}-${c.kind}`} onPick={pick} />)}
       <div className="mt-3 flex flex-wrap items-center gap-x-4">
         <Button block={false} onClick={() => act(() => post('step', { seatId: row.seatId, result }))}>

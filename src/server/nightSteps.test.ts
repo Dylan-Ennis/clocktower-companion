@@ -1,3 +1,4 @@
+import { dawnQuestion } from '@/app/st/[gameId]/dawnQuestion';
 import { daySeatsOf } from '@/app/st/[gameId]/scarlet';
 import { isHealthy } from '@/lib/characters/abilities/health';
 import { moduleFor } from '@/lib/characters/abilities/registry';
@@ -94,7 +95,7 @@ describe('a Bad Moon Rising night', () => {
     expect(await row('sailor')).toMatchObject({ step: null, kill: null });
     await submit('sailor', 'fool');
     expect((await row('sailor')).step).toEqual({
-      prefill: drunk('fool'), choices: [{ kind: 'pick_drunk', seatIds: [id('fool'), id('sailor')] }], confirmed: null, outOfDate: false,
+      prefill: drunk('fool'), choices: [{ kind: 'pick_drunk', seatIds: [id('fool'), id('sailor')] }], confirmed: null, outOfDate: false, survivors: [],
     });
     await submit('zombuul', 'fool');
     expect(await row('zombuul')).toMatchObject({ step: { prefill: { outcome: 'blocked', blockedBy: 'fool' } }, kill: null });
@@ -419,9 +420,7 @@ describe('a death that something stops', () => {
     await dawn(db, g.gameId);
     for (const s of g.seats) await revealNext(db, s);
     await openNight(db, g.gameId);
-    await db.query(
-      `insert into night_actions (game_id, phase, player_id, character_id_used, target_1_id) values ($1, 'N3', $2, 'zombuul', $3)`,
-      [g.gameId, player('zombuul'), player('mastermind')]);
+    await submit('zombuul', 'mastermind');
     expect(await prefill('zombuul')).toMatchObject({ outcome: 'recorded', deaths: [] });
     await confirm('zombuul');
     expect((await db.query('select 1 from deaths where game_id = $1', [g.gameId])).rows).toHaveLength(1);
@@ -752,6 +751,69 @@ describe('the Demons, night after night', () => {
       expect((await prefill('pukka')).deaths).toEqual([{ seatId: id('fool'), cause: 'demon_kill' }]);
     });
 
+    describe('while its choice is still open (ruling B24)', () => {
+      beforeEach(nextNight);
+      const ownActions = async () => (await db.query<{ target_1_id: string | null }>(
+        `select target_1_id from night_actions where game_id = $1 and phase = 'N2' and player_id = $2`, [g.gameId, player('pukka')])).rows.map(a => a.target_1_id);
+      const waitsFor = async (who: string) => (await nightView(db, g.gameId)).progress.waitingOnSeatIds.includes(id(who));
+
+      it('last night’s victim can be confirmed dead without it, once, and the poison is over', async () => {
+        expect(await row('pukka')).toMatchObject({ realPrompt: true, submission: null, step: { confirmed: null, prefill: { outcome: 'kill_succeeded', effects: [], deaths: [{ seatId: id('fool') }] } } });
+        await confirm('pukka');
+        expect(await row('pukka')).toMatchObject({ submission: null, step: { outOfDate: false, confirmed: { deaths: [{ seatId: id('fool') }] } } });
+        expect(await waitsFor('pukka')).toBe(true);
+        expect((await openPrompt(db, g.seatOf('pukka')))!.title).not.toBe('Pick the player you suspect most');
+        await dawn(db, g.gameId);
+        expect(await deathsIn('N2')).toEqual([player('fool')]);
+        expect((await dayView(db, g.gameId))!.impairedSeatIds).toEqual([]);
+        for (const s of g.seats) await revealNext(db, s);
+        await openNight(db, g.gameId);
+        expect((await row('pukka')).step).toBeNull(); // nobody left to die
+      });
+
+      it('an answer after that makes it out of date; confirmed again: one death, and the new poison', async () => {
+        await confirm('pukka');
+        await submit('pukka', 'gossip');
+        expect(await row('pukka')).toMatchObject({ submission: { targetSeatIds: [id('gossip')] }, step: { outOfDate: true } });
+        expect(await waitsFor('pukka')).toBe(false);
+        expect(await errOf(dawn(db, g.gameId))).toMatchObject({ code: 'INVALID_STATE' });
+        await confirm('pukka');
+        expect((await row('pukka')).step!.outOfDate).toBe(false);
+        expect(await deathsIn('N2')).toEqual([player('fool')]);
+        expect(await ownActions()).toEqual([player('gossip')]);
+        await dawn(db, g.gameId);
+        expect((await dayView(db, g.gameId))!.impairedSeatIds).toEqual([id('gossip')]);
+      });
+
+      it('undone before an answer, nothing stays behind and it is offered again', async () => {
+        await confirm('pukka');
+        await undo('pukka');
+        expect(await ownActions()).toEqual([]);
+        expect(await alive('fool')).toBe(true);
+        expect((await row('pukka')).step).toMatchObject({ confirmed: null, prefill: { deaths: [{ seatId: id('fool') }] } });
+        await submit('pukka', 'gossip');
+        await confirm('pukka');
+        expect(await deathsIn('N2')).toEqual([player('fool')]);
+      });
+
+      it('exorcised, an answer changes nothing, so the confirmed step stands', async () => {
+        await submit('exorcist', 'pukka');
+        await confirm('exorcist');
+        await confirm('pukka');
+        await submit('pukka', 'gossip');
+        expect(await row('pukka')).toMatchObject({ submission: { targetSeatIds: [id('gossip')] }, step: { outOfDate: false, confirmed: { outcome: 'exorcised' } } });
+        expect(await ownActions()).toEqual([player('gossip')]);
+      });
+
+      it('unconfirmed at dawn: the question to the Storyteller names who is due to die', async () => {
+        const nameOf = (seatId: string) => g.seats.find(s => s.id === seatId)!.displayName;
+        const name = nameOf(id('fool'));
+        expect(dawnQuestion(await nightView(db, g.gameId), nameOf)).toContain(`1 step is not confirmed: ${name} is due to die`);
+        await confirm('pukka');
+        expect(dawnQuestion(await nightView(db, g.gameId), nameOf)).not.toContain('due to die');
+      });
+    });
+
     it('a Pukka executed by day takes its poison with it', async () => {
       await dawn(db, g.gameId);
       await markDeath(db, g.gameId, id('pukka'));
@@ -769,6 +831,14 @@ describe('the Demons, night after night', () => {
       await submit('pukka', 'innkeeper');
       expect(await prefill('pukka')).toMatchObject({ outcome: 'recorded', deaths: [] });
     });
+  });
+
+  it('a Demon with nothing left from last night gets no step until it has chosen', async () => {
+    for (const demon of ['pukka', 'shabaloth']) {
+      await nightTwo(castWith(demon), 'bad-moon-rising'); // nobody chosen on night 1
+      expect((await row(demon)).step).toBeNull();
+      expect(await errOf(confirm(demon, drunk('fool')))).toMatchObject({ message: 'Wait for this player to choose' });
+    }
   });
 
   describe('the Shabaloth', () => {

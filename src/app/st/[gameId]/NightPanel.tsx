@@ -5,6 +5,7 @@ import { Button, Card, Select, teamStyle } from '@/components/ui';
 import { useConfirm } from '@/components/ui/Confirm';
 import { api } from '@/lib/client/api';
 import { flushSaves } from '@/lib/client/saveQueue';
+import { dawnQuestion } from './dawnQuestion';
 import { InfoBox } from './InfoBox';
 import { RavenPreset } from './RavenPreset';
 import { StepBox } from './StepBox';
@@ -47,16 +48,8 @@ export function NightPanel({ view, act }: { view: StView; act: Act }) {
   const post = (path: string, body?: unknown) => api(`/api/games/${gameId}/st/${path}`, { method: 'POST', body });
 
   async function dawn() {
-    const imp = night.rows.find((r): r is NightRowCharacter => r.kind === 'character' && r.kill !== null);
-    const unconfirmed = night.rows.filter(r => r.kind === 'character' && r.step && !r.step.confirmed).length;
-    const worries = [
-      night.progress.waitingOnSeatIds.length ? `${night.progress.waitingOnSeatIds.length} still choosing` : '',
-      imp && !imp.kill?.confirmed ? 'the kill is not confirmed' : '',
-      unconfirmed ? `${unconfirmed} ${unconfirmed === 1 ? 'step is' : 'steps are'} not confirmed` : '',
-    ].filter(Boolean);
-    const msg = worries.length ? `Dawn now? (${worries.join(', ')}.) Open prompts will close.` : 'Dawn: end the night?';
     // An info change still on its way lands first, so dawn sends what the ST last chose.
-    if (await confirm(msg)) act(async () => { await flushSaves(); await post('dawn'); });
+    if (await confirm(dawnQuestion(night, nameOf))) act(async () => { await flushSaves(); await post('dawn'); });
   }
 
   return (
@@ -208,7 +201,7 @@ function HeldPrompt({ held, view, nameOf, charName, act, post }: {
 
 function PoisonControl({ row, onSet }: { row: NightRowCharacter; onSet: (v: boolean | null) => void }) {
   const options: { value: boolean | null; label: string }[] = [
-    { value: null, label: row.poisonedBy === 'poisoner' ? 'Auto: poisoned' : 'Auto' },
+    { value: null, label: row.poisonedBy && row.poisonedBy !== 'storyteller' ? 'Auto: poisoned' : 'Auto' },
     { value: true, label: 'Poisoned' },
     { value: false, label: 'Healthy' },
   ];

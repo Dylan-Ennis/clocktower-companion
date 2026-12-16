@@ -246,16 +246,20 @@ function suggestionFor(action: ActionInput, state: NightState, resolve: (action:
 /**
  * The generic step at this point of the night, or null: a character without one, the kill box, a
  * player who is still choosing, or one who acts by choosing but was asked nothing tonight (their
- * once-per-game ability is spent). The one place that asks a module for its suggestion.
+ * once-per-game ability is spent). While they are still choosing, a character whose module says
+ * `actsUnanswered` gets the step without a choice, as long as it does something. The one place
+ * that asks a module for its suggestion.
  */
 export function genericStep(night: LoadedNight, index: number): GenericStep | null {
   const step = night.steps[index];
-  const resolve = step && !usesKillBox(step.actingAs) ? moduleOrNull(step.actingAs)?.resolve : undefined;
-  if (!resolve || step.waiting) return null;
-  const { seatId, actingAs, action, confirmed } = step;
-  if (!action && choosesByPrompt(getCharacter(actingAs))) return null;
+  const acting = step && !usesKillBox(step.actingAs) ? moduleOrNull(step.actingAs) : null;
+  const resolve = acting?.resolve;
+  if (!resolve) return null;
+  const { seatId, actingAs, action, confirmed, waiting } = step;
+  if (waiting ? !acting.actsUnanswered : !action && choosesByPrompt(getCharacter(actingAs))) return null;
   const suggestion = suggestionFor(action ?? { seatId, actingAs, targetSeatIds: [] }, buildNightState(night, index), resolve);
   const prefill = toStepResult(suggestion);
+  if (waiting && !confirmed && !prefill.blockedBy && !prefill.deaths.length && !prefill.effects.length && !prefill.revivals.length) return null;
   const key = action?.prefillKey ?? null;
   return {
     step, suggestion, prefill, confirmed: confirmed && toStepResult(confirmed),
@@ -269,7 +273,7 @@ export function hasOutOfDateStep(night: LoadedNight): boolean {
 }
 
 /** Locks the night and finds a seat's generic step in it, or refuses. */
-async function lockStep(tx: Db, gameId: string, seatId: string): Promise<{ phase: string; ring: string[]; playerId: string; realPrompt: boolean; found: GenericStep }> {
+async function lockStep(tx: Db, gameId: string, seatId: string): Promise<{ phase: string; ring: string[]; playerId: string; chose: boolean; found: GenericStep }> {
   const game = await lockNightGame(tx, gameId);
   const phase = requireNight(game);
   const snapshot = await loadSnapshot(tx, gameId, phase);
@@ -283,7 +287,7 @@ async function lockStep(tx: Db, gameId: string, seatId: string): Promise<{ phase
     const waiting = mine.some(i => night.steps[i].waiting);
     throw new AppError('INVALID_STATE', waiting ? 'Wait for this player to choose' : 'There is no step to confirm for this player tonight');
   }
-  return { phase, ring: [game.st_channel_key], playerId: seat.playerId, realPrompt: seat.realPrompt, found };
+  return { phase, ring: [game.st_channel_key], playerId: seat.playerId, chose: seat.realPrompt && seat.answered, found };
 }
 
 /**
@@ -302,7 +306,7 @@ export async function confirmStep(db: Db, gameId: string, input: { seatId: strin
     if (actionId) {
       await undoStep(tx, gameId, phase, actionId);
     } else {
-      // A step the Storyteller runs alone: the player chose nothing, so it has no action yet.
+      // The player chose nothing (a step the Storyteller runs alone, or a choice still open), so it has no action yet.
       const { rows: [made] } = await tx.query<{ id: string }>(
         'insert into night_actions (game_id, phase, player_id, character_id_used) values ($1, $2, $3, $4) returning id',
         [gameId, phase, playerId, found.step.actingAs]);
@@ -324,12 +328,12 @@ export async function confirmStep(db: Db, gameId: string, input: { seatId: strin
 /** Takes back a confirmed generic step. Later steps that relied on it keep their rows and go out of date. */
 export async function undoGenericStep(db: Db, gameId: string, seatId: string): Promise<Rings> {
   return db.transaction(async tx => {
-    const { phase, ring, realPrompt, found } = await lockStep(tx, gameId, seatId);
+    const { phase, ring, chose, found } = await lockStep(tx, gameId, seatId);
     const { action } = found.step;
     if (!action || action.outcome === null) throw new AppError('INVALID_STATE', 'There is nothing to undo');
     await undoStep(tx, gameId, phase, action.id);
     // Confirming made this action, not the player: it goes too.
-    if (!realPrompt) await tx.query('delete from night_actions where id = $1', [action.id]);
+    if (!chose) await tx.query('delete from night_actions where id = $1', [action.id]);
     await logEvent(tx, { gameId, phase, actor: 'st', type: 'step_undone', payload: { seatId } });
     return { ring };
   });

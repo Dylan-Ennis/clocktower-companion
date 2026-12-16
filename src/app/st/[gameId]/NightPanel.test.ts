@@ -1,0 +1,73 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { ConfirmProvider } from '@/components/ui/Confirm';
+import { dawnQuestion } from './dawnQuestion';
+import { NightPanel } from './NightPanel';
+import type { NightRowCharacter, NightView, StView } from './types';
+
+// The night panel rendered once on the server (no browser, so nothing is clicked).
+const NAMES: Record<string, string> = { s1: 'Ann', s2: 'Bo', s3: 'Cy', s4: 'Di' };
+const CHARACTERS = { gossip: 'Gossip', tealady: 'Tea Lady', fool: 'Fool', po: 'Po', pukka: 'Pukka', poisoner: 'Poisoner' };
+type Step = NonNullable<NightRowCharacter['step']>;
+const result = (more: Partial<Step['prefill']> = {}): Step['prefill'] => ({ outcome: 'kill_succeeded', deaths: [], effects: [], revivals: [], roleChanges: [], infoFor: [], ...more });
+const step = (more: Partial<Step> = {}): Step => ({ prefill: result(), choices: [], confirmed: null, outOfDate: false, survivors: [], ...more });
+const row = (more: Partial<NightRowCharacter> = {}): NightRowCharacter => ({
+  kind: 'character', seatId: 's4', characterId: 'po', actingAs: 'po', isDrunk: false, hints: [], poisonedBy: null, poisonOverride: null, worked: true,
+  realPrompt: true, submission: { targetSeatIds: ['s1', 's2', 's3'], at: '' }, kill: null, step: null, trigger: null, diedTonight: false, info: null, raven: null, ...more,
+});
+const nightOf = (...rows: NightRowCharacter[]): NightView => ({
+  phase: 'N3', isNight: true, promptsOpen: true, canDusk: false, canDawn: true, progress: { submitted: 4, total: 4, waitingOnSeatIds: [] }, held: [], rows,
+});
+const html = (r: NightRowCharacter) => {
+  const view = {
+    game: { id: 'g', playMode: 'in_person' }, night: nightOf(r), seats: Object.entries(NAMES).map(([id, displayName]) => ({ id, displayName })),
+    characters: Object.entries(CHARACTERS).map(([id, name]) => ({ id, name, team: 'demon' })),
+  } as unknown as StView;
+  return renderToStaticMarkup(createElement(ConfirmProvider, null, createElement(NightPanel, { view, act: async () => undefined })));
+};
+const die = (...seatIds: string[]) => seatIds.map(seatId => ({ seatId, cause: 'demon_kill' as const }));
+
+describe('the poison control', () => {
+  it('says "Auto: poisoned" for poison from any character, not for the Storyteller’s own call', () => {
+    for (const poisonedBy of ['poisoner', 'pukka']) expect(html(row({ poisonedBy }))).toContain('Auto: poisoned');
+    for (const poisonedBy of [null, 'storyteller']) expect(html(row({ poisonedBy }))).not.toContain('Auto: poisoned');
+  });
+});
+
+describe('a step box for several kills', () => {
+  it('names each player an ability saved', () => {
+    const prefill = result({ deaths: die('s3'), blockedBy: 'tealady' });
+    const out = html(row({ step: step({ prefill, survivors: [{ seatId: 's1', savedBy: 'tealady' }, { seatId: 's2', savedBy: 'fool' }] }) }));
+    expect(out).toContain('Ann survives: the Tea Lady’s ability stops the kill.');
+    expect(out).toContain('Bo survives: the Fool’s ability stops the kill.');
+    expect(out).toContain('Cy dies.');
+  });
+
+  it('says why the rest survive when the Demon stopped partway, also once confirmed', () => {
+    const survivors = [{ seatId: 's1', savedBy: null }, { seatId: 's2', savedBy: null }];
+    const said = 'The Po died, or is now drunk or poisoned, before the rest: Ann and Bo survive.';
+    expect(html(row({ step: step({ prefill: result({ deaths: die('s4') }), survivors }) }))).toContain(said);
+    expect(html(row({ step: step({ prefill: result({ deaths: die('s4') }), confirmed: result({ deaths: die('s4') }), survivors }) }))).toContain(said);
+  });
+
+  it('a choice still open is said to be, next to a step that does not wait for it', () => {
+    const out = html(row({ actingAs: 'pukka', submission: null, step: step({ prefill: result({ deaths: die('s1') }) }) }));
+    expect(out).toContain('Waiting for their choice…');
+    expect(out).toContain('Ann dies.');
+  });
+});
+
+describe('the question at dawn', () => {
+  const ask = (...rows: NightRowCharacter[]) => dawnQuestion(nightOf(...rows), id => NAMES[id]);
+
+  it('is plain when nothing is left', () => {
+    expect(ask(row({ step: step({ confirmed: result() }) }))).toBe('Dawn: end the night?');
+  });
+
+  it('names everyone an unconfirmed step would kill', () => {
+    expect(ask(row({ step: step() }))).toBe('Dawn now? (1 step is not confirmed.) Open prompts will close.');
+    expect(ask(row({ step: step({ prefill: result({ deaths: die('s1') }) }) }))).toBe('Dawn now? (1 step is not confirmed: Ann is due to die.) Open prompts will close.');
+    expect(ask(row({ step: step({ prefill: result({ deaths: die('s1', 's2') }) }) }), row({ step: step() })))
+      .toBe('Dawn now? (2 steps are not confirmed: Ann and Bo are due to die.) Open prompts will close.');
+  });
+});

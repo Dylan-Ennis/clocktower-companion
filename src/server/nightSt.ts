@@ -4,7 +4,7 @@ import { KILL_OUTCOMES, starpassCandidate, suggestKill, type KillOutcome, type K
 import { moduleFor } from '@/lib/characters/abilities/registry';
 import { resolution } from '@/lib/characters/abilities/resolution';
 import { buildNightState, judgedAt, standingAt } from '@/lib/characters/abilities/state';
-import type { StepChoice, StepResult } from '@/lib/characters/abilities/types';
+import type { Resolution, StepChoice, StepResult } from '@/lib/characters/abilities/types';
 import { checkInfo, infoGivenOnNight, infoKindFor, infoNote, startInfoKindFor, suggestInfo, type InfoDraft, type InfoKind, type RavenPreset } from '@/lib/rules/info';
 import { triggeredPromptFor } from '@/lib/rules/prompts';
 import { appearsDeadSql } from '@/server/effects';
@@ -50,6 +50,8 @@ export interface NightRowCharacter {
     confirmed: StepResult | null;
     /** Confirmed, but the suggestion has changed since: the Storyteller must confirm again before dawn. */
     outOfDate: boolean;
+    /** Who the suggestion leaves alive though they were to die, and why. */
+    survivors: NonNullable<Resolution['survivors']>;
   } | null;
   trigger: { state: TriggerState; submission: Submission | null } | null;
   /** Really died during this night (the Demon's kill, or marked dead by hand), not only for the table. */
@@ -212,7 +214,7 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
       ...standingAt(buildNightState(tonight, judgedAt(tonight.steps, index)), step.seatId),
       poisonOverride: overrides[step.seatId] ?? null,
       realPrompt,
-      submission: realPrompt ? asSubmission(own) : null,
+      submission: realPrompt && dusk?.submitted_at ? asSubmission(own) : null,
       kill: isImpRow
         ? {
             suggestion: own ? suggestKill(step.seatId, own.targetSeatIds[0], snapshot, facts) : null,
@@ -220,7 +222,10 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
             locked,
           }
         : null,
-      step: generic && { prefill: generic.prefill, choices: generic.suggestion.choices, confirmed: generic.confirmed, outOfDate: generic.outOfDate },
+      step: generic && {
+        prefill: generic.prefill, choices: generic.suggestion.choices, confirmed: generic.confirmed, outOfDate: generic.outOfDate,
+        survivors: generic.suggestion.survivors ?? [],
+      },
       trigger,
       diedTonight: diedTonight.has(step.seatId),
       // The dead learn nothing: no box to fill in (dawn drops any answer saved before they died).
