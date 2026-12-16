@@ -23,6 +23,8 @@ export interface StSeat {
   revealedRole: boolean;
   /** This seat's (latest) death, if it happened in the current phase and the Storyteller can still undo it. */
   undoableDeathId: string | null;
+  /** Their own ability can kill them at any moment (the Tinker): the Storyteller has a button for it. */
+  diesAnytime: boolean;
 }
 
 export interface StCharacter {

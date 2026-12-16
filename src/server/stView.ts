@@ -1,5 +1,6 @@
 import type { Db } from '@/server/db';
 import { charactersForScript, type Character } from '@/lib/characters';
+import { moduleFor } from '@/lib/characters/abilities/registry';
 import { AppError } from '@/server/errors';
 import { appearsDeadSql } from '@/server/effects';
 import { dayView, UNDOABLE_DEATH_SQL, type DayView } from '@/server/day';
@@ -23,6 +24,8 @@ export interface StSeat {
   revealedRole: boolean;
   /** This seat's (latest) death, if it happened in the current phase and the Storyteller can still undo it. */
   undoableDeathId: string | null;
+  /** Their own ability can kill them at any moment (the Tinker): the Storyteller has a button for it. */
+  diesAnytime: boolean;
 }
 
 export interface StView {
@@ -97,7 +100,7 @@ export async function stView(db: Db, gameId: string): Promise<StView> {
       id: r.id, playerId: r.player_id, seatNumber: r.seat_number, displayName: r.display_name, released: r.released_at !== null,
       currentCharacterId: r.current_character_id, drunkShownCharacterId: r.drunk_shown_character_id,
       alignment: r.current_alignment, isAlive: r.is_alive, looksDead: r.looks_dead, ghostVoteUsed: r.ghost_vote_used, revealedRole: r.revealed_role,
-      undoableDeathId: r.undoable_death_id,
+      undoableDeathId: r.undoable_death_id, diesAnytime: r.current_character_id !== null && !!moduleFor(r.current_character_id).diesAnytime,
     })),
     setup: s
       ? {

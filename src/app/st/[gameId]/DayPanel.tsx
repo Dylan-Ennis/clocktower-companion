@@ -6,6 +6,7 @@ import { useConfirm } from '@/components/ui/Confirm';
 import { slayerShooter, slayerShot, type DaySeat } from '@/lib/rules/day';
 import { api } from '@/lib/client/api';
 import { DayTimer } from './DayTimer';
+import { OwnDeathButton } from './NightPanel';
 import { daySeatsOf, swFor as scarletWomanFor } from './scarlet';
 import type { DayView, NominationView, StView } from './types';
 
@@ -13,7 +14,7 @@ type Act = (fn: () => Promise<unknown>) => Promise<void>;
 
 const CAUSE: Record<string, string> = {
   execution: 'executed', slayer_shot: 'shot by the Slayer', virgin_trigger: 'executed by the Virgin', other: 'died',
-  demon_kill: 'killed by the Demon (marked late)',
+  demon_kill: 'killed by the Demon (marked late)', ability: 'died by their own ability',
 };
 
 /** After a name: dead for the table, whether really or not. */
@@ -113,6 +114,7 @@ export function DayPanel({ view, act, offsetMs }: { view: StView; act: Act; offs
             ))}
           </ul>
         )}
+        {alive.map(s => <OwnDeathButton key={s.id} seat={s} view={view} act={act} post={post} />)}
         <OtherDeath seats={alive} swFor={swFor} nameOf={nameOf}
           onDeath={(id, sw) => act(() => post('death', { seatId: id, scarletWomanTakesOver: sw }))} />
       </div>

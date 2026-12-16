@@ -1,4 +1,4 @@
 import type { CharacterModule } from '../types';
 
-/** Behaviour comes in a later task. */
-export const tinker: CharacterModule = { id: 'tinker' };
+/** Has no step: the Storyteller marks the death whenever they like, and what keeps others alive stops it too. */
+export const tinker: CharacterModule = { id: 'tinker', diesAnytime: true };

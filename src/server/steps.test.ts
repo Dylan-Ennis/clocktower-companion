@@ -74,6 +74,8 @@ describe('a confirmed kill is a step with a source', () => {
     await submit('imp', 'chef');
     const step = await actionId('imp');
     await markDeath(db, g.gameId, id('empath')); // by hand: not part of the step
+    // The day before: one marked tonight stands after the Demon's step, which could not bring them back.
+    await db.query(`update deaths set phase = 'D1' where game_id = $1`, [g.gameId]);
     await db.transaction(tx => applyResolution(tx, g.gameId, 'N2', step, {
       outcome: 'kill_succeeded',
       deaths: [{ seatId: id('chef'), cause: 'demon_kill', sourceCharacterId: 'imp', sourceSeatId: id('imp') }],
@@ -99,7 +101,7 @@ describe('a confirmed kill is a step with a source', () => {
     expect(await seatState('chef')).toMatchObject({ is_alive: true, died_in_phase: null, death_cause: null });
     expect(await seatState('poisoner')).toMatchObject({ current_character_id: 'poisoner', current_alignment: 'evil' });
     // The hand-marked death is back as it was.
-    expect(await seatState('empath')).toMatchObject({ is_alive: false, died_in_phase: 'N2', death_cause: 'other' });
+    expect(await seatState('empath')).toMatchObject({ is_alive: false, died_in_phase: 'D1', death_cause: 'other' });
     expect(await deaths()).toEqual([{ player_id: player('empath'), cause: 'other', step_action_id: null, source_character_id: null }]);
     expect(await changes()).toEqual([]);
     expect((await db.query(`select 1 from status_effects where game_id = $1 and phase = 'N2'`, [g.gameId])).rows).toEqual([]);

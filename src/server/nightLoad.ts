@@ -224,6 +224,27 @@ export function actsAfterDemon(characterId: string, demonCharacterId: string | n
   return order !== null && demon !== null && order > demon;
 }
 
+/**
+ * The one rule for where a death with no step of its own stands in its night, on the scale of the
+ * night order (a step stands at its character's number). A death by a character's own ability
+ * stands right after that character's place (the Tinker). Any other was marked by hand: right
+ * after the Demon's place, so the characters who act later know of it. On a night the Demon in
+ * play has no place in (the first one, in most scripts) that is just before the first character
+ * who acts after the Demon on other nights. `seats`: that night's, as they were at dusk. Within a
+ * day nothing has a place, so it is the same for all.
+ */
+export function placeWithoutStep(phase: string, sourceCharacterId: string | null, seats: Pick<SnapshotSeat, 'characterId' | 'actingAs'>[]): number {
+  if (!phase.startsWith('N')) return 0;
+  const orderOf = (characterId: string) => getCharacter(characterId)[phase === 'N1' ? 'firstNightOrder' : 'otherNightOrder'];
+  const own = sourceCharacterId ? orderOf(sourceCharacterId) : null;
+  if (own !== null) return own + 0.5;
+  const demon = demonInPlay(seats);
+  const demons = demon === null ? null : orderOf(demon);
+  if (demons !== null) return demons + 0.5;
+  const later = seats.filter(s => actsAfterDemon(s.actingAs, demon)).flatMap(s => orderOf(s.actingAs) ?? []);
+  return later.length ? Math.min(...later) - 0.5 : Number.MAX_SAFE_INTEGER;
+}
+
 /** Whether the Storyteller confirms this character's result in the kill box (the Imp). */
 export function usesKillBox(characterId: string): boolean {
   return moduleOrNull(characterId)?.stepBox === 'kill';
@@ -266,7 +287,7 @@ export async function loadNight(tx: Db, gameId: string, phase: string, snapshot:
       waiting: !!seat?.realPrompt && !seat.answered,
     }];
   });
-  if (saved.byHand) addDeathsByHand(steps, saved.byHand, snapshot);
+  if (saved.byHand) addDeathsByHand(steps, saved.byHand, phase, snapshot);
   return {
     night, overrides, checklist, actions, facts, steps, lastNight,
     seed: `${gameId}:${phase}`,
@@ -280,20 +301,20 @@ export async function loadNight(tx: Db, gameId: string, phase: string, snapshot:
   };
 }
 
-/**
- * Deaths the Storyteller marked by hand have no step of their own. They take the Demon's place in
- * the order, right after it, so the characters who act later see them. On a night with no Demon
- * step (the first one, in most scripts) that is before the first character who acts after the
- * Demon on other nights.
- */
-function addDeathsByHand(steps: LoadedStep[], confirmed: Resolution, snapshot: SnapshotSeat[]): void {
-  // A Lunatic acts as a Demon too: only the real one's step counts.
-  const isDemon = (characterId: string | undefined) => !!characterId && getCharacter(characterId).team === 'demon';
-  const demonAt = steps.findLastIndex(s => isDemon(s.actingAs) && isDemon(snapshot.find(x => x.seatId === s.seatId)?.characterId));
-  const laterAt = steps.findIndex(s => actsAfterDemon(s.actingAs, demonInPlay(snapshot)));
-  const at = demonAt >= 0 ? demonAt + 1 : laterAt >= 0 ? laterAt : steps.length;
-  // It belongs to no seat and no character, so looking up a seat's step never finds it.
-  steps.splice(at, 0, { seatId: '', actingAs: '', order: steps[at - 1]?.order ?? 0, action: null, confirmed, waiting: false });
+/** Puts what was saved tonight without a step among the steps, each death at its place (`placeWithoutStep`), with what it left. */
+function addDeathsByHand(steps: LoadedStep[], saved: Resolution, phase: string, snapshot: SnapshotSeat[]): void {
+  const byHand = placeWithoutStep(phase, null, snapshot);
+  const deaths = saved.deaths.map(d => ({ d, at: placeWithoutStep(phase, d.sourceCharacterId || null, snapshot) }));
+  const effects = saved.effects.map(e => ({ e, at: deaths.find(({ d }) => d.seatId === e.seatId)?.at ?? byHand }));
+  for (const at of new Set([...deaths.map(d => d.at), ...(saved.roleChanges.length ? [byHand] : [])])) {
+    const confirmed = {
+      ...saved, deaths: deaths.filter(x => x.at === at).map(x => x.d), effects: effects.filter(x => x.at === at).map(x => x.e),
+      roleChanges: at === byHand ? saved.roleChanges : [],
+    };
+    const next = steps.findIndex(s => s.order > at);
+    // It belongs to no seat and no character, so looking up a seat's step never finds it.
+    steps.splice(next < 0 ? steps.length : next, 0, { seatId: '', actingAs: '', order: at, action: null, confirmed, waiting: false });
+  }
 }
 
 /** What tonight's confirmed steps saved, read back from their rows, and what has no step: deaths marked by hand, with what they left. */

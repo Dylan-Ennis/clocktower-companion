@@ -183,6 +183,8 @@ export interface CharacterModule {
   stepInfoText?(draft: InfoDraft, ctx: InfoContext): string;
   /** This character acts because they died (the Moonchild). Everyone else who is dead when their step comes does nothing. */
   actsWhenDead?: true;
+  /** The Storyteller may have this character die of its own ability at any moment, by day or by night (the Tinker). */
+  diesAnytime?: true;
   /**
    * Its step does something whatever the player chooses (the death the Pukka left from last night),
    * so the Storyteller is offered it, with no choice in it, while the player is still choosing.

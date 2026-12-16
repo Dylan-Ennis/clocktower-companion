@@ -1,9 +1,9 @@
 import type { Db } from '@/server/db';
-import { charactersForScript, getCharacter } from '@/lib/characters';
-import { seemingDeath } from '@/lib/characters/abilities/deaths';
+import { charactersForScript, getCharacter, type Alignment } from '@/lib/characters';
+import { deathOutcome, seemingDeath } from '@/lib/characters/abilities/deaths';
 import { dayOf } from '@/lib/characters/abilities/effects';
-import { isImpaired, liveEffects } from '@/lib/characters/abilities/health';
-import { moduleFor } from '@/lib/characters/abilities/registry';
+import { isHealthy, isImpaired, liveEffects } from '@/lib/characters/abilities/health';
+import { moduleFor, moduleOrNull } from '@/lib/characters/abilities/registry';
 import { buildNightState } from '@/lib/characters/abilities/state';
 import type { DeathCause, NightState } from '@/lib/characters/abilities/types';
 import { demonSuccessor, onTheBlock, virginTrigger, voteThreshold, type DaySeat } from '@/lib/rules/day';
@@ -54,6 +54,8 @@ export interface DayView {
 export interface DaySeatRow extends DaySeat {
   /** Alive as far as the table knows: false too for a player who only looks dead (the Zombuul). */
   publiclyAlive: boolean;
+  /** The side they are on now, which an ability can have changed (the Goon). */
+  alignment: Alignment;
   playerId: string;
   channelKey: string;
   ghostVoteUsed: boolean;
@@ -66,14 +68,17 @@ export interface DaySeatRow extends DaySeat {
 export async function daySeats(tx: Db, gameId: string, day: number): Promise<DaySeatRow[]> {
   const active = await loadActiveEffects(tx, gameId, dayOf(day));
   const { rows } = await tx.query<{
-    id: string; seat_number: number; current_character_id: string; is_alive: boolean; publicly_alive: boolean; player_id: string; channel_key: string; ghost_vote_used: boolean;
+    id: string; seat_number: number; current_character_id: string; current_alignment: Alignment | null; is_alive: boolean; publicly_alive: boolean;
+    player_id: string; channel_key: string; ghost_vote_used: boolean;
   }>(
-    `select s.id, s.seat_number, s.current_character_id, s.is_alive, ${publiclyAliveSql('s')} as publicly_alive, s.player_id, s.channel_key, s.ghost_vote_used
+    `select s.id, s.seat_number, s.current_character_id, s.current_alignment, s.is_alive, ${publiclyAliveSql('s')} as publicly_alive, s.player_id,
+            s.channel_key, s.ghost_vote_used
      from seats s where s.game_id = $1 order by s.seat_number`,
     [gameId]);
   const effects = liveEffects(active, rows.map(r => ({ seatId: r.id, characterId: r.current_character_id, alive: r.is_alive })));
   return rows.map(r => ({
     seatId: r.id, seatNumber: r.seat_number, characterId: r.current_character_id, alive: r.is_alive, publiclyAlive: r.publicly_alive,
+    alignment: r.current_alignment ?? getCharacter(r.current_character_id).defaultAlignment,
     impaired: isImpaired(r.id, effects), effects, playerId: r.player_id, channelKey: r.channel_key, ghostVoteUsed: r.ghost_vote_used,
   }));
 }
@@ -397,7 +402,7 @@ async function stateNow(tx: Db, gameId: string, phase: string, seats: DaySeatRow
     night: nightNumber(phase), effects: seats[0]?.effects ?? [],
     seats: seats.map(s => ({
       seatId: s.seatId, seatNumber: s.seatNumber, characterId: s.characterId, shownCharacterId: null,
-      alignment: getCharacter(s.characterId).defaultAlignment, aliveAtDusk: s.alive, alive: s.alive,
+      alignment: s.alignment, aliveAtDusk: s.alive, alive: s.alive,
     })),
   };
 }
@@ -516,21 +521,24 @@ export async function undoSlayerShot(db: Db, gameId: string, abilityId: string):
   });
 }
 
-/** Any other death (the ST's call), in any phase. By day, the Scarlet Woman can take over from the Demon. */
 /**
  * Which deaths undoDeath takes back, as SQL over a `deaths` row `d` in the current phase. A Demon
  * kill counts only when it was saved by day (marked late by the Storyteller): a kill made during
- * the night is undone in the kill box.
+ * the night is undone in the kill box. A death by an ability counts when no night step saved it
+ * (the Tinker's own); one a step saved goes with that step.
  */
-export const UNDOABLE_DEATH_SQL = `(d.cause in ('execution', 'slayer_shot', 'virgin_trigger', 'other') or (d.cause = 'demon_kill' and d.phase like 'D%'))`;
+export const UNDOABLE_DEATH_SQL = `(d.cause in ('execution', 'slayer_shot', 'virgin_trigger', 'other') or (d.cause = 'demon_kill' and d.phase like 'D%')
+  or (d.cause = 'ability' and d.step_action_id is null))`;
 
 /**
  * The Storyteller marks a player dead. `demonKill` is for a kill the Storyteller forgot to confirm
  * last night: it is saved under today, as a Demon kill. Nothing protects a player from it, but a
  * first death that only seems to happen (the Zombuul's) does that here too.
+ * `abilityOfSeatId`: the player dies of that seat's ability, at any moment (the Tinker, and only
+ * the Tinker themself). Being an ability, it is stopped by what stops any other.
  */
 export async function markDeath(
-  db: Db, gameId: string, seatId: string, opts: { scarletWomanTakesOver?: boolean; demonKill?: boolean } = {},
+  db: Db, gameId: string, seatId: string, opts: { scarletWomanTakesOver?: boolean; demonKill?: boolean; abilityOfSeatId?: string | null } = {},
 ): Promise<Rings> {
   return db.transaction(async tx => {
     const game = await lockNightGame(tx, gameId);
@@ -545,15 +553,28 @@ export async function markDeath(
       throw new AppError('BAD_REQUEST', 'At night, a Demon kill goes through the kill box');
     }
     const aliveBefore = seats.filter(s => s.alive).length;
+    const state = await stateNow(tx, gameId, game.current_phase, seats);
+    const ownAbility = opts.abilityOfSeatId != null;
+    if (ownAbility) requireOwnDeath(seat, opts.abilityOfSeatId!, state);
     // Credited to the Demon only when it is clear who that is: exactly one other living Demon.
     const demons = seats.filter(s => s.alive && s.seatId !== seat.seatId && getCharacter(s.characterId).team === 'demon');
-    const killer = opts.demonKill && demons.length === 1 ? demons[0] : null;
-    await killSeat(tx, gameId, game.current_phase, seat, opts.demonKill ? 'demon_kill' : 'other', killer?.playerId ?? null, killer?.characterId ?? null,
-      await stateNow(tx, gameId, game.current_phase, seats));
+    const killer = ownAbility ? seat : opts.demonKill && demons.length === 1 ? demons[0] : null;
+    const cause = ownAbility ? 'ability' : opts.demonKill ? 'demon_kill' : 'other';
+    await killSeat(tx, gameId, game.current_phase, seat, cause, killer?.playerId ?? null, killer?.characterId ?? null, state);
     if (opts.scarletWomanTakesOver) await scarletWomanTakeover(tx, gameId, game.current_phase, seats, seat, aliveBefore);
-    await logEvent(tx, { gameId, phase: game.current_phase, actor: 'st', type: 'death', payload: { seatId, ...(opts.demonKill ? { demonKill: true } : {}) } });
+    await logEvent(tx, { gameId, phase: game.current_phase, actor: 'st', type: 'death', payload: { seatId, ...(opts.demonKill ? { demonKill: true } : {}), ...(ownAbility ? { byAbility: true } : {}) } });
     return { ring: everyone(game, seats) };
   });
+}
+
+/** Refuses a death by a player's own ability (the Tinker's) unless it is theirs, works now, and nothing stops it. */
+function requireOwnDeath(seat: DaySeatRow, abilityOfSeatId: string, state: NightState): void {
+  if (abilityOfSeatId !== seat.seatId || !moduleFor(seat.characterId).diesAnytime) throw new AppError('BAD_REQUEST', 'Their ability cannot kill them');
+  if (!isHealthy(seat, state.effects)) throw new AppError('INVALID_STATE', 'They are poisoned or drunk, so their ability does nothing');
+  const { lands, blockedBy } = deathOutcome({ seatId: seat.seatId, cause: 'ability', sourceCharacterId: seat.characterId, sourceSeatId: seat.seatId }, state);
+  if (lands) return;
+  const by = blockedBy && moduleOrNull(blockedBy) ? `The ${getCharacter(blockedBy).name}’s ability keeps` : 'Something keeps';
+  throw new AppError('INVALID_STATE', `${by} them alive`);
 }
 
 type DeathRow = { id: string; player_id: string; cause: string };

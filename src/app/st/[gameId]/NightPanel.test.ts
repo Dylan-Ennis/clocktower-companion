@@ -1,13 +1,14 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ConfirmProvider } from '@/components/ui/Confirm';
+import { DayPanel } from './DayPanel';
 import { dawnQuestion } from './dawnQuestion';
 import { NightPanel } from './NightPanel';
 import type { NightRowCharacter, NightView, StView } from './types';
 
 // The night panel rendered once on the server (no browser, so nothing is clicked).
 const NAMES: Record<string, string> = { s1: 'Ann', s2: 'Bo', s3: 'Cy', s4: 'Di' };
-const CHARACTERS = { gossip: 'Gossip', tealady: 'Tea Lady', fool: 'Fool', po: 'Po', pukka: 'Pukka', poisoner: 'Poisoner' };
+const CHARACTERS = { gossip: 'Gossip', tealady: 'Tea Lady', fool: 'Fool', po: 'Po', pukka: 'Pukka', poisoner: 'Poisoner', tinker: 'Tinker' };
 type Step = NonNullable<NightRowCharacter['step']>;
 const result = (more: Partial<Step['prefill']> = {}): Step['prefill'] => ({ outcome: 'kill_succeeded', deaths: [], effects: [], revivals: [], roleChanges: [], infoFor: [], ...more });
 const step = (more: Partial<Step> = {}): Step => ({ prefill: result(), choices: [], confirmed: null, outOfDate: false, survivors: [], ...more });
@@ -57,8 +58,45 @@ describe('a step box for several kills', () => {
   });
 });
 
+describe('a player whose own ability can kill them at any moment', () => {
+  const seats = (tinker: object) => [
+    { id: 's1', displayName: 'Ann', isAlive: true, currentCharacterId: 'gossip', drunkShownCharacterId: null },
+    { id: 's2', displayName: 'Bo', isAlive: true, currentCharacterId: 'tinker', drunkShownCharacterId: null, diesAnytime: true, ...tinker },
+  ];
+  const base = { game: { id: 'g', playMode: 'in_person', status: 'in_progress', now: new Date().toISOString(), timer: null }, characters: Object.entries(CHARACTERS).map(([id, name]) => ({ id, name, team: 'outsider' })) };
+  const render = (panel: typeof NightPanel | typeof DayPanel, more: object) => {
+    const view = { ...base, ...more } as unknown as StView;
+    return renderToStaticMarkup(createElement(ConfirmProvider, null, createElement(panel as typeof DayPanel, { view, act: async () => undefined, offsetMs: 0 })));
+  };
+  const tinker = row({ seatId: 's2', characterId: 'tinker', actingAs: 'tinker', realPrompt: false, submission: null });
+  const day = { phase: 'D2', playMode: 'in_person', loggingLevel: 'light', aliveCount: 2, threshold: 1, nominations: [], diedLastNightSeatIds: [], deathsToday: [], shotsToday: [], executionDone: false, impairedSeatIds: [], slayerUsedSeatIds: [] };
+  const count = (out: string) => out.split('Bo dies').length - 1;
+
+  it('has a button for it, once: on their row by night, on a line of its own when they have none, and by day', () => {
+    expect(count(render(NightPanel, { seats: seats({}), night: nightOf(tinker) }))).toBe(1);
+    expect(count(render(NightPanel, { seats: seats({}), night: nightOf() }))).toBe(1);
+    expect(count(render(DayPanel, { seats: seats({}), day }))).toBe(1);
+  });
+
+  it('has none once they are dead', () => {
+    expect(count(render(NightPanel, { seats: seats({ isAlive: false }), night: nightOf(tinker) }))).toBe(0);
+    expect(count(render(DayPanel, { seats: seats({ isAlive: false }), day }))).toBe(0);
+  });
+
+  it('by day the list of deaths says how', () => {
+    expect(render(DayPanel, { seats: seats({ isAlive: false }), day: { ...day, deathsToday: [{ deathId: 'd', seatId: 's2', cause: 'ability' }] } }))
+      .toContain('died by their own ability');
+  });
+});
+
 describe('the question at dawn', () => {
   const ask = (...rows: NightRowCharacter[]) => dawnQuestion(nightOf(...rows), id => NAMES[id]);
+
+  it('leaves out who is dead already, marked by hand', () => {
+    const r = row({ step: step({ prefill: result({ deaths: die('s1', 's2') }) }) });
+    expect(dawnQuestion(nightOf(r), id => NAMES[id], ['s1'])).toBe('Dawn now? (1 step is not confirmed: Bo is due to die.) Open prompts will close.');
+    expect(dawnQuestion(nightOf(r), id => NAMES[id], ['s1', 's2'])).toBe('Dawn now? (1 step is not confirmed.) Open prompts will close.');
+  });
 
   it('is plain when nothing is left', () => {
     expect(ask(row({ step: step({ confirmed: result() }) }))).toBe('Dawn: end the night?');

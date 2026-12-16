@@ -18,7 +18,7 @@ import type { Db } from '@/server/db';
 import { stepOrder, writeEffect } from '@/server/effects';
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
-import { loadNight, loadSnapshot, lockNightGame, requireNight, usesKillBox, type LoadedNight, type LoadedStep, type Rings } from '@/server/nightLoad';
+import { loadNight, loadSnapshot, lockNightGame, placeWithoutStep, requireNight, usesKillBox, type LoadedNight, type LoadedStep, type Rings } from '@/server/nightLoad';
 import { writeStepInfo } from '@/server/nightInfo';
 
 /**
@@ -51,18 +51,21 @@ function hasOldRows(action: { character_id_used: string } | null): boolean {
  * Sets each player's seat to what their death and revival rows say: dead if the last of them is a
  * death. Steps are saved and taken back in any order, so the seat can't follow from the change just
  * made. The order is the phases', then the night order of each step's character. Within a step the
- * deaths come first, as `applyResolution` writes them. A row with no step (a death marked by hand,
- * or one the code before steps wrote) comes before that phase's steps. A death that only seemed to
- * happen (an `appears_dead` row with the same phase and step, `realDeaths`) leaves the seat alive,
- * so write or remove the effects before calling this.
+ * deaths come first, as `applyResolution` writes them. A death with no step stands where
+ * `placeWithoutStep` says, as it does in the state builder. A death that only seemed to happen
+ * (an `appears_dead` row with the same phase and step, `realDeaths`) leaves the seat alive, so
+ * write or remove the effects before calling this.
  */
 export async function settleSeats(tx: Db, gameId: string, playerIds: string[]): Promise<void> {
   if (playerIds.length === 0) return;
-  const { rows: saved } = await tx.query<{ player_id: string; phase: string; cause: string | null; acting: string | null; step: string | null }>(
-    `select d.player_id, d.phase, d.cause::text as cause, a.character_id_used as acting, d.step_action_id as step, d.created_at, d.id
+  const { rows: saved } = await tx.query<{
+    player_id: string; phase: string; cause: string | null; source: string | null; acting: string | null; step: string | null;
+  }>(
+    `select d.player_id, d.phase, d.cause::text as cause, d.source_character_id as source, a.character_id_used as acting, d.step_action_id as step,
+            d.created_at, d.id
      from deaths d left join night_actions a on a.id = d.step_action_id where d.game_id = $1 and d.player_id = any($2::uuid[])
      union all
-     select r.player_id, r.phase, null, a.character_id_used, r.step_action_id, null, r.id
+     select r.player_id, r.phase, null, null, a.character_id_used, r.step_action_id, null, r.id
      from revivals r left join night_actions a on a.id = r.step_action_id where r.game_id = $1 and r.player_id = any($2::uuid[])
      order by created_at, id`,
     [gameId, playerIds]);
@@ -75,8 +78,13 @@ export async function settleSeats(tx: Db, gameId: string, playerIds: string[]): 
     saved.filter(r => r.cause !== null).map(row => ({ ...together(row), row })), seeming.map(e => ({ ...together(e), effect: 'appears_dead' as const })),
   ).map(d => d.row));
   const rows = saved.filter(r => r.cause === null || real.has(r));
-  rows.sort((a, b) =>
-    phaseRank(a.phase) - phaseRank(b.phase) || stepOrder(a.phase, a.acting) - stepOrder(b.phase, b.acting) || Number(a.cause === null) - Number(b.cause === null));
+  const { rows: atDusk } = await tx.query<{ phase: string; character_id: string; acting_character_id: string }>(
+    `select np.phase, np.character_id, np.acting_character_id from night_prompts np join seats s on s.id = np.seat_id
+     where np.game_id = $1 and np.kind = 'dusk' and np.phase = any($2::text[]) order by s.seat_number`,
+    [gameId, [...new Set(rows.filter(r => r.acting === null).map(r => r.phase))]]);
+  const placeOf = (r: (typeof rows)[number]) => (r.acting !== null ? stepOrder(r.phase, r.acting) : placeWithoutStep(
+    r.phase, r.source, atDusk.filter(s => s.phase === r.phase).map(s => ({ characterId: s.character_id, actingAs: s.acting_character_id }))));
+  rows.sort((a, b) => phaseRank(a.phase) - phaseRank(b.phase) || placeOf(a) - placeOf(b) || Number(a.cause === null) - Number(b.cause === null));
   for (const playerId of new Set(playerIds)) {
     const last = rows.findLast(r => r.player_id === playerId);
     const death = last && last.cause !== null ? last : null;
@@ -145,6 +153,13 @@ export async function applyResolution(tx: Db, gameId: string, phase: string, ste
 export async function undoStep(tx: Db, gameId: string, phase: string, stepActionId: string): Promise<void> {
   const old = hasOldRows(await stepAction(tx, gameId, phase, stepActionId));
   const params = [gameId, phase, stepActionId];
+
+  // A player whose death here only seemed to happen, and who was then marked dead by hand for real:
+  // without this step that second death would be their first. The Storyteller undoes it first.
+  const { rows: later } = await tx.query(
+    `select 1 from status_effects e join deaths d on d.game_id = e.game_id and d.phase = e.phase and d.player_id = e.player_id and d.step_action_id is null
+     where e.game_id = $1 and e.phase = $2 and e.step_action_id = $3 and e.effect = 'appears_dead' limit 1`, params);
+  if (later.length) throw new AppError('INVALID_STATE', 'Undo their later death first');
 
   const { rows: deaths } = await tx.query<{ player_id: string }>(
     `delete from deaths where ${stepRowsWhere(old ? OLD_KILL_DEATHS : null)} returning player_id`, params);
@@ -317,6 +332,12 @@ export async function confirmStep(db: Db, gameId: string, input: { seatId: strin
     const { rows: dead } = await tx.query(
       'select 1 from seats where game_id = $1 and id = any($2::uuid[]) and not is_alive limit 1', [gameId, chosen.deaths.map(d => d.seatId)]);
     if (dead.length) throw new AppError('BAD_REQUEST', 'That player is already marked dead. Undo that death first, then confirm this step.');
+    // Nor does anyone only seem to die twice (a Zombuul marked by hand, then by its own step, which comes before the mark).
+    const { rows: seemed } = await tx.query(
+      `select 1 from status_effects e join seats s on s.game_id = e.game_id and s.player_id = e.player_id
+       where e.game_id = $1 and s.id = any($2::uuid[]) and e.effect = 'appears_dead' limit 1`,
+      [gameId, chosen.effects.filter(e => e.effect === 'appears_dead').map(e => e.seatId)]);
+    if (seemed.length) throw new AppError('BAD_REQUEST', 'That player already seemed to die tonight, marked by hand. Undo that death first, then confirm this step.');
 
     await applyResolution(tx, gameId, phase, actionId, chosen);
     await tx.query('update night_actions set prefill_key = $2 where id = $1', [actionId, prefillKey(found.prefill)]);

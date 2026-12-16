@@ -49,7 +49,7 @@ export function NightPanel({ view, act }: { view: StView; act: Act }) {
 
   async function dawn() {
     // An info change still on its way lands first, so dawn sends what the ST last chose.
-    if (await confirm(dawnQuestion(night, nameOf))) act(async () => { await flushSaves(); await post('dawn'); });
+    if (await confirm(dawnQuestion(night, nameOf, view.seats.filter(s => !s.isAlive).map(s => s.id)))) act(async () => { await flushSaves(); await post('dawn'); });
   }
 
   return (
@@ -91,6 +91,10 @@ export function NightPanel({ view, act }: { view: StView; act: Act }) {
       {/* Dawn waits for these, so one without a row of its own must still be releasable. */}
       {night.held.filter(h => !night.rows.some(r => r.kind === 'character' && r.seatId === h.seatId)).map(h => (
         <HeldPrompt key={h.seatId} held={h} view={view} nameOf={nameOf} charName={charName} act={act} post={post} />
+      ))}
+
+      {night.isNight && view.seats.filter(s => !night.rows.some(r => r.kind === 'character' && r.seatId === s.id)).map(s => (
+        <OwnDeathButton key={s.id} seat={s} view={view} act={act} post={post} />
       ))}
 
       {night.rows.length > 0 && (
@@ -165,6 +169,8 @@ function CharacterRow({ row, nameOf, charName, teamOf, post, act, view }: {
       </div>
       {held && <HeldPrompt held={held} view={view} nameOf={nameOf} charName={charName} act={act} post={post} />}
 
+      {view.seats.filter(s => s.id === row.seatId).map(s => <OwnDeathButton key={s.id} seat={s} view={view} act={act} post={post} />)}
+
       {row.kill && <KillBox row={row} nameOf={nameOf} view={view} act={act} post={post} />}
       {row.step && <StepBox row={row} actor={charName(row.actingAs)} names={{ nameOf, charName, night: (view.night as NightView).phase }} act={act} post={post} />}
       {/* Their phone still let them choose, so nothing gave the death away; they just learn nothing. */}
@@ -177,6 +183,25 @@ function CharacterRow({ row, nameOf, charName, teamOf, post, act, view }: {
       {row.trigger && !row.raven?.answer && <TriggerBox row={row} nameOf={nameOf} act={act} post={post} />}
       {row.raven && <RavenPreset row={row} view={view} act={act} post={post} />}
     </li>
+  );
+}
+
+/** "<Name> dies", for a living player whose own ability can kill them at any moment (the Tinker). Nothing for anyone else. */
+export function OwnDeathButton({ seat, view, act, post }: {
+  seat: StView['seats'][number]; view: StView; act: Act; post: (path: string, body?: unknown) => Promise<unknown>;
+}) {
+  const confirm = useConfirm();
+  if (!seat.diesAnytime || !seat.isAlive) return null;
+  const character = view.characters.find(c => c.id === seat.currentCharacterId)?.name ?? '';
+  const when = view.day ? 'The table shows it now.' : 'The table and the phones show it at dawn.';
+  return (
+    <Button className="mt-2" block={false} variant="ghost" onClick={async () => {
+      if (await confirm(`${seat.displayName} dies by the ${character}’s own ability? ${when}`)) {
+        act(() => post('death', { seatId: seat.id, abilityOfSeatId: seat.id }));
+      }
+    }}>
+      {seat.displayName} dies ({character})
+    </Button>
   );
 }
 
