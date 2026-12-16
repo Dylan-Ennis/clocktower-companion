@@ -125,7 +125,7 @@ export async function openNight(db: Db, gameId: string): Promise<Rings> {
 
 /**
  * The dawn release: every seat gets its card at the same moment. A Minion who became the Imp
- * tonight learns it; sent info is released; everyone else gets "Nothing new for you tonight".
+ * tonight learns it, and so does a player whose side an ability changed (the Goon), dead or alive; sent info is released; everyone else gets "Nothing new for you tonight".
  */
 async function releaseDawnCards(tx: Db, gameId: string, phase: string): Promise<void> {
   // Written as a sentence so it looks like every other dawn card (a role token would stand out).
@@ -135,6 +135,14 @@ async function releaseDawnCards(tx: Db, gameId: string, phase: string): Promise<
             'You are now the ' || c.name || '. ' || c.ability_text, 'true', now()
      from role_changes rc join characters c on c.id = rc.to_character_id
      where rc.game_id = $1 and rc.phase = $2 and rc.cause = 'starpass'`,
+    [gameId, phase]);
+  await tx.query(
+    `insert into info_given (game_id, phase, player_id, info_type, shown_character_id, info_text, info_is_true, released_at)
+     select rc.game_id, rc.phase, rc.player_id, 'role_reminder', rc.to_character_id,
+            'You are on the ' || s.current_alignment || ' team now. You are still the ' || c.name || '.', 'true', now()
+     from role_changes rc join characters c on c.id = rc.to_character_id
+     join seats s on s.game_id = rc.game_id and s.player_id = rc.player_id
+     where rc.game_id = $1 and rc.phase = $2 and rc.cause = 'ability' and rc.from_character_id = rc.to_character_id and rc.from_alignment <> rc.to_alignment`,
     [gameId, phase]);
   await tx.query(
     'update info_given set released_at = now() where game_id = $1 and phase = $2 and released_at is null',
@@ -168,11 +176,13 @@ export async function dawn(db: Db, gameId: string): Promise<Rings> {
 
     for (const a of night.actions) {
       const step = night.steps.findIndex(s => s.action?.id === a.id);
+      // Made drunk by choosing whom they chose (the Goon), so not yet so just before their step.
+      const turned = a.outcome !== null && step >= 0 && !!genericStep(night, step)?.turned;
       const state = buildNightState(night, step >= 0 ? judgedAt(night.steps, step) : night.steps.length);
       const stood = standingAt(state, a.seatId);
       await tx.query(
         'update night_actions set was_poisoned = $2, was_drunk = $3, ability_worked = coalesce(ability_worked, $4) where id = $1',
-        [a.id, stood.poisonedBy !== null, drunkAt(state, a.seatId), stood.worked],
+        [a.id, stood.poisonedBy !== null, turned || drunkAt(state, a.seatId), stood.worked],
       );
     }
 

@@ -28,11 +28,12 @@ afterEach(() => {
   else process.env.ALLOW_UNRELEASED_SCRIPTS = before;
 });
 
-it('takes the suggestion exactly as the screen received it, with who stopped the death and what that used up', async () => {
+it('takes the suggestion exactly as the screen received it, with who stopped the death, what that used up, and who only changed sides', async () => {
   const g = await startedGame(db, ['grandmother', 'fool', 'sailor', 'innkeeper', 'pacifist', 'mastermind', 'zombuul'], { scriptId: 'bad-moon-rising' });
   const fool = g.seatOf('fool').id;
   grandmother.resolve = () => resolution('blocked', {
     blockedBy: 'fool', effects: [{ seatId: fool, effect: 'used', sourceSeatId: fool, sourceCharacterId: 'fool', needsLiveSource: false }],
+    roleChanges: [{ seatId: fool, toCharacterId: 'fool', toAlignment: 'evil', alignmentOnly: true }],
   });
   await openNight(db, g.gameId);
   await db.query('update games set st_code_hash = $2 where id = $1', [g.gameId, hashSecret('st-code')]);

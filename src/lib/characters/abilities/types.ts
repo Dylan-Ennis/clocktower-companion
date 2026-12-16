@@ -37,6 +37,12 @@ export interface NightState {
   deaths?: PlannedDeath[];
   /** The day before this night. */
   today?: DayEvents;
+  /**
+   * Set while a step is resolved whose player is the first to choose a seat that answers to that
+   * (`onTargeted`: the Goon): the seat, and what choosing it did to the chooser, which is already in
+   * `effects`. A Demon that picks several was itself until it came to that seat (`beforeTurn`).
+   */
+  turn?: { seatId: string; effects: ActiveEffect[] };
 }
 export interface ActionInput {
   seatId: string; actingAs: string;
@@ -72,12 +78,17 @@ export type StepChoice =
  * A step's result as the Storyteller sees and confirms it: what happens to whom. Where each part
  * comes from stays on the server, in the `Resolution`.
  */
+export interface RoleChange {
+  seatId: string; toCharacterId: string; toAlignment: Alignment;
+  /** They stay who they are and only change sides (the Goon). */
+  alignmentOnly?: true;
+}
 export interface StepResult {
   outcome: string;
   deaths: { seatId: string; cause: DeathCause; unstoppable?: boolean }[];
   effects: { seatId: string; effect: EffectKind; endsPhase: string | null }[];
   revivals: string[];
-  roleChanges: { seatId: string; toCharacterId: string; toAlignment: Alignment }[];
+  roleChanges: RoleChange[];
   /** Info this step sends someone else at dawn. */
   infoFor: { seatId: string; draft: InfoDraft }[];
   /** The character whose ability stopped this step's death. */
@@ -87,7 +98,8 @@ export interface Resolution {
   outcome: string;                   // a night_outcome value
   deaths: PlannedDeath[];
   effects: ActiveEffect[];
-  roleChanges: { seatId: string; toCharacterId: string; toAlignment: Alignment }[];
+  /** `sourceCharacterId`: whose ability it was, when not the step's own character's (the Goon's, in the step of whoever chose it). */
+  roleChanges: (RoleChange & { sourceCharacterId?: string })[];
   revivals: { seatId: string }[];
   /** What the ST may change before confirming. */
   choices: StepChoice[];
@@ -198,6 +210,14 @@ export interface CharacterModule {
    * so the Storyteller is offered it, with no choice in it, while the player is still choosing.
    */
   actsUnanswered?: true;
+  /**
+   * What happens when a player chooses this seat with their ability, for the first one tonight in
+   * night order (the Goon). `state` is the night just before that step. Null when nothing does. What
+   * it does to `actor` holds before their own ability is resolved.
+   */
+  onTargeted?(holder: SeatState, actor: SeatState, state: NightState): { effects: ActiveEffect[]; roleChanges: RoleChange[] } | null;
+  /** Its own ability works even when choosing that seat is what made it drunk (the Assassin kills the Goon). */
+  worksDespiteTurn?: true;
   /** 'kill': the Storyteller confirms `resolve` in the kill box (the Imp). Every other `resolve` gets the generic step. */
   stepBox?: 'kill';
   /** Whether an effect this character put on the dying seat stops the death. Asked only while the effect counts. */

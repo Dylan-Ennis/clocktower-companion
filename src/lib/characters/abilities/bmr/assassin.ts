@@ -5,6 +5,7 @@ import type { ActiveEffect, CharacterModule, PlannedDeath } from '../types';
 
 export const assassin: CharacterModule = {
   id: 'assassin',
+  worksDespiteTurn: true,
   prompt: (base, { used }) => (used ? null : base),
   /**
    * Once per game the Assassin kills a player, and nothing can stop it. The one use is spent

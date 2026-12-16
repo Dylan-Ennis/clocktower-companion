@@ -107,10 +107,17 @@ export function realDeaths<D extends { seatId: string }>(deaths: D[], effects: P
   return deaths.filter((d, i) => !appearsDead(d.seatId, effects) || deaths.findIndex(x => x.seatId === d.seatId) !== i);
 }
 
+/** The state as it was before this step's choice turned against the chooser (`NightState.turn`). */
+export function beforeTurn(state: NightState): NightState {
+  const { turn, ...rest } = state;
+  return turn ? { ...rest, effects: state.effects.filter(e => !turn.effects.includes(e)) } : state;
+}
+
 /**
  * Several deaths by one character, one after the other: each is judged with the earlier ones done,
  * so a Tea Lady who dies first no longer protects anyone. Once the killer is dead, poisoned or
- * drunk, the rest don't happen. `blockedBy` names whoever stopped the first death that was stopped;
+ * drunk, the rest don't happen: one of them may be the player whose choice makes the killer drunk
+ * (the Goon), when its turn comes. `blockedBy` names whoever stopped the first death that was stopped;
  * `survivors` says it for each player who lives.
  */
 export function landDeaths(planned: PlannedDeath[], state: NightState): Pick<Resolution, 'deaths' | 'effects' | 'blockedBy'> & Required<Pick<Resolution, 'survivors'>> {
@@ -118,8 +125,11 @@ export function landDeaths(planned: PlannedDeath[], state: NightState): Pick<Res
   const effects: ActiveEffect[] = [];
   const survivors: { seatId: string; savedBy: string | null }[] = [];
   let blockedBy: string | undefined;
-  let now = state;
+  const { turn } = state;
+  // Chosen, but not to be killed now (the Pukka's new player): then the choice came first.
+  let now = turn && planned.some(d => d.seatId === turn.seatId) ? beforeTurn(state) : state;
   for (const [i, death] of planned.entries()) {
+    if (turn && death.seatId === turn.seatId) now = { ...now, effects: liveEffects([...now.effects, ...turn.effects], now.seats) };
     const killer = now.seats.find(s => s.seatId === death.sourceSeatId);
     if (killer && (!killer.alive || !isHealthy(killer, now.effects))) {
       const left = planned.slice(i).filter(d => now.seats.some(s => s.seatId === d.seatId && s.alive));
@@ -142,7 +152,8 @@ export function demonAttack(action: ActionInput, state: NightState): Resolution 
   const { seatId, actingAs, targetSeatIds } = action;
   if (targetSeatIds.length === 0) return resolution('no_action');
   const me = state.seats.find(s => s.seatId === seatId);
-  if (!me || !isHealthy(me, state.effects)) return resolution('poisoned_no_effect', { abilityWorked: false });
+  const first = targetSeatIds[0] === state.turn?.seatId;
+  if (!me || !isHealthy(me, (first ? state : beforeTurn(state)).effects)) return resolution('poisoned_no_effect', { abilityWorked: false });
   return killsResolution(landDeaths(targetSeatIds.map(t => demonKill(t, seatId, actingAs)), state));
 }
 

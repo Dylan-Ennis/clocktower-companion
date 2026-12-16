@@ -8,11 +8,10 @@
 import { getCharacter } from '@/lib/characters';
 import { realDeaths } from '@/lib/characters/abilities/deaths';
 import { phaseRank } from '@/lib/characters/abilities/effects';
-import { effectCounts } from '@/lib/characters/abilities/health';
 import { moduleOrNull } from '@/lib/characters/abilities/registry';
 import { allowedResults, resolution } from '@/lib/characters/abilities/resolution';
-import { buildNightState, sourceCharacterOf } from '@/lib/characters/abilities/state';
-import type { ActionInput, NightState, Resolution, StepResult } from '@/lib/characters/abilities/types';
+import { buildNightState, exorcisedIn, sourceCharacterOf, turnOf, type Turn } from '@/lib/characters/abilities/state';
+import type { ActionInput, CharacterModule, NightState, Resolution, StepResult } from '@/lib/characters/abilities/types';
 import { choosesByPrompt } from '@/lib/rules/prompts';
 import type { Db } from '@/server/db';
 import { stepOrder, writeEffect } from '@/server/effects';
@@ -94,6 +93,46 @@ export async function settleSeats(tx: Db, gameId: string, playerIds: string[]): 
   }
 }
 
+interface Who { characterId: string; alignment: string }
+
+/** This phase's role changes of one player, in night order (one with no step comes first). */
+async function roleChangesOf(tx: Db, gameId: string, phase: string, playerId: string): Promise<{ id: string; from: Who; to: Who }[]> {
+  const { rows } = await tx.query<{
+    id: string; from_character_id: string; from_alignment: string; to_character_id: string; to_alignment: string; acting: string | null;
+  }>(
+    `select rc.id, rc.from_character_id, rc.from_alignment, rc.to_character_id, rc.to_alignment, a.character_id_used as acting
+     from role_changes rc left join night_actions a on a.id = rc.step_action_id
+     where rc.game_id = $1 and rc.phase = $2 and rc.player_id = $3 order by rc.id`, [gameId, phase, playerId]);
+  return rows.sort((a, b) => stepOrder(phase, a.acting) - stepOrder(phase, b.acting)).map(r => ({
+    id: r.id, from: { characterId: r.from_character_id, alignment: r.from_alignment }, to: { characterId: r.to_character_id, alignment: r.to_alignment },
+  }));
+}
+
+/** Who a player was before this phase changed anything about them. Ask before adding or removing a change. */
+async function whoBefore(tx: Db, gameId: string, phase: string, playerId: string): Promise<Who> {
+  const [first] = await roleChangesOf(tx, gameId, phase, playerId);
+  if (first) return first.from;
+  const { rows: [seat] } = await tx.query<{ current_character_id: string; current_alignment: string }>(
+    'select current_character_id, current_alignment from seats where game_id = $1 and player_id = $2', [gameId, playerId]);
+  if (!seat) throw new AppError('NOT_FOUND', 'Seat not found');
+  return { characterId: seat.current_character_id, alignment: seat.current_alignment };
+}
+
+/**
+ * Makes a player's role changes of this phase follow on from each other in night order, starting
+ * from who they were before it, and sets their seat to the last. Steps are confirmed and taken back
+ * in any order, so neither can be read off the seat as it happens to be.
+ */
+async function settleRole(tx: Db, gameId: string, phase: string, playerId: string, before: Who): Promise<void> {
+  let who = before;
+  for (const c of await roleChangesOf(tx, gameId, phase, playerId)) {
+    await tx.query('update role_changes set from_character_id = $2, from_alignment = $3 where id = $1', [c.id, who.characterId, who.alignment]);
+    who = c.to;
+  }
+  await tx.query('update seats set current_character_id = $3, current_alignment = $4 where game_id = $1 and player_id = $2',
+    [gameId, playerId, who.characterId, who.alignment]);
+}
+
 /** Writes a step's result: its outcome, deaths, role changes, effects, revivals and info for others, and updates the seats. */
 export async function applyResolution(tx: Db, gameId: string, phase: string, stepActionId: string, r: Resolution): Promise<void> {
   const action = await stepAction(tx, gameId, phase, stepActionId);
@@ -119,16 +158,14 @@ export async function applyResolution(tx: Db, gameId: string, phase: string, ste
   }
   const cause = r.roleChangeCause;
   for (const c of r.roleChanges) {
-    const { rows: [from] } = await tx.query<{ current_character_id: string; current_alignment: string }>(
-      'select current_character_id, current_alignment from seats where id = $1 and game_id = $2', [c.seatId, gameId]);
-    if (!from) throw new AppError('NOT_FOUND', 'Seat not found');
+    const from = await whoBefore(tx, gameId, phase, playerOf(c.seatId));
     await tx.query(
       `insert into role_changes (game_id, phase, player_id, from_character_id, to_character_id, from_alignment, to_alignment, cause,
                                  source_character_id, step_action_id)
        values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-      [gameId, phase, playerOf(c.seatId), from.current_character_id, c.toCharacterId, from.current_alignment, c.toAlignment, cause,
-        source, stepActionId]);
-    await tx.query('update seats set current_character_id = $2, current_alignment = $3 where id = $1', [c.seatId, c.toCharacterId, c.toAlignment]);
+      [gameId, phase, playerOf(c.seatId), from.characterId, c.toCharacterId, from.alignment, c.toAlignment, cause,
+        c.sourceCharacterId ?? source, stepActionId]);
+    await settleRole(tx, gameId, phase, playerOf(c.seatId), from);
   }
   for (const e of r.effects) {
     await writeEffect(tx, {
@@ -170,13 +207,12 @@ export async function undoStep(tx: Db, gameId: string, phase: string, stepAction
 
   await tx.query(`delete from info_given where ${stepRowsWhere(null)}`, params);
 
-  const { rows: changes } = await tx.query<{ id: string; player_id: string; from_character_id: string; from_alignment: string }>(
-    `select id, player_id, from_character_id, from_alignment from role_changes where ${stepRowsWhere(old ? OLD_KILL_CHANGES : null)}`, params);
+  const { rows: changes } = await tx.query<{ id: string; player_id: string }>(
+    `select id, player_id from role_changes where ${stepRowsWhere(old ? OLD_KILL_CHANGES : null)}`, params);
   for (const c of changes) {
-    await tx.query(
-      'update seats set current_character_id = $3, current_alignment = $4 where game_id = $1 and player_id = $2',
-      [gameId, c.player_id, c.from_character_id, c.from_alignment]);
+    const from = await whoBefore(tx, gameId, phase, c.player_id);
     await tx.query('delete from role_changes where id = $1', [c.id]);
+    await settleRole(tx, gameId, phase, c.player_id, from);
   }
 
   await tx.query('update night_actions set outcome = null, ability_worked = null, blocked_by_character_id = null, prefill_key = null where id = $1', [stepActionId]);
@@ -204,7 +240,8 @@ function toStepResult(r: Resolution): StepResult {
     deaths: r.deaths.map(({ seatId, cause, unstoppable }) => ({ seatId, cause, ...(unstoppable ? { unstoppable } : {}) })),
     effects: r.effects.map(({ seatId, effect, endsPhase }) => ({ seatId, effect, endsPhase: endsPhase ?? null })),
     revivals: r.revivals.map(v => v.seatId),
-    roleChanges: r.roleChanges,
+    roleChanges: r.roleChanges.map(({ seatId, toCharacterId, toAlignment, alignmentOnly }) =>
+      ({ seatId, toCharacterId, toAlignment, ...(alignmentOnly ? { alignmentOnly } : {}) })),
     infoFor: r.infoFor,
     ...(r.blockedBy ? { blockedBy: r.blockedBy } : {}),
   };
@@ -251,6 +288,8 @@ export interface GenericStep {
   confirmed: StepResult | null;
   /** Confirmed, but the suggestion is no longer the one it was confirmed on. */
   outOfDate: boolean;
+  /** Choosing whom they chose made them drunk (the Goon), and that is why their ability fails. */
+  turned: boolean;
 }
 
 /**
@@ -266,9 +305,23 @@ function suggestionFor(action: ActionInput, state: NightState, resolve: (action:
   const acts = moduleOrNull(actingAs)?.actsWhenDead || me?.alive;
   const isDemon = (characterId: string) => getCharacter(characterId).team === 'demon';
   if (!me || !acts || (isDemon(actingAs) && !isDemon(me.characterId))) return resolution('no_action', { abilityWorked: false });
-  const exorcised = state.effects.some(e => e.seatId === seatId && e.effect === 'exorcised' && effectCounts(e, state.effects));
-  if (!exorcised) return resolve(action, state);
+  if (!exorcisedIn(state, seatId)) return resolve(action, state);
   return { ...resolve({ ...action, targetSeatIds: [], targetCharacterId: null }, state), outcome: 'exorcised', abilityWorked: false };
+}
+
+/**
+ * The suggestion when choosing that player turned against the chooser (the Goon): they are drunk
+ * before their own ability is resolved, and both belong to this step, confirmed and taken back with
+ * it. A character with no `resolve` (the Chambermaid) has a step for that alone.
+ */
+function turnedSuggestion(action: ActionInput, state: NightState, turn: Turn, resolve: CharacterModule['resolve']): Resolution {
+  const asTurned = moduleOrNull(action.actingAs)?.worksDespiteTurn ? state
+    : { ...state, effects: [...state.effects, ...turn.effects], turn: { seatId: turn.seatId, effects: turn.effects } };
+  const r = suggestionFor(action, asTurned, resolve ?? (() => resolution('poisoned_no_effect', { abilityWorked: false })));
+  return {
+    ...r, effects: [...r.effects, ...turn.effects],
+    roleChanges: [...r.roleChanges, ...turn.roleChanges.map(c => ({ ...c, sourceCharacterId: turn.sourceCharacterId }))],
+  };
 }
 
 /**
@@ -282,11 +335,15 @@ function suggestionFor(action: ActionInput, state: NightState, resolve: (action:
 export function genericStep(night: LoadedNight, index: number): GenericStep | null {
   const step = night.steps[index];
   const acting = step && !usesKillBox(step.actingAs) ? moduleOrNull(step.actingAs) : null;
-  const resolve = acting?.resolve;
-  if (!resolve) return null;
+  if (!acting) return null;
   const { seatId, actingAs, action, confirmed, waiting } = step;
+  const turn = turnOf(night, index);
+  const { resolve } = acting;
+  if (!resolve && !turn && !confirmed) return null;
   if (waiting ? !acting.actsUnanswered : !action && choosesByPrompt(getCharacter(actingAs))) return null;
-  const suggestion = suggestionFor(action ?? { seatId, actingAs, targetSeatIds: [] }, buildNightState(night, index), resolve);
+  const state = buildNightState(night, index);
+  const suggestion = turn && action ? turnedSuggestion(action, state, turn, resolve)
+    : suggestionFor(action ?? { seatId, actingAs, targetSeatIds: [] }, state, resolve ?? (() => resolution('recorded')));
   const prefill = toStepResult(suggestion);
   if (waiting && !confirmed && !prefill.blockedBy && !prefill.deaths.length && !prefill.effects.length && !prefill.revivals.length) return null;
   if (!action && suggestion.outcome === 'no_action') return null;
@@ -294,6 +351,7 @@ export function genericStep(night: LoadedNight, index: number): GenericStep | nu
   return {
     step, suggestion, prefill, confirmed: confirmed && toStepResult(confirmed),
     outOfDate: confirmed !== null && key !== null && (key !== suggestionKey(suggestion) || victimGone(suggestion, confirmed)),
+    turned: turn !== null && !suggestion.abilityWorked,
   };
 }
 

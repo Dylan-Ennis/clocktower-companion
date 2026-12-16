@@ -44,7 +44,8 @@ function sentences(r: StepResult, actor: string, { nameOf, charName, night }: Na
     ...r.deaths.map(d => (seems(d.seatId) ? `${nameOf(d.seatId)} seems to die, but is still alive. Announce it as a death.` : `${nameOf(d.seatId)} dies.`)),
     ...(spared.length ? [`The ${actor} died, or is now drunk or poisoned, before the rest: ${listed(spared)} ${spared.length === 1 ? 'survives' : 'survive'}.`] : []),
     ...r.revivals.map(id => `${nameOf(id)} comes back to life.`),
-    ...r.roleChanges.map(c => `${nameOf(c.seatId)} becomes the ${charName(c.toCharacterId)}.`),
+    ...r.roleChanges.map(c => (c.alignmentOnly ? `${nameOf(c.seatId)}, the ${charName(c.toCharacterId)}, is now ${c.toAlignment}. They learn it at dawn.`
+      : `${nameOf(c.seatId)} becomes the ${charName(c.toCharacterId)}.`)),
     ...r.effects.filter(e => e.effect !== 'appears_dead').map(e => `${nameOf(e.seatId)} ${EFFECT[e.effect]}${until(e.endsPhase, night)}.`),
     ...r.infoFor.map(i => `${nameOf(i.seatId)} learns something at dawn.`),
   ];

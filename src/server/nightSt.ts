@@ -208,6 +208,7 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
       const state: TriggerState = tp ? (tp.submitted_at ? 'submitted' : 'sent') : diedTonight.has(step.seatId) ? 'ready' : 'not_triggered';
       trigger = { state, submission: asSubmission(actions.find(a => a.seatId === step.seatId && a.kind === 'triggered')) };
     }
+    const standing = standingAt(buildNightState(tonight, judgedAt(tonight.steps, index)), step.seatId);
     return {
       kind: 'character',
       seatId: step.seatId,
@@ -215,7 +216,8 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
       actingAs: step.actingAs,
       isDrunk: step.isDrunk,
       hints: step.hints,
-      ...standingAt(buildNightState(tonight, judgedAt(tonight.steps, index)), step.seatId),
+      poisonedBy: standing.poisonedBy,
+      worked: standing.worked && !generic?.turned,
       poisonOverride: overrides[step.seatId] ?? null,
       realPrompt,
       submission: realPrompt && dusk?.submitted_at ? asSubmission(own) : null,

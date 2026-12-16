@@ -404,6 +404,7 @@ function Grimoire({ view, act }: { view: StView; act: (fn: () => Promise<unknown
               <p className="mt-1">
                 <span className={`font-display ${c ? teamStyle[c.team] : ''}`}>{c?.name ?? '—'}</span>
                 {c && <span className="ml-2 text-sm text-mist">{teamLabel[c.team]}</span>}
+                {c && s.alignment && s.alignment !== c.defaultAlignment && <span className="ml-2 text-sm text-ember">now {s.alignment}</span>}
                 {shown && <span className="block text-sm text-mist">(thinks {shown.name})</span>}
               </p>
               {view.game.status === 'in_progress' && <div className="mt-2 flex flex-wrap gap-2">

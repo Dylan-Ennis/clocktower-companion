@@ -8,7 +8,7 @@ import type { NightRowCharacter, NightView, StView } from './types';
 
 // The night panel rendered once on the server (no browser, so nothing is clicked).
 const NAMES: Record<string, string> = { s1: 'Ann', s2: 'Bo', s3: 'Cy', s4: 'Di' };
-const CHARACTERS = { gossip: 'Gossip', tealady: 'Tea Lady', fool: 'Fool', po: 'Po', pukka: 'Pukka', poisoner: 'Poisoner', tinker: 'Tinker' };
+const CHARACTERS = { gossip: 'Gossip', tealady: 'Tea Lady', fool: 'Fool', po: 'Po', pukka: 'Pukka', poisoner: 'Poisoner', tinker: 'Tinker', goon: 'Goon' };
 type Step = NonNullable<NightRowCharacter['step']>;
 const result = (more: Partial<Step['prefill']> = {}): Step['prefill'] => ({ outcome: 'kill_succeeded', deaths: [], effects: [], revivals: [], roleChanges: [], infoFor: [], ...more });
 const step = (more: Partial<Step> = {}): Step => ({ prefill: result(), choices: [], confirmed: null, outOfDate: false, survivors: [], ...more });
@@ -62,6 +62,15 @@ describe('a step box for several kills', () => {
     const ill = html(row({ ...gossip, worked: false, step: step({ prefill: result({ outcome: 'recorded' }) }) }));
     expect(ill).toContain('The Gossip is poisoned or drunk: nothing happens.');
     expect(ill).not.toMatch(/<button[^>]* disabled=""[^>]*>Confirm</);
+  });
+
+  it('choosing the Goon: the chooser’s ability fails, and the Goon only changes sides', () => {
+    const roleChanges = [{ seatId: 's1', toCharacterId: 'goon', toAlignment: 'evil' as const, alignmentOnly: true as const }];
+    const out = html(row({ worked: false, step: step({ prefill: result({ outcome: 'poisoned_no_effect', roleChanges, effects: [{ seatId: 's4', effect: 'drunk', endsPhase: 'D3' }] }) }) }));
+    expect(out).toContain('The Po is poisoned or drunk: the ability fails.');
+    expect(out).toContain('Ann, the Goon, is now evil. They learn it at dawn.');
+    expect(out).toMatch(/Di is drunk[^.]* until dusk\./);
+    expect(out).not.toContain('becomes the Goon');
   });
 
   it('a choice still open is said to be, next to a step that does not wait for it', () => {

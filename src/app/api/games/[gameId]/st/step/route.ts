@@ -23,6 +23,7 @@ function stepResult(v: unknown): StepResult {
     revivals: strArray(o, 'revivals'),
     roleChanges: list(o.roleChanges, 'roleChanges', c => ({
       seatId: seatId(c), toCharacterId: str(c, 'toCharacterId', 64), toAlignment: str(c, 'toAlignment', 8) as Alignment,
+      ...(bool(c, 'alignmentOnly') ? { alignmentOnly: true as const } : {}),
     })),
     infoFor: list(o.infoFor, 'infoFor', i => ({ seatId: seatId(i), draft: infoDraft(i.draft) })),
     blockedBy: optStr(o, 'blockedBy', 64) ?? undefined,

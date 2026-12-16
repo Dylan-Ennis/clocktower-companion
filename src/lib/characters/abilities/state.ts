@@ -3,11 +3,12 @@
  * and which effects hold. Pure. It reads the modules through the registry, so no character module
  * may import this file at runtime (types are fine).
  */
+import { getCharacter } from '@/lib/characters';
 import { realDeaths } from './deaths';
 import { storytellerPoison } from './effects';
 import { effectCounts, isHealthy, liveEffects } from './health';
 import { moduleOrNull } from './registry';
-import type { ActionInput, ActiveEffect, EffectKind, NightState, PlannedDeath, Resolution, SeatState } from './types';
+import type { ActionInput, ActiveEffect, EffectKind, NightState, PlannedDeath, Resolution, RoleChange, SeatState } from './types';
 
 /** One character's place in tonight's order. */
 export interface NightStep {
@@ -167,6 +168,46 @@ const withSourceNeeds = (e: ActiveEffect): ActiveEffect => ({ ...e, ...sourceNee
 export function judgedAt(steps: NightStep[], index: number): number {
   const acting = moduleOrNull(steps[index].actingAs);
   return acting?.resolveAuto && !acting.resolve ? index + 1 : index;
+}
+
+/** Whether an Exorcist has stopped this seat's ability from choosing tonight. */
+export function exorcisedIn(state: NightState, seatId: string): boolean {
+  return state.effects.some(e => e.seatId === seatId && e.effect === 'exorcised' && effectCounts(e, state.effects));
+}
+
+/** Whether a player's choice names this seat: as a player, or as the one character asked for (the Courtier). A guess at what someone is (the Gambler) names the player only. */
+function names(action: ActionInput, holder: SeatState): boolean {
+  return action.targetSeatIds.includes(holder.seatId)
+    || (action.targetCharacterId === holder.characterId && getCharacter(action.actingAs).actionType === 'choose_character');
+}
+
+export interface Turn { seatId: string; sourceCharacterId: string; effects: ActiveEffect[]; roleChanges: RoleChange[] }
+
+/**
+ * What this step's choice brings on its player because of whom they chose (the Goon's `onTargeted`),
+ * or null. Only the first choice of that seat tonight does, in night order, whether or not it is
+ * confirmed and even if its player is poisoned or drunk. Not a choice: one by a player who is dead
+ * or exorcised by then, the decoy question's, or anything the Storyteller picks. One who only
+ * believes they are a Demon (the Lunatic) does choose.
+ */
+export function turnOf(input: NightInput, index: number): Turn | null {
+  for (const { seatId, characterId } of input.seats) {
+    const onTargeted = moduleOrNull(characterId)?.onTargeted;
+    if (!onTargeted) continue;
+    for (let i = 0; i <= index; i++) {
+      const { action, actingAs, seatId: actorId } = input.steps[i];
+      if (!action) continue;
+      const state = buildNightState(input, i);
+      const holder = state.seats.find(s => s.seatId === seatId);
+      const actor = state.seats.find(s => s.seatId === actorId);
+      if (!holder?.alive || holder.characterId !== characterId || !names(action, holder)) continue;
+      if (!actor || !(actor.alive || moduleOrNull(actingAs)?.actsWhenDead) || exorcisedIn(state, actorId)) continue;
+      if (i < index) break; // someone chose this seat first
+      const did = onTargeted(holder, actor, state);
+      return did && { seatId, sourceCharacterId: characterId, ...did };
+    }
+  }
+  return null;
 }
 
 /** Whether a seat is drunk in this state: a `drunk` effect that counts, or a character whose ability never works (the Drunk). */

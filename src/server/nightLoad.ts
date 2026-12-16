@@ -13,7 +13,7 @@ import type { DayEvents, DeathCause, EffectKind, NightState, Resolution, WakeCon
 import type { InfoDraft } from '@/lib/rules/info';
 import { buildNightChecklist, type ChecklistStep, type WakeFacts } from '@/lib/rules/nightChecklist';
 import { nightFacts, type FactAction, type FactSeat, type NightFacts } from '@/lib/rules/nightFacts';
-import { appearsDeadSql, loadCarriedEffects } from '@/server/effects';
+import { appearsDeadSql, loadCarriedEffects, stepOrder } from '@/server/effects';
 import { AppError } from '@/server/errors';
 import { isUuid } from '@/server/sql';
 
@@ -353,12 +353,18 @@ async function savedResults(tx: Db, gameId: string, phase: string, actions: Load
   }>(
     `select player_id, from_character_id, from_alignment, to_character_id, to_alignment, cause::text as cause, step_action_id
      from role_changes where game_id = $1 and phase = $2`, [gameId, phase]);
+  // In night order, so the first change of a player says the side they were on at dusk (`settleRole` keeps it so).
+  const actingOf = (stepActionId: string | null) => actions.find(a => a.id === stepActionId)?.actingAs ?? null;
+  changes.sort((a, b) => stepOrder(phase, actingOf(a.step_action_id)) - stepOrder(phase, actingOf(b.step_action_id)));
+  const read = new Set<string>();
   for (const c of changes) {
     const seatId = seatOf(c.player_id)!;
-    if (c.from_alignment && c.from_character_id === snapshot.find(s => s.seatId === seatId)!.characterId) alignmentAtDusk.set(seatId, c.from_alignment);
+    if (!read.has(seatId) && c.from_alignment && c.from_character_id === snapshot.find(s => s.seatId === seatId)!.characterId) alignmentAtDusk.set(seatId, c.from_alignment);
+    read.add(seatId);
     const result = resultOf(c.step_action_id);
     if (!result) continue;
-    result.roleChanges.push({ seatId, toCharacterId: c.to_character_id, toAlignment: c.to_alignment });
+    const alignmentOnly = c.from_character_id === c.to_character_id;
+    result.roleChanges.push({ seatId, toCharacterId: c.to_character_id, toAlignment: c.to_alignment, ...(alignmentOnly ? { alignmentOnly } : {}) });
     result.roleChangeCause = c.cause;
   }
 
