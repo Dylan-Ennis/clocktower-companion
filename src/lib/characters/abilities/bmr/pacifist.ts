@@ -1,4 +1,7 @@
 import type { CharacterModule } from '../types';
 
-/** Behaviour comes in a later task. */
-export const pacifist: CharacterModule = { id: 'pacifist' };
+export const pacifist: CharacterModule = {
+  id: 'pacifist',
+  onExecution: (executed, holder, healthy) =>
+    healthy && holder.alive && executed.alive && executed.alignment === 'good' ? { stChoice: 'survives' } : null,
+};

@@ -3,7 +3,7 @@ import { getCharacter } from '@/lib/characters';
 import { phaseRank } from '@/lib/characters/abilities/effects';
 import { moduleFor } from '@/lib/characters/abilities/registry';
 import { suggestWin, type WinReason, type WinSuggestion } from '@/lib/rules/day';
-import { daySeats, executionDoneOn } from '@/server/day';
+import { daySeats, executionDoneOn, extraDayOn } from '@/server/day';
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
 import { lockNightGame, nightNumber, type Rings } from '@/server/night';
@@ -12,10 +12,11 @@ export type { WinReason, WinSuggestion };
 
 /** Whether the game looks over. The ST confirms; nothing ends by itself. */
 export async function winSuggestion(db: Db, gameId: string): Promise<{ win: WinSuggestion | null; mayorHint: boolean }> {
-  const { rows: [game] } = await db.query<{ status: string; current_phase: string | null }>(
-    'select status, current_phase from games where id = $1', [gameId]);
+  const { rows: [game] } = await db.query<{ status: string; current_phase: string | null; script_id: string }>(
+    'select status, current_phase, script_id from games where id = $1', [gameId]);
   if (!game || game.status !== 'in_progress' || !game.current_phase) return { win: null, mayorHint: false };
   const phase = game.current_phase;
+  if (await extraDayOn(db, gameId, phase, game.script_id)) return { win: null, mayorHint: false };
   const isDay = phase.startsWith('D');
   const seats = await daySeats(db, gameId, nightNumber(phase));
   const { rows: deaths } = await db.query<{ player_id: string; phase: string; cause: string; created_at: Date }>(

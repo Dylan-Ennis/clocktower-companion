@@ -10,6 +10,7 @@ const pickOf = (seatId: string, today: DayEvents | undefined) =>
 export const moonchild: CharacterModule = {
   id: 'moonchild',
   actsWhenDead: true,
+  picksWhenDead: true,
   wakes: ({ seat, today }) => pickOf(seat.seatId, today) !== null,
   /**
    * The player they picked dies tonight if they were good when picked, whatever side they are on by
