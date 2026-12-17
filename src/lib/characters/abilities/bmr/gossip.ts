@@ -5,6 +5,7 @@ import type { CharacterModule, PlannedDeath } from '../types';
 
 export const gossip: CharacterModule = {
   id: 'gossip',
+  dayStatement: true,
   wakes: ({ seat, today }) => today.dayAbilities.some(a => a.seatId === seat.seatId && a.characterId === 'gossip' && a.result === 'gossip_true'),
   /**
    * After a true statement by day someone dies, and the Storyteller says who, so nobody is filled

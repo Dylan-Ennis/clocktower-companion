@@ -212,6 +212,12 @@ export interface CharacterModule {
   stepInfoText?(draft: InfoDraft, ctx: InfoContext): string;
   /** This character acts because they died (the Moonchild). Everyone else who is dead when their step comes does nothing. */
   actsWhenDead?: true;
+  /** The Storyteller records a public statement from this living player by day (the Gossip). */
+  dayStatement?: true;
+  /** On learning they died, this player chooses a living player (the Moonchild). */
+  picksWhenDead?: true;
+  /** A timed `used` effect from this character keeps the game going after an execution (the Mastermind). */
+  extendsGame?: true;
   /** The Storyteller may have this character die of its own ability at any moment, by day or by night (the Tinker). */
   diesAnytime?: true;
   /**
@@ -237,6 +243,10 @@ export interface CharacterModule {
   onDemonDeath?(holder: SeatState, aliveBeforeDeath: number, healthy: boolean, deadDemon: SeatState): { becomesCharacterId: string } | null; // Scarlet Woman
   onNominated?(holder: SeatState, nominator: SeatState, healthy: boolean, nominatedBefore: boolean): { nominatorExecuted: boolean; registrationPossible: boolean } | null; // Virgin
   dayShot?(shooter: SeatState, target: SeatState, healthy: boolean, used: boolean): { hit: boolean; registrationPossible: boolean }; // Slayer
+  /** What a confirmed execution sets off. `dies` means a real death. */
+  onExecution?(
+    executed: SeatState, holder: SeatState, healthy: boolean, dies: boolean, phase: string, seats?: readonly SeatState[],
+  ): { stChoice?: 'survives'; effects?: ActiveEffect[]; extraDay?: true } | null;
   loseIfExecuted?: boolean;              // Saint
   finalThreeWin?: boolean;               // Mayor
 }

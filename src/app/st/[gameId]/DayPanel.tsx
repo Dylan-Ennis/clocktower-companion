@@ -35,6 +35,7 @@ export function DayPanel({ view, act, offsetMs }: { view: StView; act: Act; offs
   const nominatedBy = new Set(day.nominations.map(n => n.nominatorSeatId));
   const nominated = new Set(day.nominations.map(n => n.nomineeSeatId));
   const block = day.nominations.find(n => n.onTheBlock && !n.executed);
+  const needsChoice = day.execution?.needsChoice === 'survives';
 
   return (
     <Card>
@@ -59,6 +60,12 @@ export function DayPanel({ view, act, offsetMs }: { view: StView; act: Act; offs
 
       <DayTimer view={view} act={act} offsetMs={offsetMs} />
 
+      {day.extraDay && (
+        <p className="mt-3 rounded-lg border border-gold/30 bg-gold/10 p-3 text-gold">
+          Extra day through dusk on Day {day.extraDay.endsOnPhase.slice(1)}.
+        </p>
+      )}
+
       {day.diedLastNightSeatIds.length > 0 && (
         <p className="mt-2">Died last night: <span className="text-blood-bright">{day.diedLastNightSeatIds.map(nameOf).join(', ')}</span></p>
       )}
@@ -78,10 +85,46 @@ export function DayPanel({ view, act, offsetMs }: { view: StView; act: Act; offs
       )}
 
       {block && !day.executionDone && (
-        <ExecuteBox key={block.id} n={block} nameOf={nameOf} swSeatId={swFor(block.nomineeSeatId)}
-          onExecute={sw => act(() => post('execute', { nominationId: block.id, scarletWomanTakesOver: sw }))} />
+        <ExecuteBox key={`${block.id}:${needsChoice}`} n={block} nameOf={nameOf}
+          needsChoice={needsChoice}
+          swSeatId={day.executionScarletWomanSeatId === undefined ? swFor(block.nomineeSeatId) : day.executionScarletWomanSeatId}
+          onExecute={(sw, survives) => act(() => post('execute', { nominationId: block.id, scarletWomanTakesOver: sw, survives }))} />
       )}
       {day.executionDone && <p className="mt-3 text-mist">Today&apos;s execution is done.</p>}
+
+      {day.gossipStatements?.map(({ seatId, result }) => nominators.some(s => s.id === seatId) ? (
+        <label key={seatId} className="mt-4 block rounded-lg border border-gold/20 p-3 text-sm">
+          {nameOf(seatId)} · Gossip statement
+          <Select className="mt-1" aria-label="Gossip statement" value={result ?? ''}
+            onChange={e => act(() => post('gossip', { seatId, result: e.target.value || null }))}>
+            <option value="">No statement</option>
+            <option value="gossip_true">True</option>
+            <option value="gossip_false">False</option>
+            <option value="gossip_unsure">Not sure</option>
+          </Select>
+        </label>
+      ) : result !== null && (
+        <div key={seatId} className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-gold/20 p-3 text-sm">
+          <span>{nameOf(seatId)} · Gossip statement</span>
+          <Button block={false} variant="ghost" className="font-body"
+            onClick={() => act(() => post('gossip', { seatId, result: null }))}>
+            Clear statement
+          </Button>
+        </div>
+      ))}
+      {day.moonchildPicks?.map(({ seatId, targetSeatId }) => (
+        <label key={seatId} className="mt-4 block rounded-lg border border-gold/20 p-3 text-sm">
+          {nameOf(seatId)} · Moonchild pick
+          <Select className="mt-1" aria-label="Moonchild pick" value={targetSeatId ?? ''}
+            onChange={e => act(() => post('moonchild', { seatId, targetSeatId: e.target.value || null }))}>
+            <option value="">{targetSeatId ? 'Clear pick' : 'Choose a living player…'}</option>
+            {targetSeatId && !nominators.some(s => s.id === targetSeatId) && (
+              <option value={targetSeatId} disabled>{nameOf(targetSeatId)} (now dead)</option>
+            )}
+            {nominators.map(s => <option key={s.id} value={s.id}>{s.displayName}</option>)}
+          </Select>
+        </label>
+      ))}
 
       <SlayerBox view={view} day={day} daySeats={daySeats} swFor={swFor} nameOf={nameOf}
         onShoot={body => act(() => post('slayer', body))} />
@@ -156,7 +199,9 @@ function NominationRow({ n, view, day, nameOf, act, post }: {
           {n.onTheBlock && <span className="rounded-full bg-blood/50 px-3 py-1 font-display text-xs uppercase tracking-widest">On the block</span>}
           {n.executed && (
             <>
-              <span className="text-sm text-blood-bright">executed</span>
+              <span className="text-sm text-blood-bright">
+                {day.survivedExecutionSeatId === n.nomineeSeatId ? 'executed, survived' : 'executed'}
+              </span>
               <button className="min-h-12 px-2 text-sm text-mist underline-offset-4 hover:text-parchment hover:underline"
                 onClick={() => act(() => post('execution-undo', { nominationId: n.id }))}>
                 Undo
@@ -252,21 +297,37 @@ function NominationRow({ n, view, day, nameOf, act, post }: {
   );
 }
 
-function ExecuteBox({ n, nameOf, swSeatId, onExecute }: {
-  n: NominationView; nameOf: (id: string) => string; swSeatId: string | null; onExecute: (sw: boolean) => void;
+function ExecuteBox({ n, nameOf, swSeatId, needsChoice, onExecute }: {
+  n: NominationView; nameOf: (id: string) => string; swSeatId: string | null; needsChoice: boolean;
+  onExecute: (sw: boolean, survives?: boolean) => void;
 }) {
   const confirm = useConfirm();
   const [sw, setSw] = useState(swSeatId !== null);
+  const [outcome, setOutcome] = useState('');
+  const survives = needsChoice && outcome !== '' ? outcome === 'survives' : undefined;
   return (
     <div className="mt-4 rounded-lg border border-blood-bright/50 bg-blood/15 p-3">
       <p>On the block: <span className="font-display text-gold">{nameOf(n.nomineeSeatId)}</span> ({n.voteCount})</p>
-      {swSeatId && (
+      {needsChoice && (
+        <div className="mt-2">
+          <Select aria-label="Execution outcome" value={outcome} onChange={e => setOutcome(e.target.value)}>
+            <option value="" disabled>Choose whether the player dies…</option>
+            <option value="dies">Dies</option>
+            <option value="survives">Survives</option>
+          </Select>
+          <p className="mt-1 text-sm text-mist">Other protections still apply.</p>
+        </div>
+      )}
+      {swSeatId && survives !== true && (
         <label className="mt-2 flex min-h-12 items-center gap-2 text-sm">
           <input type="checkbox" className="h-5 w-5 accent-gold" checked={sw} onChange={e => setSw(e.target.checked)} />
           The Scarlet Woman ({nameOf(swSeatId)}) becomes the Imp
         </label>
       )}
-      <Button className="mt-2" block={false} onClick={async () => { if (await confirm(`Execute ${nameOf(n.nomineeSeatId)}?`)) onExecute(swSeatId !== null && sw); }}>
+      <Button className="mt-2" block={false} disabled={needsChoice && survives === undefined}
+        onClick={async () => {
+          if (await confirm(`Execute ${nameOf(n.nomineeSeatId)}?`)) onExecute(swSeatId !== null && sw && survives !== true, survives);
+        }}>
         Execute {nameOf(n.nomineeSeatId)}
       </Button>
     </div>

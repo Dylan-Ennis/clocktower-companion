@@ -51,11 +51,12 @@ export function publiclyAliveSql(alias: string): string {
 export async function writeEffect(tx: Db, e: {
   gameId: string; phase: string; playerId: string; effect: EffectKind; endsPhase: string | null;
   sourcePlayerId: string | null; sourceCharacterId: string | null; stepActionId: string | null;
-}): Promise<void> {
-  await tx.query(
+}): Promise<string> {
+  const { rows: [saved] } = await tx.query<{ id: string }>(
     `insert into status_effects (game_id, phase, player_id, effect, ends_phase, source_player_id, source_character_id, step_action_id)
-     values ($1, $2, $3, $4, $5, $6, $7, $8)`,
+     values ($1, $2, $3, $4, $5, $6, $7, $8) returning id`,
     [e.gameId, e.phase, e.playerId, e.effect, e.endsPhase, e.sourcePlayerId, e.sourceCharacterId, e.stepActionId]);
+  return saved.id;
 }
 
 /**
