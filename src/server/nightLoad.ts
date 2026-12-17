@@ -39,6 +39,7 @@ export interface NightGame {
   id: string;
   status: string;
   current_phase: string | null;
+  script_id: string;
   st_channel_key: string;
   /** The table screen's doorbell channel: rung whenever something the whole room can see changes. */
   table_channel_key: string;
@@ -53,7 +54,7 @@ export function nightNumber(phase: string): number {
 export async function lockNightGame(tx: Db, gameId: string): Promise<NightGame> {
   if (!isUuid(gameId)) throw new AppError('NOT_FOUND', 'Game not found');
   const { rows } = await tx.query<NightGame>(
-    'select id, status, current_phase, st_channel_key, table_channel_key, play_mode::text as play_mode from games where id = $1 for update',
+    'select id, status, current_phase, script_id, st_channel_key, table_channel_key, play_mode::text as play_mode from games where id = $1 for update',
     [gameId],
   );
   if (!rows[0]) throw new AppError('NOT_FOUND', 'Game not found');

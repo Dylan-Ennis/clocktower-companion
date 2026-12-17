@@ -190,14 +190,17 @@ it('undoing the Demon’s execution removes the Mastermind’s extra day', async
   expect(await effects('mastermind')).toEqual([]);
 });
 
-it('there is no automatic winner during the Mastermind’s extra night and day', async () => {
+it('the Mastermind’s extra day opens with a conditional win suggestion', async () => {
   await dayOne();
   await execute(await onTheBlock('po'));
   await openNight(db, g.gameId);
   expect((await winSuggestion(db, g.gameId)).win).toBeNull();
   await toDay();
   expect((await view()).extraDay).toEqual({ endsOnPhase: 'D2' });
-  expect((await winSuggestion(db, g.gameId)).win).toBeNull();
+  expect(await stView(db, g.gameId)).toMatchObject({
+    game: { status: 'in_progress' },
+    end: { suggestion: { team: 'good', reason: 'mastermind_no_execution' }, result: null },
+  });
 });
 
 it('a poisoned Mastermind does not extend the game', async () => {

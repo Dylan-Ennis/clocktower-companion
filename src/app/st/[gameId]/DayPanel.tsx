@@ -191,6 +191,8 @@ function NominationRow({ n, view, day, nameOf, act, post }: {
   const voters = view.seats.filter(s => (s.isAlive && !s.looksDead) || !s.ghostVoteUsed || n.yesSeatIds?.includes(s.id));
   const [yes, setYes] = useState<string[]>(n.yesSeatIds ?? []);
   const fullSaved = JSON.stringify([...(n.yesSeatIds ?? [])].sort()) === JSON.stringify([...yes].sort());
+  const virginTriggered = n.virgin?.recorded === 'virgin_triggered';
+  const virginDeath = virginTriggered && day.deathsToday.some(d => d.cause === 'virgin_trigger' && d.seatId === n.nominatorSeatId);
   return (
     <li className={`rounded-xl border bg-dusk/50 p-3 ${n.onTheBlock ? 'border-blood-bright/70' : 'border-gold/20'}`}>
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -265,11 +267,11 @@ function NominationRow({ n, view, day, nameOf, act, post }: {
         <div className="mt-2 rounded-lg border border-azure/40 bg-azure/10 p-3">
           {n.virgin.recorded ? (
             <p className="flex flex-wrap items-center gap-x-3">
-              {n.virgin.recorded === 'virgin_triggered' ? `The Virgin triggered: ${nameOf(n.nominatorSeatId)} was executed.` : 'The Virgin had no effect.'}
-              {n.virgin.recorded === 'no_effect' && (
+              {virginTriggered ? `The Virgin triggered: ${nameOf(n.nominatorSeatId)} was executed.` : 'The Virgin had no effect.'}
+              {!virginDeath && (
                 <button className="min-h-12 text-sm text-mist underline-offset-4 hover:text-parchment hover:underline"
-                  onClick={() => act(() => post('virgin', { nominationId: n.id, triggered: true }))}>
-                  Change: the Virgin triggers
+                  onClick={() => act(() => post('virgin', { nominationId: n.id, triggered: !virginTriggered }))}>
+                  {virginTriggered ? 'Change to no effect' : 'Change: the Virgin triggers'}
                 </button>
               )}
             </p>

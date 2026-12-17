@@ -1,5 +1,5 @@
 import { storytellerPoison } from '@/lib/characters/abilities/effects';
-import { onTheBlock, scarletWomanTakes, slayerShooter, slayerShot, suggestWin, virginTrigger, voteThreshold, type DaySeat } from '@/lib/rules/day';
+import { onTheBlock, OUTCOMES, scarletWomanTakes, slayerShooter, slayerShot, suggestWin, virginTrigger, voteThreshold, type DaySeat } from '@/lib/rules/day';
 
 const seat = (characterId: string, n: number, opts: Partial<DaySeat> = {}): DaySeat => ({
   seatId: characterId, seatNumber: n, characterId, alive: true, impaired: false, effects: [], ...opts,
@@ -108,6 +108,30 @@ describe('suggestWin', () => {
     expect(suggestWin({ ...base, seats: three })).toEqual({ win: null, mayorHint: true });
     expect(suggestWin({ ...base, seats: three, executedToday: true }).mayorHint).toBe(false);
     expect(suggestWin({ ...base, seats: three, isDay: false }).mayorHint).toBe(false);
+  });
+});
+
+describe('suggestWin during a Mastermind extension', () => {
+  const seats = [seat('gossip', 1), seat('mastermind', 2), seat('po', 3, { alive: false })];
+  const base = { seats, isDay: true, demonDeathCause: 'execution', lastDeathCause: 'execution', saintExecutedToday: null, executedToday: false };
+
+  it.each(['D1', 'N2'])('suggests no winner on %s even with two players alive', phase => {
+    expect(suggestWin({
+      ...base, phase, isDay: phase === 'D1', executedToday: phase === 'D1',
+      extraDay: { phase: 'D2', executedAlignment: null },
+    })).toEqual({ win: null, mayorHint: false });
+  });
+
+  it.each([
+    { alignment: 'good', team: 'evil', reason: 'mastermind_good_executed' },
+    { alignment: 'evil', team: 'good', reason: 'mastermind_evil_executed' },
+    { alignment: null, team: 'good', reason: 'mastermind_no_execution' },
+  ] as const)('on the last day suggests $reason when the executed alignment is $alignment', ({ alignment, team, reason }) => {
+    expect(suggestWin({
+      ...base, phase: 'D2', executedToday: alignment !== null,
+      extraDay: { phase: 'D2', executedAlignment: alignment },
+    })).toEqual({ win: { team, reason }, mayorHint: false });
+    expect(OUTCOMES).toContainEqual({ team, reason });
   });
 });
 

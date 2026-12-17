@@ -7,11 +7,11 @@ import { isHealthy, isImpaired, liveEffects } from '@/lib/characters/abilities/h
 import { moduleFor, moduleOrNull } from '@/lib/characters/abilities/registry';
 import { buildNightState } from '@/lib/characters/abilities/state';
 import type { DeathCause, NightState } from '@/lib/characters/abilities/types';
-import { demonSuccessor, onTheBlock, virginTrigger, voteThreshold, type DaySeat } from '@/lib/rules/day';
+import { demonSuccessor, onTheBlock, scriptExtendsGame, virginTrigger, voteThreshold, type DaySeat } from '@/lib/rules/day';
 import { loadActiveEffects, publiclyAliveSql, writeEffect } from '@/server/effects';
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
-import { loadNight, loadSnapshot, lockNightGame, nightNumber, type NightGame, type Rings } from '@/server/night';
+import { loadNight, loadSnapshot, lockNightGame, nightNumber, type NightGame, type Rings } from '@/server/nightLoad';
 import { isUuid } from '@/server/sql';
 import { settleSeats } from '@/server/steps';
 
@@ -139,15 +139,21 @@ export async function recomputeBlock(tx: Db, gameId: string, phase: string): Pro
   await tx.query('update nominations set on_the_block = (id = $3) where game_id = $1 and phase = $2', [gameId, phase, winner ?? '00000000-0000-0000-0000-000000000000']);
 }
 
+/** Who was executed today, including a Virgin trigger recorded without a new death. */
+export async function executedPlayerOn(tx: Db, gameId: string, phase: string): Promise<string | null> {
+  const { rows: [{ player_id }] } = await tx.query<{ player_id: string | null }>(
+    `select coalesce(
+       (select nominee_id from nominations where game_id = $1 and phase = $2 and executed limit 1),
+       (select target_id from day_abilities where game_id = $1 and phase = $2 and result = 'virgin_triggered' and target_id is not null limit 1),
+       (select player_id from deaths where game_id = $1 and phase = $2 and cause = 'virgin_trigger' limit 1)
+     ) as player_id`,
+    [gameId, phase]);
+  return player_id;
+}
+
 /** Whether today's one execution has happened (a Virgin trigger counts). */
 export async function executionDoneOn(tx: Db, gameId: string, phase: string): Promise<boolean> {
-  const { rows } = await tx.query(
-    `select 1 from nominations where game_id = $1 and phase = $2 and executed
-     union all
-     select 1 from deaths where game_id = $1 and phase = $2 and cause = 'virgin_trigger'
-     limit 1`,
-    [gameId, phase]);
-  return rows.length > 0;
+  return (await executedPlayerOn(tx, gameId, phase)) !== null;
 }
 
 /** Whether a recorded day ability is a day shot (the Slayer's). */
@@ -193,7 +199,7 @@ function moonchildCanPick(seat: DaySeatRow, phase: string, abilities: DayAbility
 
 /** The saved extension holds from the fatal execution through the following day. */
 export async function extraDayOn(tx: Db, gameId: string, phase: string, scriptId: string): Promise<DayView['extraDay']> {
-  if (!charactersForScript(scriptId).some(c => moduleOrNull(c.id)?.extendsGame)) return null;
+  if (!scriptExtendsGame(charactersForScript(scriptId))) return null;
   const { rows } = await tx.query<{ phase: string; source_character_id: string; ends_phase: string }>(
     `select phase, source_character_id, ends_phase from status_effects
      where game_id = $1 and effect = 'used' and source_character_id is not null and ends_phase is not null`, [gameId]);
@@ -637,14 +643,16 @@ export async function recordVirgin(db: Db, gameId: string, nominationId: string,
     if (!moduleFor(virgin.characterId).onNominated) throw new AppError('BAD_REQUEST', 'That nominee is not the Virgin');
     // A result can be changed until a death hangs off it (undo that death first).
     if (await virginDeath(tx, gameId, phase, nominator.playerId)) throw new AppError('INVALID_STATE', 'Undo the death first');
-    await tx.query(
-      `delete from day_abilities where game_id = $1 and character_id = $5 and player_id = $2 and target_id = $3 and phase = $4`,
+    const { rows: previous } = await tx.query<{ result: string }>(
+      `delete from day_abilities where game_id = $1 and character_id = $5 and player_id = $2 and target_id = $3 and phase = $4
+       returning result::text as result`,
       [gameId, virgin.playerId, nominator.playerId, phase, virgin.characterId]);
     if (triggered && (await executionDoneOn(tx, gameId, phase))) throw new AppError('INVALID_STATE', 'There has already been an execution today');
     await tx.query(
       `insert into day_abilities (game_id, phase, player_id, character_id, target_id, result) values ($1, $2, $3, $6, $4, $5)`,
       [gameId, phase, virgin.playerId, nominator.playerId, triggered ? 'virgin_triggered' : 'no_effect', virgin.characterId]);
     if (triggered && nominator.alive) await killSeat(tx, gameId, phase, nominator, 'virgin_trigger', virgin.playerId, virgin.characterId);
+    if (!triggered && previous.some(a => a.result === 'virgin_triggered')) await recomputeBlock(tx, gameId, phase);
     await logEvent(tx, { gameId, phase, actor: 'st', type: 'virgin', payload: { nominationId, triggered } });
     return { ring: everyone(game, seats) };
   });
