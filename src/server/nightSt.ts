@@ -73,10 +73,10 @@ export interface InfoPanel {
 }
 export interface RavenPanel {
   preset: RavenPreset | null;
-  /** The seat of an evil character that may register as good (the Spy). */
-  spySeatId: string | null;
-  /** The seat of a good character that may register as evil (the Recluse). */
-  recluseSeatId: string | null;
+  /** The first seat whose character may register as good. */
+  registersGoodSeatId: string | null;
+  /** The first seat whose character may register as evil. */
+  registersEvilSeatId: string | null;
   answer: { pickSeatId: string; shownCharacterId: string; truth: string } | null;
 }
 /** `sent` matters for Minion and Demon info only. */
@@ -249,8 +249,8 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
             const d = answer?.draft;
             return {
               preset: dusk?.preset ?? null,
-              spySeatId: registersAsSeat('good'),
-              recluseSeatId: registersAsSeat('evil'),
+              registersGoodSeatId: registersAsSeat('good'),
+              registersEvilSeatId: registersAsSeat('evil'),
               answer: answer && d?.type === 'character'
                 ? { pickSeatId: d.playerSeatId ?? '', shownCharacterId: d.characterId, truth: answer.truth }
                 : null,
