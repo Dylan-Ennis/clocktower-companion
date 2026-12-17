@@ -7,9 +7,29 @@ For whoever, or whichever coding agent, continues the build. Read this whole pag
 - **Order:** Tasks 10, 11 and 12 one after another (they touch the same files and build on each other), then 13, 14, 15, a review of the whole branch with one round of fixes, and Task 16 last.
 - **Sects & Violets** is being designed in parallel, as documents only. Please don't start on it.
 
+## Getting started
+
+You need Node 20 or newer.
+
+```bash
+git clone https://github.com/Dylan-Ennis/clocktower-companion.git
+cd clocktower-companion
+git switch bmr
+git switch -c bmr-task-10
+npm ci
+npm test
+```
+
+All tests should pass before you change anything. A first message for a coding agent:
+
+> Read `docs/superpowers/handoffs/2026-12-16-bad-moon-rising.md` and `AGENTS.md` first. Then do Task 10 of the plan it links to, tests first, and stop when Task 10 is done so I can review it.
+
+Open one pull request into `bmr` per task.
+
 ## Ground rules
 
 1. **Never push or merge to `main`.** `main` deploys to the live app. Make your own branch from `bmr` and open pull requests into `bmr`.
+   `vercel.json` on `bmr` stops Vercel from building any branch except `main`, because preview builds would use the live database. Keep that setting in your branch.
 2. **Never use the real database.** If you have an `.env.local`, `npm run dev` connects to whatever it names. You need no env file at all: without `DATABASE_URL` the app uses a throwaway in-memory database. Safe server, in bash:
 
    ```bash
