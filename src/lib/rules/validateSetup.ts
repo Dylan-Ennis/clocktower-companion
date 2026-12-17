@@ -1,6 +1,6 @@
 import { charactersForScript, type Character, type Team } from '@/lib/characters';
 import { moduleFor } from '@/lib/characters/abilities/registry';
-import { distributionFor, MAX_PLAYERS, MIN_PLAYERS, OFFICIAL_MIN_PLAYERS, outsiderShiftsFor } from '@/lib/rules/setup';
+import { canBeShown, distributionFor, MAX_PLAYERS, MIN_PLAYERS, OFFICIAL_MIN_PLAYERS, outsiderShiftsFor, shownTeamOf } from '@/lib/rules/setup';
 
 export interface SetupInput {
   assignments: { seatId: string; characterId: string }[];
@@ -11,9 +11,9 @@ export interface SetupInput {
 
 const TEAM_WORD: Record<Team, string> = { townsfolk: 'Townsfolk', outsider: 'Outsider', minion: 'Minion', demon: 'Demon', traveller: 'Traveller' };
 
-/** The character a player believes they are (the Drunk's shown Townsfolk) when theirs shows as another, else null. */
+/** The character a player believes they are when theirs shows as another, else null. */
 export function shownCharacterOf(characterId: string, input: Pick<SetupInput, 'drunkShownCharacterId'>): string | null {
-  return moduleFor(characterId).showsAs ? input.drunkShownCharacterId : null;
+  return shownTeamOf(characterId) ? input.drunkShownCharacterId : null;
 }
 
 /**
@@ -53,13 +53,13 @@ export function validateSetup(scriptId: string, playerCount: number, input: Setu
 
   const count = (team: string) => assigned.filter(c => c.team === team).length;
   if (input.assignments.length === playerCount && playerCount >= OFFICIAL_MIN_PLAYERS && playerCount <= MAX_PLAYERS) {
-    // Any Outsider shift the characters in play can make (the Baron's +2) may be the one the Storyteller used.
-    const wants = outsiderShiftsFor(assigned.map(c => c.id)).map(outsiderShift => distributionFor(playerCount, { outsiderShift }));
+    const wants = outsiderShiftsFor(assigned.map(c => c.id), playerCount)
+      .map(outsiderShift => distributionFor(playerCount, { outsiderShift }));
     const matches = (want: (typeof wants)[number]) => count('townsfolk') === want.townsfolk && count('outsider') === want.outsider &&
         count('minion') === want.minion && count('demon') === want.demon;
     if (!wants.some(matches)) {
-      const want = wants[0];
-      errors.push(`Expected ${want.townsfolk} Townsfolk, ${want.outsider} Outsiders, ${want.minion} Minions, ${want.demon} Demon`);
+      const options = wants.map(want => `${want.townsfolk} Townsfolk, ${want.outsider} Outsiders, ${want.minion} Minions, ${want.demon} Demon`);
+      errors.push(options.length ? `Expected ${options.join(' or ')}` : 'The assigned characters cannot make a legal Outsider count for this game');
     }
   } else if (input.assignments.length === playerCount && playerCount >= MIN_PLAYERS && playerCount < OFFICIAL_MIN_PLAYERS) {
     // 3 or 4 players isn't an official size, so there is no table to hold the Storyteller to.
@@ -68,13 +68,14 @@ export function validateSetup(scriptId: string, playerCount: number, input: Setu
   }
 
   for (const c of assigned) {
-    const showsAs = moduleFor(c.id).showsAs;
+    const showsAs = shownTeamOf(c.id);
     if (!showsAs) continue;
     const shown = input.drunkShownCharacterId ? byId.get(input.drunkShownCharacterId) : undefined;
     if (!input.drunkShownCharacterId) errors.push(`The ${c.name} needs a shown ${TEAM_WORD[showsAs]}`);
-    else if (!shown || shown.team !== showsAs || inPlay(shown.id)) {
+    else if (!shown || !canBeShown(showsAs, shown, seen)) {
       const word = TEAM_WORD[showsAs];
-      errors.push(`The ${c.name} must be shown ${/^[AEIOU]/.test(word) ? 'an' : 'a'} ${word} that is not in play`);
+      const where = showsAs === 'demon' ? 'on this script' : 'that is not in play';
+      errors.push(`The ${c.name} must be shown ${/^[AEIOU]/.test(word) ? 'an' : 'a'} ${word} ${where}`);
     }
   }
 

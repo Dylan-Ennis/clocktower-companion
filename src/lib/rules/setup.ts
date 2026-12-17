@@ -1,4 +1,5 @@
-import { moduleFor } from '@/lib/characters/abilities/registry';
+import type { Character, Team } from '@/lib/characters';
+import { moduleFor, moduleOrNull } from '@/lib/characters/abilities/registry';
 
 export interface Distribution {
   townsfolk: number;
@@ -14,8 +15,8 @@ export const MAX_PLAYERS = 15;
 export const OFFICIAL_MIN_PLAYERS = 5;
 
 /**
- * Setup counts: [townsfolk, outsider, minion, demon]. From 5 players these are the official
- * Trouble Brewing counts. 3 and 4 are not official sizes: the draw deals Townsfolk and the Demon,
+ * Setup counts: [townsfolk, outsider, minion, demon]. From 5 players these are the usual
+ * starting counts. 3 and 4 are not official sizes: the draw deals Townsfolk and the Demon,
  * and the Storyteller may change that to any mix with exactly one Demon.
  */
 const TABLE: Record<number, [number, number, number, number]> = {
@@ -52,13 +53,25 @@ export function shiftsOf(characterId: string): readonly number[] {
   return shifts && shifts.length > 0 ? shifts : [0];
 }
 
-/** Every Outsider shift these characters can make together: each way of adding up their shifts, once each. */
-export function outsiderShiftsFor(characterIds: readonly string[]): number[] {
+/** Each possible combined Outsider shift, limited to legal counts when the player count is given. */
+export function outsiderShiftsFor(characterIds: readonly string[], playerCount?: number): number[] {
   let sums = [0];
   for (const id of characterIds) {
     const next = new Set<number>();
     for (const sum of sums) for (const shift of shiftsOf(id)) next.add(sum + shift);
     sums = [...next];
   }
-  return sums;
+  if (playerCount === undefined) return sums;
+  const base = distributionFor(playerCount);
+  return sums.filter(shift => base.outsider + shift >= 0 && base.townsfolk - shift >= 0);
+}
+
+/** The team of the character this player believes they are, when their own character shows as another. */
+export function shownTeamOf(characterId: string): Team | undefined {
+  return moduleOrNull(characterId)?.showsAs;
+}
+
+/** The Lunatic may see the Demon in play; the Drunk is shown an out-of-play Townsfolk. */
+export function canBeShown(team: Team, character: Pick<Character, 'id' | 'team'>, inPlay: ReadonlySet<string>): boolean {
+  return character.team === team && (team === 'demon' || !inPlay.has(character.id));
 }

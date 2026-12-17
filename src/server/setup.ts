@@ -1,7 +1,7 @@
 import type { Db } from '@/server/db';
 import { charactersForScript, getCharacter } from '@/lib/characters';
 import { moduleFor } from '@/lib/characters/abilities/registry';
-import { distributionFor, outsiderShiftsFor } from '@/lib/rules/setup';
+import { distributionFor, outsiderShiftsFor, shownTeamOf, type Distribution } from '@/lib/rules/setup';
 import { needsRedHerring, shownCharacterOf, validateSetup, type SetupInput } from '@/lib/rules/validateSetup';
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
@@ -28,22 +28,21 @@ async function lockGame(tx: Db, gameId: string): Promise<GameState> {
   return rows[0];
 }
 
-/** Whether this character's player is shown another character as their own (the Drunk). */
-const showsAnother = (characterId: string) => moduleFor(characterId).showsAs !== undefined;
+/** Whether this character's player is shown another character as their own. */
+const showsAnother = (characterId: string) => shownTeamOf(characterId) !== undefined;
 
 /**
  * The Outsider shift this setup used: 0 when no character in play can shift the Outsiders, else the one
  * of their possible shifts that the counts match (in Trouble Brewing the Baron's 2), else null (unknown: e.g. a
  * 3–4 player game's free mix with a shifter).
  */
-function outsiderShiftOf(playerCount: number, characterIds: string[], counts: Record<'townsfolk' | 'outsider' | 'minion' | 'demon', number>): number | null {
+function outsiderShiftOf(playerCount: number, characterIds: string[], counts: Distribution): number | null {
   const shifts = outsiderShiftsFor(characterIds);
   // No character in play can shift the Outsiders: the shift is known, and it is 0.
   if (shifts.length === 1 && shifts[0] === 0) return 0;
-  return shifts.find(s => {
-    const want = distributionFor(playerCount, { outsiderShift: s });
-    return want.townsfolk === counts.townsfolk && want.outsider === counts.outsider;
-  }) ?? null;
+  const base = distributionFor(playerCount);
+  const shift = counts.outsider - base.outsider;
+  return shifts.includes(shift) && counts.townsfolk === base.townsfolk - shift ? shift : null;
 }
 
 /**
@@ -83,7 +82,7 @@ export async function saveSetup(db: Db, gameId: string, input: SetupInput & { po
     const outsiderShift = outsiderShiftOf(game.player_count, characterIds, counts);
     // baron_in_play predates outsider_shift: whether a character that moves Outsiders (the Baron) is in play.
     const baronInPlay = characterIds.some(id => moduleFor(id).outsiderShifts?.some(s => s !== 0) ?? false);
-    const drunkShown = characterIds.some(showsAnother) ? input.drunkShownCharacterId : null;
+    const shown = characterIds.some(showsAnother) ? input.drunkShownCharacterId : null;
     await tx.query(
       `insert into game_setup (game_id, demon_bluff_1, demon_bluff_2, demon_bluff_3, red_herring_player_id, drunk_shown_character_id, baron_in_play, outsider_shift)
        values ($1, $2, $3, $4, $5, $6, $7, $8)
@@ -91,7 +90,7 @@ export async function saveSetup(db: Db, gameId: string, input: SetupInput & { po
          demon_bluff_3 = excluded.demon_bluff_3, red_herring_player_id = excluded.red_herring_player_id,
          drunk_shown_character_id = excluded.drunk_shown_character_id, baron_in_play = excluded.baron_in_play,
          outsider_shift = excluded.outsider_shift`,
-      [gameId, b1 ?? null, b2 ?? null, b3 ?? null, redHerringPlayerId, drunkShown, baronInPlay, outsiderShift],
+      [gameId, b1 ?? null, b2 ?? null, b3 ?? null, redHerringPlayerId, shown, baronInPlay, outsiderShift],
     );
     // One row per character of the script: in the ticked pool or not, or unknown when no pool was used.
     const pool = input.pool ? new Set(input.pool) : null;
@@ -128,11 +127,11 @@ export async function startGame(db: Db, gameId: string, opts: { fakeDemonInfo?: 
     await tx.query(`update games set status = 'in_progress', started_at = now(), current_phase = 'N1' where id = $1`, [gameId]);
     await tx.query(`insert into phases (game_id, phase, alive_count_at_start) values ($1, 'N1', $2)`, [gameId, seats.length]);
     for (const s of seats) {
-      const isDrunk = showsAnother(s.current_character_id!);
+      const hasShownRole = showsAnother(s.current_character_id!);
       await tx.query(
         `insert into info_given (game_id, phase, player_id, info_type, shown_character_id, info_is_true, released_at)
          values ($1, 'N1', $2, 'role', $3, $4, now())`,
-        [gameId, s.player_id, isDrunk ? s.drunk_shown_character_id : s.current_character_id, isDrunk ? 'false' : 'true'],
+        [gameId, s.player_id, hasShownRole ? s.drunk_shown_character_id : s.current_character_id, hasShownRole ? 'false' : 'true'],
       );
     }
     await writeTeamInfoAtStart(tx, gameId, opts.fakeDemonInfo);
@@ -152,11 +151,11 @@ export async function resendRole(db: Db, gameId: string, seatId: string): Promis
     );
     const s = rows[0];
     if (!s) throw new AppError('NOT_FOUND', 'Seat not found');
-    const isDrunk = showsAnother(s.current_character_id);
+    const hasShownRole = showsAnother(s.current_character_id);
     await tx.query(
       `insert into info_given (game_id, phase, player_id, info_type, shown_character_id, info_is_true, released_at)
        values ($1, $2, $3, 'role_reminder', $4, $5, now())`,
-      [gameId, game.current_phase, s.player_id, isDrunk ? s.drunk_shown_character_id : s.current_character_id, isDrunk ? 'false' : 'true'],
+      [gameId, game.current_phase, s.player_id, hasShownRole ? s.drunk_shown_character_id : s.current_character_id, hasShownRole ? 'false' : 'true'],
     );
     await logEvent(tx, { gameId, phase: game.current_phase, actor: 'st', type: 'role_resent', payload: { seatId } });
   });

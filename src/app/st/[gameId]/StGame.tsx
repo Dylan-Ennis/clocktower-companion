@@ -5,10 +5,14 @@ import { useParams } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Button, Card, ErrorText, Select, Sigil, teamLabel, teamStyle } from '@/components/ui';
 import { useConfirm } from '@/components/ui/Confirm';
+import { suggestLunaticMinions } from '@/lib/characters/abilities/bmr/lunatic';
 import { api, ApiError, storage } from '@/lib/client/api';
 import { clockOffset, steadyOffset } from '@/lib/client/countdown';
 import { useDoorbell } from '@/lib/client/useDoorbell';
+import { startInfoKindFor, type InfoDraft } from '@/lib/rules/info';
+import { TEAM_INFO_MIN_PLAYERS } from '@/lib/rules/infoHelpers';
 import { poolShortfall } from '@/lib/rules/pool';
+import { canBeShown, shownTeamOf } from '@/lib/rules/setup';
 import { DayPanel } from './DayPanel';
 import { ChatPanel, useChatFeed } from '@/components/chat/ChatPanel';
 import { DrawPool, useDrawPool } from './DrawPool';
@@ -243,16 +247,40 @@ function CharacterSelect({ value, onChange, characters, label, filter, allowEmpt
   );
 }
 
+type LunaticChoices = { seatId: string; minionSeatIds?: string[]; bluffOverrides?: Partial<Record<number, string>> };
+
 function SetupPanel({ view, act }: { view: StView; act: (fn: () => Promise<unknown>) => Promise<void> }) {
   const confirm = useConfirm();
   const { game, seats, characters } = view;
   const byId = useMemo(() => new Map(characters.map(c => [c.id, c])), [characters]);
   const [assign, setAssign] = useState<Record<string, string>>(() =>
     Object.fromEntries(seats.map(s => [s.id, s.currentCharacterId ?? ''])));
-  const [drunkShown, setDrunkShown] = useState(view.setup?.drunkShownCharacterId ?? '');
+  const [shownCharacter, setShownCharacter] = useState(view.setup?.drunkShownCharacterId ?? '');
   const [bluffs, setBluffs] = useState<string[]>(() => (view.setup?.bluffs ?? [null, null, null]).map(b => b ?? ''));
   const [redHerring, setRedHerring] = useState(view.setup?.redHerringSeatId ?? '');
-  const inPlay = new Set(Object.values(assign).filter(Boolean));
+  const [lunaticChoices, setLunaticChoices] = useState<LunaticChoices | null>(null);
+  const assignments = seats.map(s => ({ seatId: s.id, characterId: assign[s.id] ?? '' }));
+  const inPlay = new Set(assignments.map(a => a.characterId).filter(Boolean));
+  const shownAssignment = assignments.find(a => shownTeamOf(a.characterId));
+  const shownTeam = shownAssignment && shownTeamOf(shownAssignment.characterId);
+  const shownLabel = shownTeam && `Shown ${teamLabel[shownTeam]}`;
+  const lunaticSeatId = shownAssignment && shownTeam === 'demon' && game.playerCount >= TEAM_INFO_MIN_PLAYERS
+    && startInfoKindFor(shownAssignment.characterId) ? shownAssignment.seatId : undefined;
+  const choices = lunaticSeatId && lunaticChoices?.seatId === lunaticSeatId ? lunaticChoices : null;
+  const assignedTeams = assignments.flatMap(a => {
+    const team = byId.get(a.characterId)?.team;
+    return team ? [{ seatId: a.seatId, team }] : [];
+  });
+  const suggestedMinions = lunaticSeatId ? suggestLunaticMinions(assignedTeams, lunaticSeatId, `${game.id}:N1`) : [];
+  const editedMinions = choices?.minionSeatIds?.length === suggestedMinions.length ? choices.minionSeatIds : undefined;
+  const fakeMinions = editedMinions ?? suggestedMinions;
+  const bluffOverrides = choices?.bluffOverrides ?? {};
+  const explicitBluffs = new Set(Object.values(bluffOverrides));
+  // An override can claim a real bluff from another slot. Leave room there for an unused real bluff.
+  const bluffSlots = bluffs.map((id, i) => bluffOverrides[i] || (id && explicitBluffs.has(id) ? undefined : id));
+  const unusedBluffs = [...new Set(bluffs)].filter(id => id && !bluffSlots.includes(id));
+  const fakeBluffs = bluffSlots.map(id => id ?? unusedBluffs.shift() ?? '');
+  const hasEditedFakeInfo = editedMinions !== undefined || fakeBluffs.some((id, i) => id !== bluffs[i]);
   const change = (fn: () => void) => fn();
   // "Draw from the bag" deals from the characters the Storyteller ticked (all of them, at first).
   const pool = useDrawPool(characters);
@@ -260,11 +288,13 @@ function SetupPanel({ view, act }: { view: StView; act: (fn: () => Promise<unkno
   const short = poolShortfall(characters, game.playerCount, pool.ticked);
 
   async function draw() {
-    const r = await api<{ assignments: { seatId: string; characterId: string }[] }>(`/api/games/${game.id}/st/draw`, {
+    const r = await api<{ assignments: typeof assignments; drunkShownCharacterId: string | null }>(`/api/games/${game.id}/st/draw`, {
       method: 'POST',
       body: pool.narrowed ? { pool: pool.ticked } : undefined,
     });
     change(() => setAssign(Object.fromEntries(r.assignments.map(a => [a.seatId, a.characterId]))));
+    setShownCharacter(r.drunkShownCharacterId ?? '');
+    setLunaticChoices(null);
   }
 
   /**
@@ -276,8 +306,8 @@ function SetupPanel({ view, act }: { view: StView; act: (fn: () => Promise<unkno
       await api(`/api/games/${game.id}/st/setup`, {
         method: 'POST',
         body: {
-          assignments: seats.map(s => ({ seatId: s.id, characterId: assign[s.id] ?? '' })),
-          drunkShownCharacterId: inPlay.has('drunk') ? drunkShown || null : null,
+          assignments,
+          drunkShownCharacterId: shownTeam ? shownCharacter || null : null,
           bluffs: bluffs.filter(Boolean),
           redHerringSeatId: redHerring || null,
           // The ticked characters, as the draw used them; none while the whole script is ticked.
@@ -285,11 +315,14 @@ function SetupPanel({ view, act }: { view: StView; act: (fn: () => Promise<unkno
         },
       });
       if (!(await confirm('Start the game? Every phone will show "Tap to reveal" for its role.', 'Start'))) return;
-      await api(`/api/games/${game.id}/st/start`, { method: 'POST' });
+      const fakeDemonInfo: Record<string, InfoDraft> | undefined = lunaticSeatId && hasEditedFakeInfo
+        ? { [lunaticSeatId]: { type: 'demon_info', minionSeatIds: fakeMinions, bluffIds: fakeBluffs } }
+        : undefined;
+      await api(`/api/games/${game.id}/st/start`, { method: 'POST', body: fakeDemonInfo ? { fakeDemonInfo } : undefined });
     });
   }
 
-  const ftInPlay = inPlay.has('fortuneteller') || (inPlay.has('drunk') && drunkShown === 'fortuneteller');
+  const ftInPlay = inPlay.has('fortuneteller') || (shownTeam === 'townsfolk' && shownCharacter === 'fortuneteller');
   const counts = TEAMS.map(t => [t, [...inPlay].filter(id => byId.get(id)?.team === t).length] as const);
 
   return (
@@ -323,11 +356,11 @@ function SetupPanel({ view, act }: { view: StView; act: (fn: () => Promise<unkno
       </ul>
 
       <div className="mt-5 grid gap-4 sm:grid-cols-2">
-        {inPlay.has('drunk') && (
+        {shownTeam && shownLabel && (
           <div>
-            <p className="mb-1 font-display text-xs uppercase tracking-[0.2em] text-gold">The Drunk is shown</p>
-            <CharacterSelect label="Drunk's shown Townsfolk" characters={characters} value={drunkShown}
-              filter={c => c.team === 'townsfolk' && !inPlay.has(c.id)} onChange={id => change(() => setDrunkShown(id))} />
+            <p className="mb-1 font-display text-xs uppercase tracking-[0.2em] text-gold">{shownLabel}</p>
+            <CharacterSelect label={shownLabel} characters={characters} value={shownCharacter}
+              filter={c => canBeShown(shownTeam, c, inPlay)} onChange={setShownCharacter} />
           </div>
         )}
         {ftInPlay && (
@@ -339,7 +372,7 @@ function SetupPanel({ view, act }: { view: StView; act: (fn: () => Promise<unkno
             </Select>
           </div>
         )}
-        {game.playerCount >= 7 && (
+        {game.playerCount >= TEAM_INFO_MIN_PLAYERS && (
           <div className="sm:col-span-2">
             <p className="mb-1 font-display text-xs uppercase tracking-[0.2em] text-gold">Demon bluffs</p>
             <div className="grid grid-cols-3 gap-2">
@@ -350,6 +383,34 @@ function SetupPanel({ view, act }: { view: StView; act: (fn: () => Promise<unkno
               ))}
             </div>
           </div>
+        )}
+        {lunaticSeatId && (
+          <fieldset className="sm:col-span-2">
+            <legend className="mb-1 font-display text-xs uppercase tracking-[0.2em] text-gold">Lunatic&apos;s fake Demon info</legend>
+            {fakeMinions.length > 0 && (
+              <div className="mb-2 grid grid-cols-3 gap-2">
+                {fakeMinions.map((id, i) => (
+                  <Select key={i} aria-label={`Lunatic Minion ${i + 1}`} value={id}
+                    onChange={e => setLunaticChoices({ ...choices, seatId: lunaticSeatId,
+                      minionSeatIds: fakeMinions.map((x, j) => j === i ? e.target.value : x) })}>
+                    {seats.filter(s => s.id !== lunaticSeatId && (s.id === id || !fakeMinions.includes(s.id)))
+                      .map(s => <option key={s.id} value={s.id}>{s.seatNumber}. {s.displayName}</option>)}
+                  </Select>
+                ))}
+              </div>
+            )}
+            <div className="grid grid-cols-3 gap-2">
+              {fakeBluffs.map((id, i) => (
+                <CharacterSelect key={i} label={`Lunatic bluff ${i + 1}`} characters={characters} value={id}
+                  filter={c => c.defaultAlignment === 'good' && (c.id === id || !fakeBluffs.includes(c.id))}
+                  onChange={characterId => setLunaticChoices({ ...choices, seatId: lunaticSeatId,
+                    bluffOverrides: { ...bluffOverrides, [i]: characterId && characterId !== bluffs[i] ? characterId : undefined } })} />
+              ))}
+            </div>
+            {hasEditedFakeInfo && (
+              <Button className="mt-2" variant="ghost" block={false} onClick={() => setLunaticChoices(null)}>Use suggested info</Button>
+            )}
+          </fieldset>
         )}
       </div>
 

@@ -1,6 +1,6 @@
 import { charactersForScript } from '@/lib/characters';
-import { fittingShift, fittingShifters, isShifter, othersFit, poolFits, tickedByKind } from '@/lib/rules/pool';
-import { distributionFor, outsiderShiftsFor } from '@/lib/rules/setup';
+import { fittingOutsiderShifts, fittingShift, fittingShifters, isShifter, poolFits, tickedByKind } from '@/lib/rules/pool';
+import { canBeShown, distributionFor, shownTeamOf } from '@/lib/rules/setup';
 
 /** Small deterministic PRNG (mulberry32) for reproducible draws in tests. */
 export function seededRng(seed: number): () => number {
@@ -31,7 +31,7 @@ function pick<T>(items: readonly T[], rng: () => number): T {
 /**
  * "Draw from the bag": a random legal set of characters for the player count. The ST can override
  * any of it. With a `pool` (the characters the ST ticked), only those are drawn; a Minion that
- * changes the Outsider count (the Baron) is left out, or put in, when the pool only fits one way.
+ * changes the Outsider count is left out, or put in, when the pool only fits one way.
  * Throws when the pool can't fill the game (poolShortfall says why).
  */
 export function drawBag(scriptId: string, playerCount: number, rng: () => number, pool?: readonly string[]): string[] {
@@ -55,15 +55,19 @@ export function drawBag(scriptId: string, playerCount: number, rng: () => number
     if (!fits && without) minions = shuffle(others, rng).slice(0, base.minion);
     else if (!fits) minions = [pick(fittingShifters(characters, playerCount, ticked), rng), ...shuffle(others, rng).slice(0, base.minion - 1)];
   }
-  const counts = distributionFor(playerCount, { outsiderShift: pick(shiftsThatFit(minions, have, playerCount), rng) });
+  const shifts = fittingOutsiderShifts(have, playerCount, minions);
+  if (shifts.length === 0) throw new RangeError('The chosen characters cannot fill this game');
+  const counts = distributionFor(playerCount, { outsiderShift: pick(shifts, rng) });
   const outsiders = take('outsider', counts.outsider);
   const townsfolk = take('townsfolk', counts.townsfolk);
   return shuffle([...demons, ...minions, ...outsiders, ...townsfolk], rng);
 }
 
-/** The Outsider shifts these Minions can make that the ticked characters can fill (all of them, if none can). */
-function shiftsThatFit(minions: readonly string[], have: ReturnType<typeof tickedByKind>, playerCount: number): number[] {
-  const all = outsiderShiftsFor(minions);
-  const fit = all.filter(s => othersFit(have, distributionFor(playerCount, { outsiderShift: s })));
-  return fit.length > 0 ? fit : all;
+/** Draws the character a player believes they are, using all characters on the script as candidates. */
+export function drawShownCharacter(scriptId: string, bag: readonly string[], rng: () => number): string | null {
+  const team = bag.map(shownTeamOf).find(Boolean);
+  if (!team) return null;
+  const inPlay = new Set(bag);
+  const candidates = charactersForScript(scriptId).filter(c => canBeShown(team, c, inPlay));
+  return candidates.length > 0 ? pick(candidates, rng).id : null;
 }

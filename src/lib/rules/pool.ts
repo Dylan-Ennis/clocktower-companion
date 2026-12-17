@@ -1,4 +1,4 @@
-import { distributionFor, shiftsOf, type Distribution } from '@/lib/rules/setup';
+import { distributionFor, outsiderShiftsFor, shiftsOf, type Distribution } from '@/lib/rules/setup';
 
 /**
  * The Storyteller's pool for "Draw from the bag": the characters they ticked. It takes the script's
@@ -27,12 +27,17 @@ export function othersFit(have: Record<Kind, string[]>, need: Distribution): boo
     && have.outsider.length >= need.outsider && have.demon.length >= need.demon;
 }
 
+/** The legal shifts these characters can make that the ticked pool can fill. */
+export function fittingOutsiderShifts(have: Record<Kind, string[]>, playerCount: number, characterIds: readonly string[]): number[] {
+  return outsiderShiftsFor(characterIds, playerCount).filter(outsiderShift => othersFit(have, distributionFor(playerCount, { outsiderShift })));
+}
+
 /** The first of this shifter's Outsider shifts that the pool can fill, or null. */
 export function fittingShift(have: Record<Kind, string[]>, playerCount: number, shifterId: string): number | null {
   const base = distributionFor(playerCount);
   const others = have.minion.filter(m => !isShifter(m));
   if (base.minion < 1 || 1 + others.length < base.minion) return null;
-  return shiftsOf(shifterId).find(s => s !== 0 && othersFit(have, distributionFor(playerCount, { outsiderShift: s }))) ?? null;
+  return fittingOutsiderShifts(have, playerCount, [shifterId]).find(shift => shift !== 0) ?? null;
 }
 
 /** The ticked shifters a legal bag can be drawn with (each one in play, the other shifters left out). */
@@ -61,7 +66,16 @@ function needsWithShifter(characters: readonly PoolCharacter[], playerCount: num
   const shifters = have.minion.filter(isShifter);
   const forced = shifters.length > 0 && have.minion.length >= base.need.minion
     && have.minion.length - shifters.length < base.need.minion;
-  return forced ? counts(shifters[0], shiftsOf(shifters[0]).find(s => s !== 0)!) : base;
+  if (!forced) return base;
+
+  // Guide the Storyteller toward the legal counts that need the fewest additional ticks.
+  const missing = (outsiderShift: number) => {
+    const need = distributionFor(playerCount, { outsiderShift });
+    return Math.max(0, need.outsider - have.outsider.length) + Math.max(0, need.townsfolk - have.townsfolk.length);
+  };
+  const shifter = shifters[0];
+  const shift = outsiderShiftsFor([shifter], playerCount).filter(s => s !== 0).sort((a, b) => missing(a) - missing(b))[0];
+  return shift === undefined ? base : counts(shifter, shift);
 }
 
 /**
