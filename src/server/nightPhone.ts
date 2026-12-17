@@ -6,7 +6,7 @@ import { charactersForScript, getCharacter, type PromptTargets } from '@/lib/cha
 import { infoKindFor } from '@/lib/rules/info';
 import { mayChoose, type PlayerPrompt } from '@/lib/rules/prompts';
 import { loadSnapshot, lockNightGame, type Rings, type SnapshotSeat } from '@/server/nightLoad';
-import { answerRavenkeeper, answersOnTrigger } from '@/server/nightInfo';
+import { answerRavenkeeper, answersOnTrigger, choiceLine } from '@/server/nightInfo';
 import { isUuid } from '@/server/sql';
 
 /**
@@ -85,21 +85,35 @@ export async function writePrompt(tx: Db, p: {
 }
 
 /**
- * Lets tonight's prompts that wait for this seat through, with a line about what it chose. A prompt
- * already released stays as it is. Returns the doorbell channels of the phones that now have one.
+ * Brings tonight's unanswered prompts that wait for this seat up to date with whom it chose: lets
+ * those still hidden through (unless `release` is false), and says it above the question, in place
+ * of what stood there. An answered prompt keeps what its player read (`untoldChoices` tells them
+ * the rest at dawn). Returns the doorbell channels of the phones that have something new.
  */
 export async function releaseWaiting(
-  tx: Db, gameId: string, phase: string, waitsFor: { seatId: string; characterId: string }, did: string, actor: EventActor,
+  tx: Db, gameId: string, phase: string, waitsFor: SnapshotSeat, snapshot: SnapshotSeat[], actor: EventActor, release = true,
 ): Promise<string[]> {
-  const line = `The ${getCharacter(waitsFor.characterId).name} ${did}`;
-  const { rows } = await tx.query<{ seat_id: string; channel_key: string }>(
-    `update night_prompts np set released_at = now(), header = concat_ws(' · ', np.header, $4::text)
-     from seats s
-     where s.id = np.seat_id and np.game_id = $1 and np.phase = $2 and np.waits_for_seat_id = $3 and np.released_at is null and np.closed_at is null
-     returning np.seat_id, s.channel_key`,
-    [gameId, phase, waitsFor.seatId, line]);
-  for (const r of rows) await logEvent(tx, { gameId, phase, actor, type: 'prompt_released', payload: { seatId: r.seat_id, waitedForSeatId: waitsFor.seatId } });
-  return rows.map(r => r.channel_key);
+  const { rows } = await tx.query<{ id: string; seat_id: string; header: string | null; released: boolean; channel_key: string }>(
+    `select np.id, np.seat_id, np.header, np.released_at is not null as released, s.channel_key
+     from night_prompts np join seats s on s.id = np.seat_id
+     where np.game_id = $1 and np.phase = $2 and np.waits_for_seat_id = $3 and np.submitted_at is null and np.closed_at is null
+       and ($4::boolean or np.released_at is not null)`, [gameId, phase, waitsFor.seatId, release]);
+  if (!rows.length) return [];
+  const { rows: [chose] } = await tx.query<{ targets: (string | null)[] }>(
+    'select array[target_1_id, target_2_id, target_3_id] as targets from night_actions where game_id = $1 and phase = $2 and player_id = $3',
+    [gameId, phase, waitsFor.playerId]);
+  const line = choiceLine(waitsFor.characterId, snapshot, chose ? chose.targets.flatMap(t => snapshot.find(s => s.playerId === t)?.seatId ?? []) : null);
+  const rings: string[] = [];
+  for (const p of rows) {
+    // Until it is released the header is the question's own; after that, this line is its last part.
+    const own = p.released ? p.header!.slice(0, Math.max(0, p.header!.indexOf(` · The ${getCharacter(waitsFor.characterId).name} `))) : p.header;
+    const header = own ? `${own} · ${line}` : line;
+    if (p.released && header === p.header) continue;
+    await tx.query('update night_prompts set header = $2, released_at = coalesce(released_at, now()) where id = $1', [p.id, header]);
+    if (!p.released) await logEvent(tx, { gameId, phase, actor, type: 'prompt_released', payload: { seatId: p.seat_id, waitedForSeatId: waitsFor.seatId } });
+    rings.push(p.channel_key);
+  }
+  return rings;
 }
 
 /** Does this seat have a prompt waiting? (For the phone's screen choice.) */
@@ -197,9 +211,8 @@ export async function submitPrompt(db: Db, seat: SeatRow, input: { promptId: str
       payload: { promptId: p.id, kind: p.kind, targetSeatIds: targets, ...(characterId === null ? {} : { characterId }) },
     });
     const me = snapshot.find(s => s.seatId === seat.id);
-    const named = targets.map(t => snapshot.find(s => s.seatId === t)!.displayName).join(', ');
     const released = me && p.kind === 'dusk'
-      ? await releaseWaiting(tx, seat.gameId, p.phase, me, `chose ${named || 'nobody'}`, `seat:${seat.id}`) : [];
+      ? await releaseWaiting(tx, seat.gameId, p.phase, me, snapshot, `seat:${seat.id}`) : [];
     return { ring: [game.st_channel_key, ...released] };
   });
 }

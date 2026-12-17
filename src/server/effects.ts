@@ -60,7 +60,9 @@ export async function writeEffect(tx: Db, e: {
 
 /**
  * Where in its phase a row was made: the night order of the character whose step wrote it. A row
- * with no step (made by hand, or by the code before steps) comes before that phase's steps.
+ * with no step (made by hand, or by the code before steps) comes before that phase's steps. It goes
+ * by the character the player acted as, so a Lunatic's rows sort at the shown Demon's place and not
+ * at their own (`nightOrderFor`).
  */
 export function stepOrder(phase: string, actingCharacterId: string | null): number {
   if (actingCharacterId === null) return -1;

@@ -9,7 +9,7 @@ import { duskPromptFor, type PromptHistory } from '@/lib/rules/prompts';
 import { appearsDeadSql, loadCarriedEffects, writeEffect } from '@/server/effects';
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
-import { autoSendInfoAtDawn, dropInfoForTheDeadAtDawn, recheckInfoAtDawn } from '@/server/nightInfo';
+import { autoSendInfoAtDawn, dropInfoForTheDeadAtDawn, recheckInfoAtDawn, tellChoicesAtDawn } from '@/server/nightInfo';
 import { loadNight, loadSnapshot, loadWakeFacts, lockNightGame, nightNumber, requireNight, type NightGame, type Rings } from '@/server/nightLoad';
 import { HIDDEN_PROMPT, writePrompt } from '@/server/nightPhone';
 import { genericStep, hasOutOfDateStep } from '@/server/steps';
@@ -125,7 +125,8 @@ export async function openNight(db: Db, gameId: string): Promise<Rings> {
 
 /**
  * The dawn release: every seat gets its card at the same moment. A Minion who became the Imp
- * tonight learns it, and so does a player whose side an ability changed (the Goon), dead or alive; sent info is released; everyone else gets "Nothing new for you tonight".
+ * tonight learns it, and so does a player whose side an ability changed (the Goon), dead or alive;
+ * sent info is released; everyone else gets "Nothing new for you tonight".
  */
 async function releaseDawnCards(tx: Db, gameId: string, phase: string): Promise<void> {
   // Written as a sentence so it looks like every other dawn card (a role token would stand out).
@@ -220,6 +221,7 @@ export async function dawn(db: Db, gameId: string): Promise<Rings> {
     );
     await dropInfoForTheDeadAtDawn(tx, gameId, phase, snapshot);
     await autoSendInfoAtDawn(tx, gameId, phase, snapshot);
+    await tellChoicesAtDawn(tx, gameId, phase, night, snapshot);
     await recheckInfoAtDawn(tx, gameId, phase);
     await releaseDawnCards(tx, gameId, phase);
     await startPhase(tx, gameId, phase, `D${nightNumber(phase)}`);

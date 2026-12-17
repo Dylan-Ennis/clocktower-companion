@@ -172,6 +172,7 @@ function CharacterRow({ row, nameOf, charName, teamOf, post, act, view }: {
       {view.seats.filter(s => s.id === row.seatId).map(s => <OwnDeathButton key={s.id} seat={s} view={view} act={act} post={post} />)}
 
       {row.kill && <KillBox row={row} nameOf={nameOf} view={view} act={act} post={post} />}
+      {row.toldAtDawn.map(id => <p key={id} className="mt-2 text-sm text-mist">{nameOf(id)} learns this choice at dawn.</p>)}
       {row.step && <StepBox row={row} actor={charName(row.actingAs)} names={{ nameOf, charName, night: (view.night as NightView).phase }} act={act} post={post} />}
       {/* Their phone still let them choose, so nothing gave the death away; they just learn nothing. */}
       {row.diedTonight && !row.kill && !row.raven && (

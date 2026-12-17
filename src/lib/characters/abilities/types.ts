@@ -74,15 +74,16 @@ export type StepChoice =
   /** Who dies, or nobody: one of these, with what that death leaves. The suggestion itself kills nobody: the Storyteller picks (the Gossip). */
   | { kind: 'pick_victim'; victims: { death: PlannedDeath; effects: ActiveEffect[] }[] };
 
-/**
- * A step's result as the Storyteller sees and confirms it: what happens to whom. Where each part
- * comes from stays on the server, in the `Resolution`.
- */
+/** Someone becomes another character, or changes sides. */
 export interface RoleChange {
   seatId: string; toCharacterId: string; toAlignment: Alignment;
   /** They stay who they are and only change sides (the Goon). */
   alignmentOnly?: true;
 }
+/**
+ * A step's result as the Storyteller sees and confirms it: what happens to whom. Where each part
+ * comes from stays on the server, in the `Resolution`.
+ */
 export interface StepResult {
   outcome: string;
   deaths: { seatId: string; cause: DeathCause; unstoppable?: boolean }[];
@@ -185,8 +186,8 @@ export interface CharacterModule {
   registersAs?: { teams: Team[]; alignment?: Alignment }; // Spy, Recluse
   /**
    * The real Demon knows whom this player chooses (the Lunatic): its prompt stays hidden until they
-   * have, then says so. On a night it is asked nothing, it learns the choice at dawn (`genericStep`),
-   * in the words of this module's `stepInfoText`.
+   * have, then says so. A Demon who has not read the choice there as it is in the end learns it at
+   * dawn (`untoldChoices`).
    */
   demonWaitsForMe?: true;
   /** The phone's question tonight: `base` (from the character's data) as it is or changed, or null for the decoy. */
@@ -207,7 +208,7 @@ export interface CharacterModule {
   effectTraits?: Partial<Record<EffectKind, { needsLiveSource?: boolean; needsHealthySource?: boolean; untilNextStep?: true }>>;
   /** The suggested result of this character's night step, which the Storyteller confirms. `state` is the night just before it. */
   resolve?(action: ActionInput, state: NightState): Resolution;
-  /** The sentence someone else reads when the step of a player who really is this character sends them info (default: the plain one for that kind of info). */
+  /** The sentence someone else reads when this character's step sends them info (default: the plain one for that kind of info). */
   stepInfoText?(draft: InfoDraft, ctx: InfoContext): string;
   /** This character acts because they died (the Moonchild). Everyone else who is dead when their step comes does nothing. */
   actsWhenDead?: true;

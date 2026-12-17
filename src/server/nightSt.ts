@@ -14,7 +14,7 @@ import {
   loadFacts, loadNight, loadSnapshot, lockNightGame, nightNumber, requireNight, usesKillBox, type LoadedAction, type Rings, type SnapshotSeat,
 } from '@/server/nightLoad';
 import { releaseWaiting, writePrompt } from '@/server/nightPhone';
-import { answersOnTrigger, loadInfoGrimoire, sentInfoFor, type SentInfo } from '@/server/nightInfo';
+import { answersOnTrigger, loadInfoGrimoire, sentInfoFor, untoldChoices, type SentInfo } from '@/server/nightInfo';
 import { isUuid } from '@/server/sql';
 import { applyResolution, genericStep, stepResults, undoStep } from '@/server/steps';
 
@@ -63,6 +63,8 @@ export interface NightRowCharacter {
   /** Info the ST sends this seat tonight (not the Ravenkeeper: see raven). None for a player who died tonight. */
   info: InfoPanel | null;
   raven: RavenPanel | null;
+  /** The Demon who, as things stand, learns at dawn whom this player chose (the Lunatic): it has not read it in its question. */
+  toldAtDawn: string[];
 }
 export interface InfoPanel {
   kind: InfoKind; suggestion: InfoDraft | null; sent: SentInfo | null; registrationPossible: boolean;
@@ -189,6 +191,7 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
     return { kind, suggestion: null, sent: told[told.length - 1] ?? null, registrationPossible: false, note: null };
   };
 
+  const untold = await untoldChoices(db, gameId, phase, tonight, snapshot);
   const rows: NightRow[] = await Promise.all(tonight.checklist.map(async (step): Promise<NightRow> => {
     if (step.kind !== 'character') {
       return { kind: 'special', step: step.kind, sent: teamSent.some(i => i.infoType === step.kind) };
@@ -233,6 +236,7 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
         survivors: generic.suggestion.survivors ?? [],
       },
       trigger,
+      toldAtDawn: untold.filter(u => u.bySeatId === step.seatId).map(u => u.toSeatId),
       diedTonight: diedTonight.has(step.seatId),
       // The dead learn nothing: no box to fill in (dawn drops any answer saved before they died).
       // Nothing for a character with no info tonight (the Godfather after the first night).
@@ -300,9 +304,12 @@ export async function reopenPrompt(db: Db, gameId: string, seatId: string, kind:
   return db.transaction(async tx => {
     const game = await lockNightGame(tx, gameId);
     const phase = requireNight(game);
-    const seat = seatIn(await loadSnapshot(tx, gameId, phase), seatId);
-    const { rows: [p] } = await tx.query<{ id: string; record_as: string; acting_character_id: string; submitted_at: string | null; closed_at: string | null }>(
-      `select id, record_as, acting_character_id, submitted_at, closed_at from night_prompts
+    const snapshot = await loadSnapshot(tx, gameId, phase);
+    const seat = seatIn(snapshot, seatId);
+    const { rows: [p] } = await tx.query<{
+      id: string; record_as: string; acting_character_id: string; submitted_at: string | null; closed_at: string | null; waits_for_seat_id: string | null;
+    }>(
+      `select id, record_as, acting_character_id, submitted_at, closed_at, waits_for_seat_id from night_prompts
        where game_id = $1 and phase = $2 and seat_id = $3 and kind = $4`,
       [gameId, phase, seatId, kind],
     );
@@ -332,15 +339,18 @@ export async function reopenPrompt(db: Db, gameId: string, seatId: string, kind:
       await tx.query('delete from suspicion_picks where game_id = $1 and phase = $2 and player_id = $3', [gameId, phase, seat.playerId]);
     }
     await tx.query('update night_prompts set submitted_at = null where id = $1', [p.id]);
+    // The Demon's open question says whom the Lunatic chose: it follows when either chooses again.
+    const refreshed = kind === 'dusk'
+      ? await releaseWaiting(tx, gameId, phase, p.waits_for_seat_id ? seatIn(snapshot, p.waits_for_seat_id) : seat, snapshot, 'st', false) : [];
     await logEvent(tx, { gameId, phase, actor: 'st', type: 'prompt_reopened', payload: { seatId, kind } });
-    return { ring: [seat.channelKey, game.st_channel_key] };
+    return { ring: [...new Set([seat.channelKey, game.st_channel_key, ...refreshed])] };
   });
 }
 
 /**
  * The ST stops waiting for a player who won't choose in time (the Lunatic). `seatId` is a player
  * whose prompt waits for them (the Demon); every prompt that waits for the same player is let
- * through with it. Prompts already let through stay as they are.
+ * through with it.
  */
 export async function releasePrompt(db: Db, gameId: string, seatId: string): Promise<Rings> {
   return db.transaction(async tx => {
@@ -350,7 +360,7 @@ export async function releasePrompt(db: Db, gameId: string, seatId: string): Pro
     seatIn(snapshot, seatId);
     const waiting = (await promptStates(tx, gameId, phase)).find(p => p.seat_id === seatId && p.waits_for_seat_id !== null);
     if (!waiting) throw new AppError('INVALID_STATE', 'This prompt is not waiting for anyone');
-    const released = await releaseWaiting(tx, gameId, phase, seatIn(snapshot, waiting.waits_for_seat_id!), 'has not chosen', 'st');
+    const released = await releaseWaiting(tx, gameId, phase, seatIn(snapshot, waiting.waits_for_seat_id!), snapshot, 'st');
     return { ring: released.length ? [...released, game.st_channel_key] : [] };
   });
 }

@@ -14,7 +14,7 @@ const result = (more: Partial<Step['prefill']> = {}): Step['prefill'] => ({ outc
 const step = (more: Partial<Step> = {}): Step => ({ prefill: result(), choices: [], confirmed: null, outOfDate: false, survivors: [], ...more });
 const row = (more: Partial<NightRowCharacter> = {}): NightRowCharacter => ({
   kind: 'character', seatId: 's4', characterId: 'po', actingAs: 'po', isDrunk: false, hints: [], poisonedBy: null, poisonOverride: null, worked: true,
-  realPrompt: true, submission: { targetSeatIds: ['s1', 's2', 's3'], at: '' }, kill: null, step: null, trigger: null, diedTonight: false, info: null, raven: null, ...more,
+  realPrompt: true, submission: { targetSeatIds: ['s1', 's2', 's3'], at: '' }, kill: null, step: null, trigger: null, diedTonight: false, info: null, raven: null, toldAtDawn: [], ...more,
 });
 const nightOf = (...rows: NightRowCharacter[]): NightView => ({
   phase: 'N3', isNight: true, promptsOpen: true, canDusk: false, canDawn: true, progress: { submitted: 4, total: 4, waitingOnSeatIds: [] }, held: [], rows,
@@ -71,6 +71,14 @@ describe('a step box for several kills', () => {
     expect(out).toContain('Ann, the Goon, is now evil. They learn it at dawn.');
     expect(out).toMatch(/Di is drunk[^.]* until dusk\./);
     expect(out).not.toContain('becomes the Goon');
+  });
+
+  it('says what someone learns at dawn from the step, and who learns whom the Lunatic chose', () => {
+    const tells = (draft: Step['prefill']['infoFor'][number]['draft']) => html(row({ step: step({ prefill: result({ outcome: 'recorded', infoFor: [{ seatId: 's2', draft }] }) }) }));
+    expect(tells({ type: 'players', playerSeatIds: ['s1'], characterId: 'fool' })).toContain('Bo learns at dawn that Ann is the Fool.');
+    expect(tells({ type: 'players', playerSeatIds: ['s1', 's3'] })).toContain('Bo learns these names at dawn: Ann and Cy.');
+    expect(html(row({ toldAtDawn: ['s2'] }))).toContain('Bo learns this choice at dawn.');
+    expect(html(row())).not.toContain('at dawn');
   });
 
   it('a choice still open is said to be, next to a step that does not wait for it', () => {

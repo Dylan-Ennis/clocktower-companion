@@ -567,7 +567,11 @@ export async function markDeath(
   });
 }
 
-/** Refuses a death by a player's own ability (the Tinker's) unless it is theirs, works now, and nothing stops it. */
+/**
+ * Refuses a death by a player's own ability (the Tinker's) unless it is theirs, works now, and nothing stops it.
+ * At night "now" is the night with every step confirmed so far, to its end. The death is not a step,
+ * so a protection confirmed after it does not mark it out of date: the Storyteller undoes it.
+ */
 function requireOwnDeath(seat: DaySeatRow, abilityOfSeatId: string, state: NightState): void {
   if (abilityOfSeatId !== seat.seatId || !moduleFor(seat.characterId).diesAnytime) throw new AppError('BAD_REQUEST', 'Their ability cannot kill them');
   if (!isHealthy(seat, state.effects)) throw new AppError('INVALID_STATE', 'They are poisoned or drunk, so their ability does nothing');

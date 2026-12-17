@@ -42,6 +42,8 @@ export function PlayerPhone() {
   const [view, setView] = useState<PhoneView | null>(null);
   const [card, setCard] = useState<RevealCard | InfoCardData | null>(null);
   const [prompt, setPrompt] = useState<PromptView | null>(null);
+  const promptOpen = useRef(false);
+  useEffect(() => { promptOpen.current = prompt !== null; }, [prompt]);
   const [notSeated, setNotSeated] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -88,6 +90,11 @@ export function PlayerPhone() {
       else if (v.screen === 'reveal_ready') {
         const still = await api<{ prompt: PromptView | null }>(`/api/games/${gameId}/prompt`).catch(() => null);
         if (mine === latest.current && still && !still.prompt) setPrompt(null);
+      }
+      // What stands above an open question can change (whom the Lunatic chose).
+      else if (v.screen === 'prompt_ready' && promptOpen.current) {
+        const now = await api<{ prompt: PromptView | null }>(`/api/games/${gameId}/prompt`).catch(() => null);
+        if (mine === latest.current && now?.prompt) setPrompt(p => (p && p.promptId === now.prompt!.promptId && p.header !== now.prompt!.header ? now.prompt : p));
       }
       setError('');
     } catch (err) {

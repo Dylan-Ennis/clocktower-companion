@@ -208,11 +208,7 @@ function listsIn(draft: InfoDraft, snapshot: Pick<SnapshotSeat, 'seatId' | 'play
 }
 
 
-/**
- * Info a confirmed step sends other players, held until dawn. `sourceCharacterId` is the step's
- * character. Who the info comes from is who the player really is, if they only believe they are
- * that one (the Lunatic).
- */
+/** Info a confirmed step sends other players, held until dawn. `sourceCharacterId` is the step's character. */
 export async function writeStepInfo(
   tx: Db, step: { gameId: string; phase: string; stepActionId: string; sourceCharacterId: string }, infoFor: { seatId: string; draft: InfoDraft }[],
 ): Promise<void> {
@@ -220,18 +216,69 @@ export async function writeStepInfo(
   const { gameId, phase, stepActionId, sourceCharacterId } = step;
   const snapshot = await loadSnapshot(tx, gameId, phase);
   const contextFor = await loadInfoGrimoire(tx, gameId, phase);
-  const { rows: [by] } = await tx.query<{ player_id: string }>('select player_id from night_actions where id = $1', [stepActionId]);
-  const real = snapshot.find(s => s.playerId === by?.player_id)?.characterId;
-  const teller = real && moduleOrNull(real)?.showsAs ? real : sourceCharacterId;
   for (const { seatId, draft } of infoFor) {
     const receiver = snapshot.find(s => s.seatId === seatId);
     if (!receiver) throw new AppError('NOT_FOUND', 'Seat not found');
     const ctx = contextFor(seatId);
     await writeInfo(tx, {
       gameId, phase, playerId: receiver.playerId, infoType: draft.type,
-      text: moduleOrNull(teller)?.stepInfoText?.(draft, ctx) ?? renderInfo(teller, draft, ctx),
-      truth: checkInfo(teller, draft, ctx).truth, note: null, ...shownIn(draft, snapshot), release: false, stepActionId,
+      text: moduleOrNull(sourceCharacterId)?.stepInfoText?.(draft, ctx) ?? renderInfo(sourceCharacterId, draft, ctx),
+      truth: checkInfo(sourceCharacterId, draft, ctx).truth, note: null, ...shownIn(draft, snapshot), release: false, stepActionId,
     });
+  }
+}
+
+/** What the question of a Demon who waits for this player says above it: whom they chose (null: they have not). */
+export function choiceLine(characterId: string, snapshot: Pick<SnapshotSeat, 'seatId' | 'displayName'>[], targetSeatIds: string[] | null): string {
+  const names = (targetSeatIds ?? []).map(id => snapshot.find(s => s.seatId === id)?.displayName ?? '?').join(', ');
+  return `The ${getCharacter(characterId).name} ${targetSeatIds === null ? 'has not chosen' : `chose ${names || 'nobody'}`}`;
+}
+
+export interface UntoldChoice {
+  /** Who chose (the Lunatic), in which night action, and whom. */
+  bySeatId: string; stepActionId: string; targetSeatIds: string[];
+  /** The Demon who does not know it yet, and whether the question it got named an earlier choice. */
+  toSeatId: string; again: boolean;
+}
+
+/**
+ * Choices the Demon is to know of (`demonWaitsForMe`: the Lunatic's) and has not read as they now
+ * are: it was asked nothing tonight, or the question it answered still says something else. It
+ * learns them at dawn. Being exorcised or drunk is no bar: this is not its own ability. Nothing is
+ * told by a player, or to a Demon, dead by that player's place in the night.
+ */
+export async function untoldChoices(tx: Db, gameId: string, phase: string, night: LoadedNight, snapshot: SnapshotSeat[]): Promise<UntoldChoice[]> {
+  const realOf = (seatId: string) => snapshot.find(s => s.seatId === seatId)?.characterId;
+  const steps = [...night.steps.entries()].filter(([, s]) => s.action && moduleOrNull(realOf(s.seatId) ?? '')?.demonWaitsForMe);
+  if (!steps.length) return [];
+  const { rows: prompts } = await tx.query<{ seat_id: string; header: string | null }>(
+    `select seat_id, header from night_prompts where game_id = $1 and phase = $2 and kind = 'dusk'`, [gameId, phase]);
+  return steps.flatMap(([index, { seatId, action }]) => {
+    const { seats } = buildNightState(night, index);
+    if (!seats.find(s => s.seatId === seatId)?.alive) return [];
+    const character = realOf(seatId)!;
+    const line = choiceLine(character, snapshot, action!.targetSeatIds);
+    return seats.filter(s => s.alive && getCharacter(s.characterId).team === 'demon').flatMap(demon => {
+      const header = prompts.find(p => p.seat_id === demon.seatId)?.header ?? '';
+      if (header === line || header.endsWith(` · ${line}`)) return [];
+      const again = header.includes(`The ${getCharacter(character).name} chose `);
+      return [{ bySeatId: seatId, stepActionId: action!.id, targetSeatIds: action!.targetSeatIds, toSeatId: demon.seatId, again }];
+    });
+  });
+}
+
+/** At dawn: tells the Demon the choices it has not read. They are the player's own, so no step need be confirmed for it. */
+export async function tellChoicesAtDawn(tx: Db, gameId: string, phase: string, night: LoadedNight, snapshot: SnapshotSeat[]): Promise<void> {
+  for (const c of await untoldChoices(tx, gameId, phase, night, snapshot)) {
+    const draft: InfoDraft = { type: 'players', playerSeatIds: c.targetSeatIds };
+    const names = c.targetSeatIds.map(id => snapshot.find(s => s.seatId === id)!.displayName).join(', ') || 'nobody';
+    const who = getCharacter(snapshot.find(s => s.seatId === c.bySeatId)!.characterId).name;
+    await writeInfo(tx, {
+      gameId, phase, playerId: snapshot.find(s => s.seatId === c.toSeatId)!.playerId, infoType: 'players',
+      text: c.again ? `The ${who} chose again tonight: ${names}. This replaces the choice you saw before.` : `The ${who} chose ${names} tonight.`,
+      truth: 'n_a', note: null, ...shownIn(draft, snapshot), release: false, stepActionId: c.stepActionId,
+    });
+    await logEvent(tx, { gameId, phase, actor: 'system', type: 'info_sent', payload: { seatId: c.toSeatId, draft, auto: true } });
   }
 }
 

@@ -310,6 +310,58 @@ describe('the Gossip', () => {
   });
 });
 
+describe('a Gossip’s victim who was saved or only seemed to die, when that is taken back (the death is then no longer what it was)', () => {
+  const ZOMBUUL = CAST.map(c => (c === 'shabaloth' ? 'zombuul' : c));
+  const gossipKills = async (who: string) => {
+    const v = (await step('gossip'))!.choices.flatMap(c => (c.kind === 'pick_victim' ? c.victims : [])).find(x => x.death.seatId === id(who))!;
+    await confirm('gossip', { deaths: dying(who), effects: v.effects.map(({ seatId, effect, endsPhase }) => ({ seatId, effect, endsPhase: endsPhase ?? null })) });
+  };
+  const stale = async () => {
+    expect((await step('gossip'))!.outOfDate).toBe(true);
+    expect((await errOf(dawn(db, g.gameId)))?.code).toBe('INVALID_STATE');
+  };
+
+  it('a Zombuul whose own step faked its death', async () => {
+    await dayOne(ZOMBUUL);
+    await dayAbility('gossip', 'gossip_true');
+    await night();
+    await choose('zombuul', 'zombuul');
+    await gossipKills('zombuul');
+    expect(await alive('zombuul')).toBe(false);
+    expect((await step('gossip'))!.outOfDate).toBe(false);
+    await undo('zombuul');
+    await stale();
+    await gossipKills('zombuul'); // Now its first death, so it only seems to die.
+    expect([await alive('zombuul'), (await step('gossip'))!.outOfDate]).toEqual([true, false]);
+    // Its own step comes first, so it cannot fake a death on top of the Gossip's.
+    expect((await errOf(confirm('zombuul')))?.message).toContain('Undo the Gossip’s step first');
+  });
+
+  it('a Zombuul whose death the Godfather’s kill faked', async () => {
+    await dayOne(ZOMBUUL);
+    await mark('moonchild');
+    await dayAbility('gossip', 'gossip_true');
+    await night();
+    await choose('godfather', 'zombuul');
+    await gossipKills('zombuul');
+    expect(await alive('zombuul')).toBe(false);
+    await undo('godfather');
+    await stale();
+  });
+
+  it('a Fool whose one escape the Demon had used up', async () => {
+    await dayOne(CAST.map(c => (c === 'sailor' ? 'fool' : c)));
+    await dayAbility('gossip', 'gossip_true');
+    await night();
+    await choose('shabaloth', 'fool', 'assassin');
+    await gossipKills('fool');
+    expect(await alive('fool')).toBe(false);
+    expect((await step('gossip'))!.outOfDate).toBe(false);
+    await undo('shabaloth');
+    await stale();
+  });
+});
+
 it('the steps the Storyteller runs alone are no waking: the Chambermaid counts neither the Gossip nor the Grandmother', async () => {
   await dayOne();
   await dayAbility('gossip', 'gossip_true');
@@ -501,8 +553,7 @@ describe('the Lunatic', () => {
   const withDemon = (demon: string) =>
     ['sailor', 'courtier', 'gambler', 'exorcist', 'pacifist', 'chambermaid', 'professor', 'goon', 'lunatic', 'devilsadvocate', 'assassin', demon];
   const name = (who: string) => g.seatOf(who).displayName;
-  const told = async () => (await step('lunatic'))!.prefill.infoFor;
-  const choice = (...who: string[]) => ({ type: 'players', playerSeatIds: who.map(id) });
+  const told = async () => (await row('lunatic'))!.toldAtDawn;
   const order = async () => (await nightView(db, g.gameId)).rows.flatMap(r => (r.kind === 'character' ? [r.seatId] : []));
   const savedAction = async () => (await db.query(
     'select was_drunk, was_poisoned, ability_worked, outcome::text as outcome from night_actions where game_id = $1 and player_id = $2 order by phase desc limit 1',
@@ -544,8 +595,8 @@ describe('the Lunatic', () => {
     await night();
     await choose('exorcist', 'zombuul'); // An exorcised one learns it all the same.
     await pick('lunatic', 'professor');
-    expect(await told()).toEqual([{ seatId: id('zombuul'), draft: choice('professor') }]);
-    await confirm('lunatic');
+    expect(await told()).toEqual([id('zombuul')]);
+    expect((await step('lunatic'))!.confirmed).toBeNull(); // Their own choice: the Demon is told, confirmed or not.
     await dawn(db, g.gameId);
     const card = (...lines: string[]) => ({ kind: 'info', text: lines.join('\n\n') });
     expect(await revealNext(db, g.seatOf('zombuul'))).toEqual(
@@ -581,6 +632,8 @@ describe('the Lunatic', () => {
     await night();
     await pick('lunatic', 'sailor', 'professor');
     expect(await told()).toEqual([]);
+    await dawn(db, g.gameId);
+    expect(await revealNext(db, g.seatOf('po'))).toMatchObject({ kind: 'nothing' });
   });
 
   it('the first to choose the Goon is drunk like anyone, and the Goon is on their side, good', async () => {

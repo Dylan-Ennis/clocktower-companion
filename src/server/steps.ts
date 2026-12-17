@@ -275,9 +275,15 @@ function suggestionKey(s: Resolution): string {
   return prefillKey(toStepResult(s)) + (s.choices.some(c => c.kind === 'pick_victim') ? ' pick_victim' : '');
 }
 
-/** Whether the player picked to die in a confirmed step is no longer one who could be. */
-function victimGone(suggestion: Resolution, confirmed: Resolution): boolean {
-  return suggestion.choices.some(c => c.kind === 'pick_victim' && confirmed.deaths.some(d => !c.victims.some(v => v.death.seatId === d.seatId)));
+/**
+ * Whether the player picked to die in a confirmed step is no longer one who could be, or their
+ * death would now leave something else: a Zombuul dead for good once its first death, only a
+ * seeming one, is taken back.
+ */
+function victimChanged(suggestion: Resolution, confirmed: Resolution): boolean {
+  if (!confirmed.deaths.length || !suggestion.choices.some(c => c.kind === 'pick_victim')) return false;
+  const was = toStepResult(confirmed);
+  return !allowedResults(suggestion, was).some(r => prefillKey(toStepResult(r)) === prefillKey(was));
 }
 
 export interface GenericStep {
@@ -325,19 +331,6 @@ function turnedSuggestion(action: ActionInput, state: NightState, turn: Turn, re
 }
 
 /**
- * What a living Demon who is asked nothing tonight learns at dawn: whom the player it knows of chose
- * (the Lunatic, `demonWaitsForMe`). When it is asked something, the question says so instead.
- * Being exorcised or drunk is no bar: this is not its own ability.
- */
-function toldToDemon(night: LoadedNight, action: ActionInput, state: NightState): Resolution['infoFor'] {
-  const me = state.seats.find(s => s.seatId === action.seatId);
-  if (!me?.alive || !moduleOrNull(me.characterId)?.demonWaitsForMe) return [];
-  const asked = (seatId: string) => night.steps.some(s => s.seatId === seatId && (s.waiting || s.action));
-  return state.seats.filter(s => s.alive && getCharacter(s.characterId).team === 'demon' && !asked(s.seatId))
-    .map(s => ({ seatId: s.seatId, draft: { type: 'players', playerSeatIds: action.targetSeatIds } }));
-}
-
-/**
  * The generic step at this point of the night, or null: a character without one, the kill box, a
  * player who is still choosing, or one who acts by choosing but was asked nothing tonight (their
  * once-per-game ability is spent). While they are still choosing, a character whose module says
@@ -355,16 +348,15 @@ export function genericStep(night: LoadedNight, index: number): GenericStep | nu
   if (!resolve && !turn && !confirmed) return null;
   if (waiting ? !acting.actsUnanswered : !action && choosesByPrompt(getCharacter(actingAs))) return null;
   const state = buildNightState(night, index);
-  const made = turn && action ? turnedSuggestion(action, state, turn, resolve)
+  const suggestion = turn && action ? turnedSuggestion(action, state, turn, resolve)
     : suggestionFor(action ?? { seatId, actingAs, targetSeatIds: [] }, state, resolve ?? (() => resolution('recorded')));
-  const suggestion = action ? { ...made, infoFor: [...made.infoFor, ...toldToDemon(night, action, state)] } : made;
   const prefill = toStepResult(suggestion);
   if (waiting && !confirmed && !prefill.blockedBy && !prefill.deaths.length && !prefill.effects.length && !prefill.revivals.length) return null;
   if (!action && suggestion.outcome === 'no_action') return null;
   const key = action?.prefillKey ?? null;
   return {
     step, suggestion, prefill, confirmed: confirmed && toStepResult(confirmed),
-    outOfDate: confirmed !== null && key !== null && (key !== suggestionKey(suggestion) || victimGone(suggestion, confirmed)),
+    outOfDate: confirmed !== null && key !== null && (key !== suggestionKey(suggestion) || victimChanged(suggestion, confirmed)),
     turned: turn !== null && !suggestion.abilityWorked,
   };
 }
@@ -419,12 +411,17 @@ export async function confirmStep(db: Db, gameId: string, input: { seatId: strin
     const { rows: dead } = await tx.query(
       'select 1 from seats where game_id = $1 and id = any($2::uuid[]) and not is_alive limit 1', [gameId, chosen.deaths.map(d => d.seatId)]);
     if (dead.length) throw new AppError('BAD_REQUEST', 'That player is already marked dead. Undo that death first, then confirm this step.');
-    // Nor does anyone only seem to die twice (a Zombuul marked by hand, then by its own step, which comes before the mark).
-    const { rows: seemed } = await tx.query(
-      `select 1 from status_effects e join seats s on s.game_id = e.game_id and s.player_id = e.player_id
+    // Nor does anyone only seem to die twice (a Zombuul marked by hand or by a later step, then by its own step, which comes first).
+    const { rows: [seemed] } = await tx.query<{ by: string | null }>(
+      `select a.character_id_used as by from status_effects e join seats s on s.game_id = e.game_id and s.player_id = e.player_id
+       left join night_actions a on a.id = e.step_action_id
        where e.game_id = $1 and s.id = any($2::uuid[]) and e.effect = 'appears_dead' limit 1`,
       [gameId, chosen.effects.filter(e => e.effect === 'appears_dead').map(e => e.seatId)]);
-    if (seemed.length) throw new AppError('BAD_REQUEST', 'That player already seemed to die tonight, marked by hand. Undo that death first, then confirm this step.');
+    if (seemed) {
+      throw new AppError('BAD_REQUEST', seemed.by
+        ? `That player already seems to die in a later step. Undo the ${getCharacter(seemed.by).name}’s step first, then confirm this one.`
+        : 'That player already seemed to die tonight, marked by hand. Undo that death first, then confirm this step.');
+    }
 
     await applyResolution(tx, gameId, phase, actionId, chosen);
     await tx.query('update night_actions set prefill_key = $2 where id = $1', [actionId, suggestionKey(found.suggestion)]);

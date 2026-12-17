@@ -33,6 +33,22 @@ interface Names { nameOf: (seatId: string | null) => string; charName: (characte
 
 type Survivors = NonNullable<NightRowCharacter['step']>['survivors'];
 
+/** What someone learns at dawn from another player's step. */
+function learns(draft: StepResult['infoFor'][number]['draft'], nameOf: Names['nameOf'], charName: Names['charName']): string {
+  switch (draft.type) {
+    case 'players': {
+      const who = draft.playerSeatIds.length ? listed(draft.playerSeatIds.map(nameOf)) : 'nobody';
+      if (!draft.characterId) return `learns these names at dawn: ${who}`;
+      return `learns at dawn that ${who} ${draft.playerSeatIds.length === 1 ? 'is' : 'are'} the ${charName(draft.characterId)}`;
+    }
+    case 'character':
+      return `learns at dawn that ${draft.playerSeatId ? nameOf(draft.playerSeatId) : 'the player they chose'} is the ${charName(draft.characterId)}`;
+    case 'characters': return `learns these characters at dawn: ${draft.characterIds.length ? listed(draft.characterIds.map(charName)) : 'none'}`;
+    case 'number': return `learns the number ${draft.number} at dawn`;
+    default: return 'learns something at dawn';
+  }
+}
+
 /** A step's result as plain sentences: "Ann is drunk until dusk." `survivors`: those it leaves alive, if known. `worked`: whether their ability works at this point of the night. */
 function sentences(r: StepResult, actor: string, { nameOf, charName, night }: Names, survivors: Survivors = [], worked = true): string[] {
   const saved = survivors.flatMap(s => (s.savedBy ? [`${nameOf(s.seatId)} survives: the ${charName(s.savedBy)}’s ability stops the kill.`] : []));
@@ -47,7 +63,7 @@ function sentences(r: StepResult, actor: string, { nameOf, charName, night }: Na
     ...r.roleChanges.map(c => (c.alignmentOnly ? `${nameOf(c.seatId)}, the ${charName(c.toCharacterId)}, is now ${c.toAlignment}. They learn it at dawn.`
       : `${nameOf(c.seatId)} becomes the ${charName(c.toCharacterId)}.`)),
     ...r.effects.filter(e => e.effect !== 'appears_dead').map(e => `${nameOf(e.seatId)} ${EFFECT[e.effect]}${until(e.endsPhase, night)}.`),
-    ...r.infoFor.map(i => `${nameOf(i.seatId)} learns something at dawn.`),
+    ...r.infoFor.map(i => `${nameOf(i.seatId)} ${learns(i.draft, nameOf, charName)}.`),
   ];
   // A poisoned or drunk player may still use up an ability, so there can be more to say.
   if (r.outcome === 'poisoned_no_effect' || (r.outcome === 'recorded' && !worked && !said.length)) said.unshift(`The ${actor} is poisoned or drunk: ${said.length ? 'the ability fails' : 'nothing happens'}.`);

@@ -76,16 +76,16 @@ describe('Review Focus 4: the Demon waits for the Lunatic', () => {
     expect((await db.query('select 1 from night_actions')).rows).toEqual([]);
   });
 
-  it('released by hand, then the Lunatic chooses: one release, the header stays, the Demon answers once', async () => {
+  it('released by hand, then the Lunatic chooses: one release, the open question says whom, the Demon answers once', async () => {
     const r = await releasePrompt(db, g.gameId, id('po'));
     expect(r.ring).toContain(channel('po'));
     const open = (await prompt('po'))!;
     expect(open.header).toBe('The Lunatic has not chosen');
     const before = (await db.query('select released_at::text from night_prompts where seat_id = $1 order by sent_at desc limit 1', [id('po')])).rows;
 
-    expect((await submit('lunatic', 'fool', 'goon')).ring).not.toContain(channel('po'));
+    expect((await submit('lunatic', 'fool', 'goon')).ring).toContain(channel('po'));
     expect((await db.query('select released_at::text from night_prompts where seat_id = $1 order by sent_at desc limit 1', [id('po')])).rows).toEqual(before);
-    expect((await prompt('po'))!).toEqual(open);
+    expect((await prompt('po'))!).toEqual({ ...open, header: 'The Lunatic chose P3, P6' });
     const answer = () => submitPrompt(db, g.seatOf('po'), { promptId: open.promptId, targetSeatIds: [id('fool')] });
     await answer();
     expect((await errOf(answer()))?.code).toBe('PROMPT_CLOSED');
@@ -95,7 +95,7 @@ describe('Review Focus 4: the Demon waits for the Lunatic', () => {
     await Promise.all([submit('lunatic', 'fool', 'goon'), releasePrompt(db, g.gameId, id('po'))]);
     const { rows } = await db.query<{ n: number }>(`select count(*)::int as n from events where game_id = $1 and type = 'prompt_released'`, [g.gameId]);
     expect(rows[0].n).toBe(1);
-    expect(['The Lunatic chose P3, P6', 'The Lunatic has not chosen']).toContain((await heldRow()).header);
+    expect((await heldRow()).header).toBe('The Lunatic chose P3, P6');
   });
 
   it('a second release does nothing and rings nobody; a prompt that never waited cannot be released', async () => {
@@ -106,11 +106,67 @@ describe('Review Focus 4: the Demon waits for the Lunatic', () => {
     expect((await errOf(releasePrompt(db, g.gameId, 'nope')))?.code).toBe('NOT_FOUND');
   });
 
-  it('the Lunatic choosing again later leaves the Demon’s prompt as it was', async () => {
-    await submit('lunatic', 'fool', 'goon');
-    await reopenPrompt(db, g.gameId, id('lunatic'), 'dusk');
-    await submit('lunatic', 'sailor', 'goon');
-    expect(await prompt('po')).toMatchObject({ header: 'The Lunatic chose P3, P6' });
+  describe('the Demon knows the choice as it is in the end, and is told once (ruling B28)', () => {
+    const atDawn = async () => {
+      await dawn(db, g.gameId);
+      return revealNext(db, g.seatOf('po'));
+    };
+    const rechoose = async (...who: string[]) => {
+      await reopenPrompt(db, g.gameId, id('lunatic'), 'dusk');
+      await submit('lunatic', ...who);
+    };
+
+    it('an ordinary night: in its question, and nothing more at dawn', async () => {
+      await submit('lunatic', 'fool', 'goon');
+      await submit('po', 'fool');
+      expect((await row('lunatic')).toldAtDawn).toEqual([]);
+      expect(await atDawn()).toMatchObject({ kind: 'nothing' });
+    });
+
+    it('answered before the Lunatic chose: at dawn, though the Lunatic’s step is not confirmed', async () => {
+      await releasePrompt(db, g.gameId, id('po'));
+      await submit('po', 'fool');
+      await submit('lunatic', 'fool', 'goon');
+      expect((await heldRow()).header).toBe('The Lunatic has not chosen');
+      expect((await row('lunatic')).toldAtDawn).toEqual([id('po')]);
+      expect(await atDawn()).toEqual({ kind: 'info', text: 'The Lunatic chose P3, P6 tonight.' });
+    });
+
+    it('a changed choice goes into a question still open', async () => {
+      await submit('lunatic', 'fool', 'goon');
+      expect((await reopenPrompt(db, g.gameId, id('lunatic'), 'dusk')).ring).toContain(channel('po'));
+      expect(await prompt('po')).toMatchObject({ header: 'The Lunatic has not chosen' });
+      expect((await submit('lunatic', 'sailor', 'goon')).ring).toContain(channel('po'));
+      expect(await prompt('po')).toMatchObject({ header: 'The Lunatic chose P1, P6' });
+      await submit('po', 'fool');
+      expect(await atDawn()).toMatchObject({ kind: 'nothing' });
+    });
+
+    it('a choice changed after the Demon answered: at dawn, as a new choice', async () => {
+      await submit('lunatic', 'fool', 'goon');
+      await submit('po', 'fool');
+      await rechoose('sailor', 'goon');
+      expect((await heldRow()).header).toBe('The Lunatic chose P3, P6');
+      expect(await atDawn()).toEqual({ kind: 'info', text: 'The Lunatic chose again tonight: P1, P6. This replaces the choice you saw before.' });
+    });
+
+    it('changed and changed back is nothing new; a Demon who answers again reads the new one in its question', async () => {
+      await submit('lunatic', 'fool', 'goon');
+      await submit('po', 'fool');
+      await rechoose('sailor', 'goon');
+      await reopenPrompt(db, g.gameId, id('po'), 'dusk');
+      expect(await prompt('po')).toMatchObject({ header: 'The Lunatic chose P1, P6' });
+      await submit('po', 'fool');
+      await rechoose('fool', 'goon');
+      await rechoose('sailor', 'goon');
+      expect(await atDawn()).toMatchObject({ kind: 'nothing' });
+    });
+
+    it('reopening the Lunatic does not release a hidden question', async () => {
+      await db.query(`update night_prompts set submitted_at = now() where game_id = $1 and seat_id = $2 and submitted_at is null`, [g.gameId, id('lunatic')]);
+      await reopenPrompt(db, g.gameId, id('lunatic'), 'dusk');
+      expect(await prompt('po')).toBeNull();
+    });
   });
 
   describe('dawn waits only for a prompt that is still hidden (ruling B20)', () => {
