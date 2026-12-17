@@ -1,4 +1,4 @@
-import { drawBag, seededRng } from '@/lib/rules/draw';
+import { drawBag, drawShownCharacter, seededRng } from '@/lib/rules/draw';
 import { poolNeeds, poolShortfall } from '@/lib/rules/pool';
 import { charactersForScript } from '@/lib/characters';
 import { distributionFor } from '@/lib/rules/setup';
@@ -144,5 +144,49 @@ describe('3- and 4-player practice games: the Baron is never required', () => {
       expect(bag).not.toContain('baron');
       expect(teamCounts(bag)).toEqual({ townsfolk: 3, outsider: 0, minion: 0, demon: 1 });
     }
+  });
+});
+
+describe('Bad Moon Rising draws', () => {
+  const script = 'bad-moon-rising';
+  const townsfolk = ['grandmother', 'sailor', 'chambermaid', 'innkeeper', 'fool', 'gossip'];
+  const sevenPool = [...townsfolk.slice(0, 4), 'lunatic', 'godfather', 'zombuul'];
+
+  it.each([0, 0.99])('draws only the +1 Godfather shift at seven players (random value %s)', random => {
+    expect(drawBag(script, 7, () => random, sevenPool).sort()).toEqual([...sevenPool].sort());
+  });
+
+  it.each([[0, 3], [0.99, 1]])('lets the injected RNG choose the Godfather shift at nine players (%s)', (random, outsiders) => {
+    const pool = [...townsfolk, 'lunatic', 'goon', 'tinker', 'godfather', 'pukka'];
+    const bag = drawBag(script, 9, () => random, pool);
+    expect(bag).toHaveLength(9);
+    expect(teamCounts(bag).outsider).toBe(outsiders);
+  });
+
+  it('uses the only Godfather shift the ticked pool can fill at nine players', () => {
+    const pool = [...townsfolk, 'tinker', 'godfather', 'pukka'];
+    expect(drawBag(script, 9, () => 0, pool).sort()).toEqual([...pool].sort());
+  });
+
+  it('suggests the closer legal Godfather count when a forced pool is short', () => {
+    const pool = [...townsfolk, 'godfather', 'pukka'];
+    expect(poolShortfall(charactersForScript(script), 9, pool)).toEqual([
+      'Tick at least 1 Outsider, as the Godfather will be in play (0 ticked)',
+    ]);
+  });
+
+  it('uses the injected RNG to pick the Lunatic’s shown Demon, including the real one', () => {
+    const bag = drawBag(script, 7, () => 0, sevenPool);
+    expect(drawShownCharacter(script, bag, () => 0)).toBe('zombuul');
+    expect(drawShownCharacter(script, bag, () => 0.99)).toBe('po');
+  });
+
+  it('draws an out-of-play Townsfolk from the script when the Drunk is drawn', () => {
+    const script = 'trouble-brewing';
+    const pool = ['chef', 'empath', 'monk', 'drunk', 'saint', 'baron', 'imp'];
+    const bag = drawBag(script, 7, () => 0, pool);
+    const shown = drawShownCharacter(script, bag, () => 0);
+    expect(charactersForScript(script).find(c => c.id === shown)?.team).toBe('townsfolk');
+    expect(bag).not.toContain(shown);
   });
 });

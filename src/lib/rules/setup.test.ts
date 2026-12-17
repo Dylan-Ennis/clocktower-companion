@@ -35,4 +35,9 @@ describe('outsider shifts come from the character modules', () => {
     expect(outsiderShiftsFor(['baron', 'imp'])).toEqual([2]);
     expect(outsiderShiftsFor(['imp'])).toEqual([0]);
   });
+  it('the Godfather can add or remove one Outsider if the setup has enough to remove one', () => {
+    expect(outsiderShiftsFor(['godfather'])).toEqual([1, -1]);
+    expect(outsiderShiftsFor(['godfather', 'pukka'], 7)).toEqual([1]);
+    expect(outsiderShiftsFor(['godfather', 'pukka'], 9)).toEqual([1, -1]);
+  });
 });

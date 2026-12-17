@@ -1,9 +1,21 @@
+import type { Team } from '@/lib/characters';
 import { seededPick } from '@/lib/rules/seeded';
 import { charOf, inGame, renderDemonInfo, teamOf, TEAM_INFO_MIN_PLAYERS } from '@/lib/rules/infoHelpers';
 import type { InfoContext } from '@/lib/rules/info';
 import type { CharacterModule } from '../types';
 
 const realMinions = (ctx: InfoContext) => ctx.seats.filter(s => teamOf(s) === 'minion').length;
+
+/** One other, non-Minion player per real Minion, in seat order. */
+export function suggestLunaticMinions(seats: readonly { seatId: string; team: Team }[], receiverSeatId: string, seed: string): string[] {
+  const pool = seats.filter(s => s.team !== 'minion' && s.seatId !== receiverSeatId);
+  const count = Math.min(seats.filter(s => s.team === 'minion').length, pool.length);
+  const picked = new Set<string>();
+  for (let i = 0; i < count; i++) {
+    picked.add(seededPick(`${seed}:${receiverSeatId}:${i}`, pool.filter(s => !picked.has(s.seatId))).seatId);
+  }
+  return seats.filter(s => picked.has(s.seatId)).map(s => s.seatId);
+}
 
 export const lunatic: CharacterModule = {
   id: 'lunatic',
@@ -23,13 +35,7 @@ export const lunatic: CharacterModule = {
      */
     suggest(ctx) {
       if (ctx.night !== 1 || ctx.seats.length < TEAM_INFO_MIN_PLAYERS) return null;
-      const pool = ctx.seats.filter(s => teamOf(s) !== 'minion' && s.seatId !== ctx.receiverSeatId);
-      const picked: string[] = [];
-      for (let i = 0; i < Math.min(realMinions(ctx), pool.length); i++) {
-        picked.push(seededPick(`${ctx.seed}:${ctx.receiverSeatId}:${i}`, pool.filter(s => !picked.includes(s.seatId))).seatId);
-      }
-      // In seat order, as the real Minions are listed: pick order would give the fake away.
-      const minionSeatIds = ctx.seats.filter(s => picked.includes(s.seatId)).map(s => s.seatId);
+      const minionSeatIds = suggestLunaticMinions(ctx.seats.map(s => ({ seatId: s.seatId, team: teamOf(s) })), ctx.receiverSeatId, ctx.seed);
       return { type: 'demon_info', minionSeatIds, bluffIds: ctx.bluffs };
     },
     // Nothing in the grimoire to check it against.

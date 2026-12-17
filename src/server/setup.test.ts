@@ -5,6 +5,10 @@ import { saveSetup, startGame, resendRole } from '@/server/setup';
 import type { SetupInput } from '@/lib/rules/validateSetup';
 import type { Db } from '@/server/db';
 import { charactersForScript } from '@/lib/characters';
+import { POST as drawRoute } from '@/app/api/games/[gameId]/st/draw/route';
+import { POST as startRoute } from '@/app/api/games/[gameId]/st/start/route';
+import { cookieNames } from '@/server/http';
+import { revealNext } from '@/server/phone';
 
 let db: Db;
 let gameId: string;
@@ -169,5 +173,96 @@ describe('the Outsider shift is only saved when it happened', () => {
     const { rows: [gs] } = await db.query<{ outsider_shift: number | null; baron_in_play: boolean }>(
       'select outsider_shift, baron_in_play from game_setup where game_id = $1', [g.gameId]);
     expect(gs).toEqual({ outsider_shift: 0, baron_in_play: false });
+  });
+});
+
+describe('Bad Moon Rising setup and start', () => {
+  const scriptId = 'bad-moon-rising';
+  const cast = ['grandmother', 'sailor', 'chambermaid', 'innkeeper', 'lunatic', 'godfather', 'pukka'];
+  const bluffs = ['exorcist', 'professor', 'pacifist'];
+  const routeDb = globalThis as { __ccDb?: Promise<Db> };
+
+  beforeEach(() => { routeDb.__ccDb = Promise.resolve(db); });
+  afterEach(() => { delete routeDb.__ccDb; });
+
+  async function seatedGame(playerCount: number) {
+    const { groupId } = await createGroup(db, 'BMR');
+    const game = await createGame(db, { groupId, scriptId, playerCount, storyteller: { newName: 'ST' }, isPractice: true });
+    for (const name of 'ABCDEFGHI'.slice(0, playerCount)) {
+      await joinGame(db, { roomCode: game.roomCode, player: { newName: name } });
+    }
+    return { ...game, seats: await listSeats(db, game.gameId) };
+  }
+
+  async function save(game: Awaited<ReturnType<typeof seatedGame>>, characterIds: readonly string[], shown: string) {
+    await saveSetup(db, game.gameId, {
+      assignments: game.seats.map((seat, i) => ({ seatId: seat.id, characterId: characterIds[i] })),
+      drunkShownCharacterId: shown, bluffs, redHerringSeatId: null,
+    });
+  }
+
+  function post(route: typeof startRoute, game: Awaited<ReturnType<typeof seatedGame>>, body?: unknown) {
+    return route(new Request(`http://test/api/games/${game.gameId}/st`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: `${cookieNames.st(game.gameId)}=${game.stCode}` },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    }), { params: Promise.resolve({ gameId: game.gameId }) });
+  }
+
+  it.each([
+    [-1, [...cast, 'fool', 'gossip']],
+    [1, [...cast, 'goon', 'tinker']],
+  ] as const)('saves the Godfather’s actual shift of %s and the Lunatic’s shown Demon', async (shift, characterIds) => {
+    const game = await seatedGame(characterIds.length);
+    await save(game, characterIds, 'pukka');
+    const { rows } = await db.query(
+      'select outsider_shift, outsider_count, game_setup.drunk_shown_character_id from game_setup join games on games.id = game_id where games.id = $1',
+      [game.gameId],
+    );
+    expect(rows).toEqual([{ outsider_shift: shift, outsider_count: 2 + shift, drunk_shown_character_id: 'pukka' }]);
+    const { rows: seats } = await db.query(
+      'select drunk_shown_character_id from seats where id in ($1, $2) order by seat_number',
+      [game.seats[4].id, game.seats[6].id],
+    );
+    expect(seats).toEqual([{ drunk_shown_character_id: 'pukka' }, { drunk_shown_character_id: null }]);
+  });
+
+  it('the draw route returns the shown Demon along with the drawn seats', async () => {
+    const game = await seatedGame(7);
+    const res = await post(drawRoute, game, { pool: cast });
+    expect(res.status).toBe(200);
+    const draw = await res.json();
+    expect(draw.assignments.map((a: { characterId: string }) => a.characterId).sort()).toEqual([...cast].sort());
+    expect(charactersForScript(scriptId).find(c => c.id === draw.drunkShownCharacterId)?.team).toBe('demon');
+  });
+
+  it('the Start route releases the customized fake info with the Lunatic’s shown role', async () => {
+    const game = await seatedGame(7);
+    await save(game, cast, 'po');
+    const res = await post(startRoute, game, {
+      fakeDemonInfo: {
+        [game.seats[4].id]: { type: 'demon_info', minionSeatIds: [game.seats[5].id], bluffIds: ['sailor', 'goon', 'tinker'] },
+      },
+    });
+    expect(res.status).toBe(200);
+    expect(await revealNext(db, game.seats[4])).toMatchObject({
+      kind: 'role', characterName: 'Po', team: 'demon',
+      teamInfo: 'Your Minions: F. Three characters not in play: Sailor, Goon, Tinker.',
+    });
+  });
+
+  it('rejects an invalid start override and still starts with suggested info on an empty request', async () => {
+    const game = await seatedGame(7);
+    await save(game, cast, 'po');
+    const res = await post(startRoute, game, {
+      fakeDemonInfo: { [game.seats[0].id]: { type: 'demon_info', minionSeatIds: [game.seats[5].id], bluffIds: bluffs } },
+    });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ message: 'That seat is not told any Demon info' });
+    expect(await revealNext(db, game.seats[4])).toBeNull();
+    expect((await post(startRoute, game)).status).toBe(200);
+    expect(await revealNext(db, game.seats[4])).toMatchObject({
+      characterName: 'Po', teamInfo: expect.stringContaining('Exorcist, Professor, Pacifist'),
+    });
   });
 });
