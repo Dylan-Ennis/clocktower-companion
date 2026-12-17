@@ -242,7 +242,7 @@ describe('info in the night view', () => {
   });
 
   it('shows the Ravenkeeper preset once saved', async () => {
-    expect((await row('ravenkeeper')).raven).toEqual({ preset: null, spySeatId: null, recluseSeatId: null, answer: null });
+    expect((await row('ravenkeeper')).raven).toEqual({ preset: null, registersGoodSeatId: null, registersEvilSeatId: null, answer: null });
     const preset = { default: 'imp', bySeat: { [id('imp')]: 'monk' } };
     await setRavenPreset(db, g.gameId, id('ravenkeeper'), preset);
     expect((await row('ravenkeeper')).raven?.preset).toEqual(preset);

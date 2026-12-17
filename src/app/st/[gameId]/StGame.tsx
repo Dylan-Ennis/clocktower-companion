@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { Button, Card, ErrorText, Select, Sigil, teamLabel, teamStyle } from '@/components/ui';
 import { useConfirm } from '@/components/ui/Confirm';
 import { suggestLunaticMinions } from '@/lib/characters/abilities/bmr/lunatic';
+import { moduleOrNull } from '@/lib/characters/abilities/registry';
 import { api, ApiError, storage } from '@/lib/client/api';
 import { clockOffset, steadyOffset } from '@/lib/client/countdown';
 import { useDoorbell } from '@/lib/client/useDoorbell';
@@ -19,7 +20,7 @@ import { DrawPool, useDrawPool } from './DrawPool';
 import { EndGamePanel } from './EndGamePanel';
 import { showsWhoSawRole } from './grimoire';
 import { NightPanel } from './NightPanel';
-import { swFor } from './scarlet';
+import { swFor, takeoverLabel } from './scarlet';
 import { SeatOrder } from './SeatOrder';
 import type { StCharacter, StSeat, StView } from './types';
 
@@ -266,6 +267,7 @@ function SetupPanel({ view, act }: { view: StView; act: (fn: () => Promise<unkno
   const shownLabel = shownTeam && `Shown ${teamLabel[shownTeam]}`;
   const lunaticSeatId = shownAssignment && shownTeam === 'demon' && game.playerCount >= TEAM_INFO_MIN_PLAYERS
     && startInfoKindFor(shownAssignment.characterId) ? shownAssignment.seatId : undefined;
+  const fakeInfoName = shownAssignment && byId.get(shownAssignment.characterId)?.name;
   const choices = lunaticSeatId && lunaticChoices?.seatId === lunaticSeatId ? lunaticChoices : null;
   const assignedTeams = assignments.flatMap(a => {
     const team = byId.get(a.characterId)?.team;
@@ -322,7 +324,8 @@ function SetupPanel({ view, act }: { view: StView; act: (fn: () => Promise<unkno
     });
   }
 
-  const ftInPlay = inPlay.has('fortuneteller') || (shownTeam === 'townsfolk' && shownCharacter === 'fortuneteller');
+  const redHerringCharacter = characters.find(c => moduleOrNull(c.id)?.needsRedHerring
+    && (inPlay.has(c.id) || (shownTeam && c.id === shownCharacter)));
   const counts = TEAMS.map(t => [t, [...inPlay].filter(id => byId.get(id)?.team === t).length] as const);
 
   return (
@@ -363,9 +366,9 @@ function SetupPanel({ view, act }: { view: StView; act: (fn: () => Promise<unkno
               filter={c => canBeShown(shownTeam, c, inPlay)} onChange={setShownCharacter} />
           </div>
         )}
-        {ftInPlay && (
+        {redHerringCharacter && (
           <div>
-            <p className="mb-1 font-display text-xs uppercase tracking-[0.2em] text-gold">Fortune Teller red herring</p>
+            <p className="mb-1 font-display text-xs uppercase tracking-[0.2em] text-gold">{redHerringCharacter.name} red herring</p>
             <Select aria-label="Red herring" value={redHerring} onChange={e => change(() => setRedHerring(e.target.value))}>
               <option value="">—</option>
               {seats.filter(s => byId.get(assign[s.id])?.defaultAlignment === 'good').map(s => <option key={s.id} value={s.id}>{s.displayName}</option>)}
@@ -384,13 +387,13 @@ function SetupPanel({ view, act }: { view: StView; act: (fn: () => Promise<unkno
             </div>
           </div>
         )}
-        {lunaticSeatId && (
+        {lunaticSeatId && fakeInfoName && (
           <fieldset className="sm:col-span-2">
-            <legend className="mb-1 font-display text-xs uppercase tracking-[0.2em] text-gold">Lunatic&apos;s fake Demon info</legend>
+            <legend className="mb-1 font-display text-xs uppercase tracking-[0.2em] text-gold">{fakeInfoName}&apos;s fake Demon info</legend>
             {fakeMinions.length > 0 && (
               <div className="mb-2 grid grid-cols-3 gap-2">
                 {fakeMinions.map((id, i) => (
-                  <Select key={i} aria-label={`Lunatic Minion ${i + 1}`} value={id}
+                  <Select key={i} aria-label={`${fakeInfoName} Minion ${i + 1}`} value={id}
                     onChange={e => setLunaticChoices({ ...choices, seatId: lunaticSeatId,
                       minionSeatIds: fakeMinions.map((x, j) => j === i ? e.target.value : x) })}>
                     {seats.filter(s => s.id !== lunaticSeatId && (s.id === id || !fakeMinions.includes(s.id)))
@@ -401,7 +404,7 @@ function SetupPanel({ view, act }: { view: StView; act: (fn: () => Promise<unkno
             )}
             <div className="grid grid-cols-3 gap-2">
               {fakeBluffs.map((id, i) => (
-                <CharacterSelect key={i} label={`Lunatic bluff ${i + 1}`} characters={characters} value={id}
+                <CharacterSelect key={i} label={`${fakeInfoName} bluff ${i + 1}`} characters={characters} value={id}
                   filter={c => c.defaultAlignment === 'good' && (c.id === id || !fakeBluffs.includes(c.id))}
                   onChange={characterId => setLunaticChoices({ ...choices, seatId: lunaticSeatId,
                     bluffOverrides: { ...bluffOverrides, [i]: characterId && characterId !== bluffs[i] ? characterId : undefined } })} />
@@ -430,7 +433,6 @@ function Grimoire({ view, act }: { view: StView; act: (fn: () => Promise<unknown
   const [marking, setMarking] = useState<string | null>(null);
   const [swTakes, setSwTakes] = useState(true);
   const post = (path: string, body: unknown) => api(`/api/games/${view.game.id}/st/${path}`, { method: 'POST', body });
-  const nameOf = (id: string) => view.seats.find(x => x.id === id)?.displayName ?? '—';
   return (
     <Card>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -520,7 +522,7 @@ function Grimoire({ view, act }: { view: StView; act: (fn: () => Promise<unknown
                     {swSeatId && (
                       <label className="mt-1 flex min-h-12 items-center gap-2 text-sm">
                         <input type="checkbox" className="h-5 w-5 accent-gold" checked={swTakes} onChange={e => setSwTakes(e.target.checked)} />
-                        The Scarlet Woman ({nameOf(swSeatId)}) becomes the Imp
+                        {takeoverLabel(view, swSeatId, s.id)}
                       </label>
                     )}
                     <div className="mt-2 flex flex-wrap gap-2">
