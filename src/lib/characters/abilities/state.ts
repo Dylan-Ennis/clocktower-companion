@@ -210,10 +210,10 @@ export function turnOf(input: NightInput, index: number): Turn | null {
   return null;
 }
 
-/** Whether a seat is drunk in this state: a `drunk` effect that counts, or a character whose ability never works (the Drunk). */
+/** Whether a seat is drunk in this state: a `drunk` effect that counts, or a character who always is (the Drunk). */
 export function drunkAt(state: NightState, seatId: string): boolean {
   const seat = state.seats.find(s => s.seatId === seatId);
-  return (!!seat && !!moduleOrNull(seat.characterId)?.neverWorks)
+  return (!!seat && !!moduleOrNull(seat.characterId)?.alwaysDrunk)
     || state.effects.some(e => e.seatId === seatId && e.effect === 'drunk' && effectCounts(e, state.effects));
 }
 

@@ -208,7 +208,11 @@ function listsIn(draft: InfoDraft, snapshot: Pick<SnapshotSeat, 'seatId' | 'play
 }
 
 
-/** Info a confirmed step sends other players, held until dawn. `sourceCharacterId` is the step's character. */
+/**
+ * Info a confirmed step sends other players, held until dawn. `sourceCharacterId` is the step's
+ * character. Who the info comes from is who the player really is, if they only believe they are
+ * that one (the Lunatic).
+ */
 export async function writeStepInfo(
   tx: Db, step: { gameId: string; phase: string; stepActionId: string; sourceCharacterId: string }, infoFor: { seatId: string; draft: InfoDraft }[],
 ): Promise<void> {
@@ -216,14 +220,17 @@ export async function writeStepInfo(
   const { gameId, phase, stepActionId, sourceCharacterId } = step;
   const snapshot = await loadSnapshot(tx, gameId, phase);
   const contextFor = await loadInfoGrimoire(tx, gameId, phase);
+  const { rows: [by] } = await tx.query<{ player_id: string }>('select player_id from night_actions where id = $1', [stepActionId]);
+  const real = snapshot.find(s => s.playerId === by?.player_id)?.characterId;
+  const teller = real && moduleOrNull(real)?.showsAs ? real : sourceCharacterId;
   for (const { seatId, draft } of infoFor) {
     const receiver = snapshot.find(s => s.seatId === seatId);
     if (!receiver) throw new AppError('NOT_FOUND', 'Seat not found');
     const ctx = contextFor(seatId);
     await writeInfo(tx, {
       gameId, phase, playerId: receiver.playerId, infoType: draft.type,
-      text: moduleOrNull(sourceCharacterId)?.stepInfoText?.(draft, ctx) ?? renderInfo(sourceCharacterId, draft, ctx),
-      truth: checkInfo(sourceCharacterId, draft, ctx).truth, note: null, ...shownIn(draft, snapshot), release: false, stepActionId,
+      text: moduleOrNull(teller)?.stepInfoText?.(draft, ctx) ?? renderInfo(teller, draft, ctx),
+      truth: checkInfo(teller, draft, ctx).truth, note: null, ...shownIn(draft, snapshot), release: false, stepActionId,
     });
   }
 }

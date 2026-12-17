@@ -11,7 +11,7 @@ import { resolution } from '@/lib/characters/abilities/resolution';
 import { sourceNeeds, type NightInput, type NightStep } from '@/lib/characters/abilities/state';
 import type { DayEvents, DeathCause, EffectKind, NightState, Resolution, WakeContext } from '@/lib/characters/abilities/types';
 import type { InfoDraft } from '@/lib/rules/info';
-import { buildNightChecklist, type ChecklistStep, type WakeFacts } from '@/lib/rules/nightChecklist';
+import { buildNightChecklist, nightOrderFor, type ChecklistStep, type WakeFacts } from '@/lib/rules/nightChecklist';
 import { nightFacts, type FactAction, type FactSeat, type NightFacts } from '@/lib/rules/nightFacts';
 import { appearsDeadSql, loadCarriedEffects, stepOrder } from '@/server/effects';
 import { AppError } from '@/server/errors';
@@ -279,11 +279,10 @@ export async function loadNight(tx: Db, gameId: string, phase: string, snapshot:
   });
   const steps = checklist.flatMap((step): LoadedStep[] => {
     if (step.kind !== 'character') return [];
-    const c = getCharacter(step.actingAs);
     const action = actions.find(a => a.seatId === step.seatId && a.actingAs === step.actingAs) ?? null;
     const seat = snapshot.find(s => s.seatId === step.seatId);
     return [{
-      seatId: step.seatId, actingAs: step.actingAs, order: (night === 1 ? c.firstNightOrder : c.otherNightOrder) ?? Number.POSITIVE_INFINITY,
+      seatId: step.seatId, actingAs: step.actingAs, order: nightOrderFor(step.characterId, getCharacter(step.actingAs), night) ?? Number.POSITIVE_INFINITY,
       action, confirmed: action ? (saved.ofAction.get(action.id) ?? null) : null,
       waiting: !!seat?.realPrompt && !seat.answered,
     }];

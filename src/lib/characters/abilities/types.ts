@@ -176,10 +176,18 @@ export interface CharacterModule {
   showsAs?: Team;                        // Drunk: 'townsfolk'; Lunatic: 'demon'
   needsRedHerring?: boolean;             // Fortune Teller
   neverWorks?: boolean;                  // Drunk, Lunatic
+  /** Drunk all game long, and saved as such (the Drunk). An ability that never works is not drunkenness by itself (the Lunatic). */
+  alwaysDrunk?: true;
+  /** Acts as the character it shows (`showsAs`), but at its own place in the night (the Lunatic). Without this, at the shown character's (the Drunk). */
+  wakesAtOwnOrder?: true;
   /** The real Demon is told who holds this character, with its own Demon info (the Lunatic). */
   toldToDemon?: true;
   registersAs?: { teams: Team[]; alignment?: Alignment }; // Spy, Recluse
-  /** The real Demon's prompt stays hidden until this player has chosen, then says whom they chose (the Lunatic). */
+  /**
+   * The real Demon knows whom this player chooses (the Lunatic): its prompt stays hidden until they
+   * have, then says so. On a night it is asked nothing, it learns the choice at dawn (`genericStep`),
+   * in the words of this module's `stepInfoText`.
+   */
   demonWaitsForMe?: true;
   /** The phone's question tonight: `base` (from the character's data) as it is or changed, or null for the decoy. */
   prompt?(base: PlayerPrompt, ctx: PromptContext): PlayerPrompt | null;
@@ -199,7 +207,7 @@ export interface CharacterModule {
   effectTraits?: Partial<Record<EffectKind, { needsLiveSource?: boolean; needsHealthySource?: boolean; untilNextStep?: true }>>;
   /** The suggested result of this character's night step, which the Storyteller confirms. `state` is the night just before it. */
   resolve?(action: ActionInput, state: NightState): Resolution;
-  /** The sentence someone else reads when this character's step sends them info (default: the plain one for that kind of info). */
+  /** The sentence someone else reads when the step of a player who really is this character sends them info (default: the plain one for that kind of info). */
   stepInfoText?(draft: InfoDraft, ctx: InfoContext): string;
   /** This character acts because they died (the Moonchild). Everyone else who is dead when their step comes does nothing. */
   actsWhenDead?: true;

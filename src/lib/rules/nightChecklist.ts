@@ -52,6 +52,15 @@ export function actingCharacterFor(seat: NightSeat): Character {
   return getCharacter(seat.characterId);
 }
 
+/**
+ * Where a seat that acts as this character stands in the night, or null if nowhere: at that
+ * character's place, or at its real character's own (the Lunatic).
+ */
+export function nightOrderFor(realCharacterId: string, acting: Character, night: number): number | null {
+  const orderOf = (c: Character) => (night === 1 ? c.firstNightOrder : c.otherNightOrder);
+  return (moduleFor(realCharacterId).wakesAtOwnOrder ? orderOf(getCharacter(realCharacterId)) : null) ?? orderOf(acting);
+}
+
 /** The seat as the character modules read it (seat order stands in for the seat number; alignment is the character's own). */
 export const asSeat = (seat: NightSeat, index: number): SeatState => ({
   seatId: seat.seatId, seatNumber: index + 1, characterId: seat.characterId, shownCharacterId: seat.drunkShownCharacterId,
@@ -103,12 +112,10 @@ export function buildNightChecklist(ctx: NightContext): ChecklistStep[] {
     if (seat.seatId === ctx.becameDemonTodaySeatId) {
       for (const c of takesOver) if (c.id !== acting.id && wakes(c)) entries.push({ order: orderOf(c)!, step: characterStep(seat, c) });
     }
-    if (wakes(acting)) entries.push({ order: orderOf(acting)!, step: characterStep(seat, acting) });
     // Told something at Start (the Lunatic): on the first night they have a row even if the Demon they think they are does nothing then.
-    else if (firstNight && moduleFor(seat.characterId).info?.atStart) {
-      const own = getCharacter(seat.characterId);
-      if (orderOf(own) !== null) entries.push({ order: orderOf(own)!, step: characterStep(seat, acting) });
-    }
+    const order = nightOrderFor(seat.characterId, acting, ctx.night);
+    const toldAtStart = firstNight && !!moduleFor(seat.characterId).info?.atStart;
+    if (order !== null && (wakes(acting) || toldAtStart)) entries.push({ order, step: characterStep(seat, acting) });
   });
 
   // Array.prototype.sort is stable, so equal orders keep seat order.

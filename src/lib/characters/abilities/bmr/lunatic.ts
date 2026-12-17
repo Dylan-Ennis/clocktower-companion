@@ -1,5 +1,5 @@
 import { seededPick } from '@/lib/rules/seeded';
-import { charOf, inGame, renderDemonInfo, teamOf, TEAM_INFO_MIN_PLAYERS } from '@/lib/rules/infoHelpers';
+import { charOf, inGame, listNames, nameOf, renderDemonInfo, renderDraft, teamOf, TEAM_INFO_MIN_PLAYERS } from '@/lib/rules/infoHelpers';
 import type { InfoContext } from '@/lib/rules/info';
 import type { CharacterModule } from '../types';
 
@@ -10,9 +10,12 @@ export const lunatic: CharacterModule = {
   /** They believe they are a Demon and choose like one, but nothing comes of it. */
   showsAs: 'demon',
   neverWorks: true,
+  wakesAtOwnOrder: true,
   /** The real Demon is told who the Lunatic is, with its own Minion and Demon info, and each night whom they chose. */
   toldToDemon: true,
   demonWaitsForMe: true,
+  stepInfoText: (draft, ctx) => (draft.type === 'players'
+    ? `The Lunatic chose ${listNames(draft.playerSeatIds.map(id => nameOf(ctx, id))) || 'nobody'} tonight.` : renderDraft(draft, ctx)),
   info: {
     atStart: true,
     firstNightOnly: true,

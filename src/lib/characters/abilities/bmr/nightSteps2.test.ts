@@ -1,4 +1,4 @@
-// The night steps of the Godfather, Grandmother, Moonchild, Gossip and Goon, played through the server.
+// The night steps of the Godfather, Grandmother, Moonchild, Gossip, Goon and Lunatic, played through the server.
 import { getCharacter } from '@/lib/characters';
 import { markDeath } from '@/server/day';
 import type { Db } from '@/server/db';
@@ -493,5 +493,105 @@ describe('the Goon', () => {
     expect(po('gossip', 'goon', 'chambermaid')).toEqual(['gossip']);
     expect(po('gossip', 'chambermaid', 'goon')).toEqual(['gossip', 'chambermaid']);
     expect(po('goon', 'gossip', 'chambermaid')).toEqual([]);
+  });
+});
+
+describe('the Lunatic', () => {
+  // 12 players, 7/2/2/1.
+  const withDemon = (demon: string) =>
+    ['sailor', 'courtier', 'gambler', 'exorcist', 'pacifist', 'chambermaid', 'professor', 'goon', 'lunatic', 'devilsadvocate', 'assassin', demon];
+  const name = (who: string) => g.seatOf(who).displayName;
+  const told = async () => (await step('lunatic'))!.prefill.infoFor;
+  const choice = (...who: string[]) => ({ type: 'players', playerSeatIds: who.map(id) });
+  const order = async () => (await nightView(db, g.gameId)).rows.flatMap(r => (r.kind === 'character' ? [r.seatId] : []));
+  const savedAction = async () => (await db.query(
+    'select was_drunk, was_poisoned, ability_worked, outcome::text as outcome from night_actions where game_id = $1 and player_id = $2 order by phase desc limit 1',
+    [g.gameId, player('lunatic')])).rows[0];
+
+  it('has a place of its own in the night, whichever Demon they think they are; the Drunk keeps the shown character’s', async () => {
+    db = await createTestDb();
+    g = await startedGame(db, withDemon('po'), { scriptId: 'bad-moon-rising', drunkShown: 'pukka' });
+    await openNight(db, g.gameId);
+    expect((await order())[0]).toBe(id('lunatic')); // The Pukka comes ninth on the first night.
+    await choose('lunatic', 'sailor'); // The Po is asked nothing on the first night.
+    await dawn(db, g.gameId);
+    expect(await revealNext(db, g.seatOf('po'))).toEqual({ kind: 'info', text: `The Lunatic chose ${name('sailor')} tonight.` });
+    for (const s of g.seats) await revealNext(db, s);
+    await night();
+    const seats = await order();
+    expect(seats.slice(seats.indexOf(id('devilsadvocate')), seats.indexOf(id('devilsadvocate')) + 3)).toEqual(['devilsadvocate', 'lunatic', 'exorcist'].map(id));
+    expect(moduleFor('drunk').wakesAtOwnOrder).toBeUndefined();
+  });
+
+  it('is asked what the shown Demon is asked, and nothing comes of it; they are not drunk for that', async () => {
+    await dayOne(withDemon('po'), 'shabaloth');
+    await night();
+    expect(await openPrompt(db, g.seatOf('lunatic'))).toMatchObject({ title: getCharacter('shabaloth').promptTitle, count: 2 });
+    await pick('lunatic', 'sailor', 'professor');
+    // The Demon has read it above its own question.
+    expect(await openPrompt(db, g.seatOf('po'))).toMatchObject({ header: `The Lunatic chose ${name('sailor')}, ${name('professor')}` });
+    expect((await step('lunatic'))!.prefill).toEqual({ outcome: 'no_action', deaths: [], effects: [], revivals: [], roleChanges: [], infoFor: [] });
+    await confirm('lunatic');
+    await dawn(db, g.gameId);
+    expect(await savedAction()).toEqual({ was_drunk: false, was_poisoned: false, ability_worked: false, outcome: 'no_action' });
+    expect(await revealNext(db, g.seatOf('po'))).toMatchObject({ kind: 'nothing' });
+    expect(await alive('professor')).toBe(true);
+  });
+
+  it('a Demon who is asked nothing tonight learns the choice at dawn, and nobody else does (ruling B23)', async () => {
+    await dayOne(withDemon('zombuul'), 'po');
+    await mark('pacifist'); // Someone died today, so the Zombuul does not wake.
+    await night();
+    await choose('exorcist', 'zombuul'); // An exorcised one learns it all the same.
+    await pick('lunatic', 'professor');
+    expect(await told()).toEqual([{ seatId: id('zombuul'), draft: choice('professor') }]);
+    await confirm('lunatic');
+    await dawn(db, g.gameId);
+    const card = (...lines: string[]) => ({ kind: 'info', text: lines.join('\n\n') });
+    expect(await revealNext(db, g.seatOf('zombuul'))).toEqual(
+      card(`The Exorcist chose you tonight. They are ${name('exorcist')}.`, `The Lunatic chose ${name('professor')} tonight.`));
+    for (const s of g.seats.filter(x => x.id !== id('zombuul'))) expect(JSON.stringify(await revealNext(db, s))).not.toContain('Lunatic');
+
+    // Nobody died today: it is asked, so it reads the choice there and is told nothing more.
+    await night();
+    await pick('lunatic');
+    expect(await openPrompt(db, g.seatOf('zombuul'))).toMatchObject({ header: 'The Lunatic chose nobody' });
+    expect(await told()).toEqual([]);
+    await toDay();
+    await mark('professor');
+    await night();
+    await choose('lunatic', 'sailor', 'gambler', 'goon');
+    await undo('lunatic');
+    await reopenPrompt(db, g.gameId, id('lunatic'), 'dusk');
+    await choose('lunatic', 'sailor', 'gambler', 'courtier');
+    await dawn(db, g.gameId);
+    expect(await revealNext(db, g.seatOf('zombuul'))).toEqual(card(`The Lunatic chose ${['sailor', 'gambler', 'courtier'].map(name).join(', ')} tonight.`));
+  });
+
+  it('choosing nobody is told too; a dead Demon is told nothing', async () => {
+    await dayOne(withDemon('zombuul'), 'po');
+    await mark('pacifist');
+    await night();
+    await choose('lunatic');
+    await dawn(db, g.gameId);
+    expect(await revealNext(db, g.seatOf('zombuul'))).toEqual({ kind: 'info', text: 'The Lunatic chose nobody tonight.' });
+
+    await dayOne(withDemon('po'), 'shabaloth');
+    await mark('po');
+    await night();
+    await pick('lunatic', 'sailor', 'professor');
+    expect(await told()).toEqual([]);
+  });
+
+  it('the first to choose the Goon is drunk like anyone, and the Goon is on their side, good', async () => {
+    await dayOne(withDemon('shabaloth'), 'po');
+    await night();
+    await pick('lunatic', 'goon');
+    expect((await step('lunatic'))!.prefill).toMatchObject({ outcome: 'no_action', deaths: [], roleChanges: [], effects: [{ seatId: id('lunatic'), effect: 'drunk', endsPhase: 'D2' }] });
+    await confirm('lunatic');
+    await choose('shabaloth', 'goon', 'professor');
+    expect([await alive('goon'), await alive('professor')]).toEqual([false, false]);
+    await dawn(db, g.gameId);
+    expect(await savedAction()).toMatchObject({ was_drunk: true, ability_worked: false });
   });
 });

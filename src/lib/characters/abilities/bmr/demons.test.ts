@@ -40,17 +40,17 @@ describe('the Zombuul', () => {
     const rows = (c: NightContext) => buildNightChecklist(c).flatMap(s => (s.kind === 'character' && s.actingAs === 'zombuul' ? [s.seatId] : []));
 
     it('the checklist: a row after a quiet day, none after a death, for a Lunatic shown it too', () => {
-      expect(rows(ctx({ today: { deaths: [], dayAbilities: [] } }))).toEqual(['zombuul', 'lunatic']);
-      expect(rows(ctx())).toEqual(['zombuul', 'lunatic']);
+      expect(rows(ctx({ today: { deaths: [], dayAbilities: [] } }))).toEqual(['lunatic', 'zombuul']);
+      expect(rows(ctx())).toEqual(['lunatic', 'zombuul']);
       expect(rows(ctx({ today: { deaths: [DEATH], dayAbilities: [] } }))).toEqual([]);
     });
 
     it('someone executed who was already dead is not a death', () => {
-      expect(rows(ctx({ executedToday: true }))).toEqual(['zombuul', 'lunatic']);
+      expect(rows(ctx({ executedToday: true }))).toEqual(['lunatic', 'zombuul']);
     });
 
     it('deaths of the night itself do not count', () => {
-      expect(rows(ctx({ tonightDeaths: [{ seatId: 'sailor', cause: 'ability' }] }))).toEqual(['zombuul', 'lunatic']);
+      expect(rows(ctx({ tonightDeaths: [{ seatId: 'sailor', cause: 'ability' }] }))).toEqual(['lunatic', 'zombuul']);
     });
 
     it('the phone: the real question after a quiet day, the decoy after a death', () => {

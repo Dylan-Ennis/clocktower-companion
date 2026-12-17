@@ -325,6 +325,19 @@ function turnedSuggestion(action: ActionInput, state: NightState, turn: Turn, re
 }
 
 /**
+ * What a living Demon who is asked nothing tonight learns at dawn: whom the player it knows of chose
+ * (the Lunatic, `demonWaitsForMe`). When it is asked something, the question says so instead.
+ * Being exorcised or drunk is no bar: this is not its own ability.
+ */
+function toldToDemon(night: LoadedNight, action: ActionInput, state: NightState): Resolution['infoFor'] {
+  const me = state.seats.find(s => s.seatId === action.seatId);
+  if (!me?.alive || !moduleOrNull(me.characterId)?.demonWaitsForMe) return [];
+  const asked = (seatId: string) => night.steps.some(s => s.seatId === seatId && (s.waiting || s.action));
+  return state.seats.filter(s => s.alive && getCharacter(s.characterId).team === 'demon' && !asked(s.seatId))
+    .map(s => ({ seatId: s.seatId, draft: { type: 'players', playerSeatIds: action.targetSeatIds } }));
+}
+
+/**
  * The generic step at this point of the night, or null: a character without one, the kill box, a
  * player who is still choosing, or one who acts by choosing but was asked nothing tonight (their
  * once-per-game ability is spent). While they are still choosing, a character whose module says
@@ -342,8 +355,9 @@ export function genericStep(night: LoadedNight, index: number): GenericStep | nu
   if (!resolve && !turn && !confirmed) return null;
   if (waiting ? !acting.actsUnanswered : !action && choosesByPrompt(getCharacter(actingAs))) return null;
   const state = buildNightState(night, index);
-  const suggestion = turn && action ? turnedSuggestion(action, state, turn, resolve)
+  const made = turn && action ? turnedSuggestion(action, state, turn, resolve)
     : suggestionFor(action ?? { seatId, actingAs, targetSeatIds: [] }, state, resolve ?? (() => resolution('recorded')));
+  const suggestion = action ? { ...made, infoFor: [...made.infoFor, ...toldToDemon(night, action, state)] } : made;
   const prefill = toStepResult(suggestion);
   if (waiting && !confirmed && !prefill.blockedBy && !prefill.deaths.length && !prefill.effects.length && !prefill.revivals.length) return null;
   if (!action && suggestion.outcome === 'no_action') return null;
