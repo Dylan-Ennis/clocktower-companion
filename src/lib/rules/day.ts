@@ -2,10 +2,10 @@
  * Day rules: the vote threshold, who is on the block, and pre-fills for the Slayer, the Virgin,
  * the Scarlet Woman and the end of the game. Pure. The Storyteller confirms every result.
  */
-import { getCharacter } from '@/lib/characters';
+import { getCharacter, type Alignment } from '@/lib/characters';
 import { takesOverFromDemon } from '@/lib/characters/abilities/deaths';
 import { isHealthy } from '@/lib/characters/abilities/health';
-import { moduleFor } from '@/lib/characters/abilities/registry';
+import { moduleFor, moduleOrNull } from '@/lib/characters/abilities/registry';
 import type { ActiveEffect, SeatState } from '@/lib/characters/abilities/types';
 
 export interface DaySeat {
@@ -25,17 +25,16 @@ export interface DaySeat {
  * execution (the wrong player voted out with three left), or the plain `final_two` when it
  * happened another way (and for games saved before the other two existed).
  */
-export type WinReason =
-  | 'demon_executed' | 'demon_killed_by_slayer' | 'mayor_win'
-  | 'final_two_by_kill' | 'final_two_by_execution' | 'final_two' | 'saint_executed'
-  | 'other';
-export const WIN_REASONS: readonly WinReason[] = [
+export type WinReason = (typeof WIN_REASONS)[number];
+export const WIN_REASONS = [
   'demon_executed', 'demon_killed_by_slayer', 'mayor_win',
   'final_two_by_kill', 'final_two_by_execution', 'final_two', 'saint_executed',
+  'mastermind_good_executed', 'mastermind_evil_executed', 'mastermind_no_execution',
   'other',
-];
-/** Every way a game can end, as the Storyteller picks it: the winning team with its reason. */
-export const OUTCOMES: readonly { team: 'good' | 'evil'; reason: WinReason }[] = [
+] as const;
+export interface WinSuggestion { team: 'good' | 'evil'; reason: WinReason }
+
+const STANDARD_OUTCOMES: readonly WinSuggestion[] = [
   { team: 'good', reason: 'demon_executed' },
   { team: 'good', reason: 'demon_killed_by_slayer' },
   { team: 'good', reason: 'mayor_win' },
@@ -46,7 +45,22 @@ export const OUTCOMES: readonly { team: 'good' | 'evil'; reason: WinReason }[] =
   { team: 'evil', reason: 'saint_executed' },
   { team: 'evil', reason: 'other' },
 ];
-export interface WinSuggestion { team: 'good' | 'evil'; reason: WinReason }
+
+/** Every way a game can end, as the Storyteller picks it: the winning team with its reason. */
+export const OUTCOMES: readonly WinSuggestion[] = [
+  ...STANDARD_OUTCOMES,
+  { team: 'evil', reason: 'mastermind_good_executed' },
+  { team: 'good', reason: 'mastermind_evil_executed' },
+  { team: 'good', reason: 'mastermind_no_execution' },
+];
+
+export function scriptExtendsGame(characters: readonly { id: string }[]): boolean {
+  return characters.some(c => moduleOrNull(c.id)?.extendsGame);
+}
+
+export function outcomesForScript(characters: readonly { id: string }[]): readonly WinSuggestion[] {
+  return scriptExtendsGame(characters) ? OUTCOMES : STANDARD_OUTCOMES;
+}
 
 const team = (s: DaySeat) => getCharacter(s.characterId).team;
 
@@ -125,12 +139,23 @@ export function scarletWomanTakes(seats: DaySeat[], deadDemonSeatId: string, ali
 export function suggestWin(input: {
   seats: DaySeat[];
   isDay: boolean;
+  phase?: string;
   demonDeathCause: string | null;
   /** How the most recent death of all happened (for "only two players left"). */
   lastDeathCause: string | null;
   saintExecutedToday: { impaired: boolean } | null;
   executedToday: boolean;
+  /** An active extension, with its last day and the alignment of the player executed on that day. */
+  extraDay?: { phase: string; executedAlignment: Alignment | null } | null;
 }): { win: WinSuggestion | null; mayorHint: boolean } {
+  if (input.extraDay) {
+    if (input.phase !== input.extraDay.phase) return { win: null, mayorHint: false };
+    const alignment = input.extraDay.executedAlignment;
+    if (alignment === 'good') return { win: { team: 'evil', reason: 'mastermind_good_executed' }, mayorHint: false };
+    const reason = alignment === 'evil' ? 'mastermind_evil_executed' : 'mastermind_no_execution';
+    return { win: { team: 'good', reason }, mayorHint: false };
+  }
+
   const alive = input.seats.filter(s => s.alive);
   const demonAlive = alive.some(s => team(s) === 'demon');
   if (!demonAlive) {

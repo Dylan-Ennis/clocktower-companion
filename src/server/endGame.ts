@@ -1,12 +1,13 @@
 import type { Db } from '@/server/db';
 import { getCharacter } from '@/lib/characters';
+import { realDeaths } from '@/lib/characters/abilities/deaths';
 import { phaseRank } from '@/lib/characters/abilities/effects';
 import { moduleFor } from '@/lib/characters/abilities/registry';
 import { suggestWin, type WinReason, type WinSuggestion } from '@/lib/rules/day';
-import { daySeats, executionDoneOn, extraDayOn } from '@/server/day';
+import { daySeats, executedPlayerOn, extraDayOn } from '@/server/day';
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
-import { lockNightGame, nightNumber, type Rings } from '@/server/night';
+import { lockNightGame, nightNumber, type Rings } from '@/server/nightLoad';
 
 export type { WinReason, WinSuggestion };
 
@@ -16,29 +17,45 @@ export async function winSuggestion(db: Db, gameId: string): Promise<{ win: WinS
     'select status, current_phase, script_id from games where id = $1', [gameId]);
   if (!game || game.status !== 'in_progress' || !game.current_phase) return { win: null, mayorHint: false };
   const phase = game.current_phase;
-  if (await extraDayOn(db, gameId, phase, game.script_id)) return { win: null, mayorHint: false };
+  const extraDay = await extraDayOn(db, gameId, phase, game.script_id);
   const isDay = phase.startsWith('D');
   const seats = await daySeats(db, gameId, nightNumber(phase));
-  const { rows: deaths } = await db.query<{ player_id: string; phase: string; cause: string; created_at: Date }>(
-    'select player_id, phase, cause::text as cause, created_at from deaths where game_id = $1', [gameId]);
+  const executedPlayer = isDay ? await executedPlayerOn(db, gameId, phase) : null;
+  const { rows: deaths } = await db.query<{
+    player_id: string; phase: string; cause: string; step_action_id: string | null; has_appears_dead: boolean;
+  }>(
+    `select d.player_id, d.phase, d.cause::text as cause, d.step_action_id,
+            exists (select 1 from status_effects e where e.game_id = d.game_id and e.player_id = d.player_id and e.phase = d.phase
+                    and e.step_action_id is not distinct from d.step_action_id and e.effect = 'appears_dead') as has_appears_dead
+     from deaths d where d.game_id = $1 order by d.created_at, d.id`, [gameId]);
+
+  // The appearance mark belongs to the first death of this player in that step (or phase, by hand).
+  const deathGroup = (d: (typeof deaths)[number]) => `${d.player_id} ${d.phase} ${d.step_action_id ?? ''}`;
+  const newestFirst = realDeaths(
+    deaths.map(d => ({ ...d, seatId: deathGroup(d) })),
+    deaths.filter(d => d.has_appears_dead).map(d => ({ seatId: deathGroup(d), effect: 'appears_dead' })),
+  ).reverse().sort((a, b) => phaseRank(b.phase) - phaseRank(a.phase));
 
   // How the most recent Demon died (a starpassed Imp's seat still says imp).
   const demonPlayers = new Set(seats.filter(s => getCharacter(s.characterId).team === 'demon').map(s => s.playerId));
-  const newestFirst = [...deaths]
-    .sort((a, b) => phaseRank(b.phase) - phaseRank(a.phase) || new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
-  const demonDeaths = newestFirst.filter(d => demonPlayers.has(d.player_id));
+  const demonDeath = newestFirst.find(d => demonPlayers.has(d.player_id));
 
   // A character whose team loses if they are executed (the Saint), executed today.
   const saint = isDay ? seats.find(s => moduleFor(s.characterId).loseIfExecuted
-    && deaths.some(d => d.player_id === s.playerId && d.phase === phase && d.cause === 'execution')) : undefined;
+    && newestFirst.some(d => d.player_id === s.playerId && d.phase === phase && d.cause === 'execution')) : undefined;
+  const executedAlignment = extraDay?.endsOnPhase === phase
+    ? seats.find(s => s.playerId === executedPlayer)?.alignment ?? null
+    : null;
 
   return suggestWin({
     seats,
     isDay,
-    demonDeathCause: demonDeaths[0]?.cause ?? null,
+    phase,
+    demonDeathCause: demonDeath?.cause ?? null,
     lastDeathCause: newestFirst[0]?.cause ?? null,
     saintExecutedToday: saint ? { impaired: saint.impaired } : null,
-    executedToday: isDay ? await executionDoneOn(db, gameId, phase) : false,
+    executedToday: executedPlayer !== null,
+    extraDay: extraDay ? { phase: extraDay.endsOnPhase, executedAlignment } : null,
   });
 }
 

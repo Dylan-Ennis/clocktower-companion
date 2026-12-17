@@ -6,6 +6,7 @@ import { getCharacter } from '@/lib/characters';
 import { moduleFor } from '@/lib/characters/abilities/registry';
 import { actingCharacterFor, type NightSeat } from '@/lib/rules/nightChecklist';
 import { duskPromptFor, type PromptHistory } from '@/lib/rules/prompts';
+import { extraDayOn } from '@/server/day';
 import { appearsDeadSql, loadCarriedEffects, writeEffect } from '@/server/effects';
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
@@ -84,6 +85,10 @@ export async function openNight(db: Db, gameId: string): Promise<Rings> {
       if (rows.length) throw new AppError('INVALID_STATE', 'The night has already begun');
       phase = 'N1';
     } else if (game.current_phase.startsWith('D')) {
+      const extraDay = await extraDayOn(tx, gameId, game.current_phase, game.script_id);
+      if (extraDay?.endsOnPhase === game.current_phase) {
+        throw new AppError('INVALID_STATE', 'The game ends today: end it on the end-game panel');
+      }
       phase = `N${nightNumber(game.current_phase) + 1}`;
       await startPhase(tx, gameId, game.current_phase, phase);
       // The day is over, and so is its timer.

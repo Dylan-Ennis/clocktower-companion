@@ -1,24 +1,32 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { DayPanel } from '@/app/st/[gameId]/DayPanel';
+import { EndGamePanel } from '@/app/st/[gameId]/EndGamePanel';
+import { ConfirmProvider } from '@/components/ui/Confirm';
+import { getScript, registerScriptFile } from '@/lib/characters';
 import { createTestDb } from '@/server/testDb';
-import { addNomination, execute, markDeath, setGhostVote, setVotes } from '@/server/day';
+import { addNomination, execute, markDeath, recordVirgin, setGhostVote, setVotes, undoDeath } from '@/server/day';
 import { toDay1 } from '@/server/dayTestKit';
 import { endGame, winSuggestion } from '@/server/endGame';
 import { dawn, openNight } from '@/server/night';
 import { sendInfo } from '@/server/nightInfo';
 import { openPrompt, submitPrompt } from '@/server/nightPhone';
-import { confirmKill } from '@/server/nightSt';
+import { confirmKill, nightView } from '@/server/nightSt';
 import { phoneView, revealNext } from '@/server/phone';
-import { stView } from '@/server/stView';
-import type { StartedGame } from '@/server/nightTestKit';
+import { confirmStep } from '@/server/steps';
+import { stView, type StView } from '@/server/stView';
+import { startedGame, type StartedGame } from '@/server/nightTestKit';
+import { setDayTimer } from '@/server/timer';
 import type { Db } from '@/server/db';
 
 let db: Db;
 let g: StartedGame;
 const errOf = (p: Promise<unknown>) => p.then(() => null, (e: { code?: string }) => e);
 const id = (c: string) => g.seatOf(c).id;
-const executeOnDay = async (by: string, of: string) => {
+const executeOnDay = async (by: string, of: string, survives?: boolean) => {
   const { nominationId } = await addNomination(db, g.gameId, id(by), id(of));
-  await setVotes(db, g.gameId, nominationId, { count: 11 });
-  await execute(db, g.gameId, nominationId, { scarletWomanTakesOver: false });
+  await setVotes(db, g.gameId, nominationId, { count: g.seats.length });
+  await execute(db, g.gameId, nominationId, { scarletWomanTakesOver: false, survives });
 };
 
 const lifeOf = async (seat: StartedGame['seats'][number]) => {
@@ -61,6 +69,193 @@ describe('winSuggestion', () => {
   });
   it('is nothing while the game goes on', async () => {
     expect(await winSuggestion(db, g.gameId)).toEqual({ win: null, mayorHint: false });
+  });
+});
+
+describe('Bad Moon Rising win suggestions', () => {
+  // Ten players, 7/0/2/1.
+  const cast = ['gossip', 'minstrel', 'fool', 'pacifist', 'sailor', 'professor', 'exorcist', 'devilsadvocate', 'mastermind', 'po'];
+  const withoutMastermind = cast.map(c => c === 'mastermind' ? 'assassin' : c);
+  const mark = (characterId: string) => markDeath(db, g.gameId, id(characterId));
+  const current = () => stView(db, g.gameId);
+  const suggestion = async () => (await winSuggestion(db, g.gameId)).win;
+  const renderEnd = (view: StView) => renderToStaticMarkup(createElement(ConfirmProvider, null,
+    createElement(EndGamePanel, { view, act: async () => undefined }),
+  ));
+
+  const toDay = async () => {
+    await dawn(db, g.gameId);
+    for (const s of g.seats) await revealNext(db, s);
+  };
+  const startDay = async (characters = cast, scriptId = 'bad-moon-rising') => {
+    g = await startedGame(db, characters, { scriptId });
+    await openNight(db, g.gameId);
+    await toDay();
+  };
+  const startExtraDay = async () => {
+    await executeOnDay('gossip', 'po');
+    await openNight(db, g.gameId);
+    await toDay();
+  };
+  const resolveDevilsAdvocate = async (target: string) => {
+    const player = g.seatOf('devilsadvocate');
+    const prompt = await openPrompt(db, player);
+    await submitPrompt(db, player, { promptId: prompt!.promptId, targetSeatIds: [id(target)] });
+    const row = (await nightView(db, g.gameId)).rows.find(r => r.kind === 'character' && r.seatId === player.id);
+    if (row?.kind !== 'character' || !row.step?.prefill) throw new Error('Expected the Devil’s Advocate step');
+    await confirmStep(db, g.gameId, { seatId: player.id, result: row.step.prefill });
+  };
+
+  it('continues through the Demon’s execution and the next night with just two players alive', async () => {
+    await startDay();
+    for (const c of cast.filter(c => !['gossip', 'mastermind', 'po'].includes(c))) await mark(c);
+    await executeOnDay('gossip', 'po');
+    expect((await current()).seats.filter(s => s.isAlive)).toHaveLength(2);
+    expect(await suggestion()).toBeNull();
+    await openNight(db, g.gameId);
+    expect(await suggestion()).toBeNull();
+  });
+
+  it('suggests evil when the extra day’s executed good player survives', async () => {
+    await startDay();
+    await startExtraDay();
+    await executeOnDay('sailor', 'gossip', true);
+    expect((await current()).day?.survivedExecutionSeatId).toBe(id('gossip'));
+    expect(await suggestion()).toEqual({ team: 'evil', reason: 'mastermind_good_executed' });
+  });
+
+  it('suggests good when the extra day’s executed evil player survives', async () => {
+    await startDay();
+    await executeOnDay('gossip', 'po');
+    await openNight(db, g.gameId);
+    await mark('mastermind');
+    await resolveDevilsAdvocate('devilsadvocate');
+    await toDay();
+    await executeOnDay('gossip', 'devilsadvocate');
+    expect((await current()).day?.survivedExecutionSeatId).toBe(id('devilsadvocate'));
+    expect(await suggestion()).toEqual({ team: 'good', reason: 'mastermind_evil_executed' });
+  });
+
+  it('uses the executed player’s changed alignment', async () => {
+    await startDay([...cast, 'goon']);
+    await executeOnDay('gossip', 'po');
+    await openNight(db, g.gameId);
+    await resolveDevilsAdvocate('goon');
+    await toDay();
+    expect((await current()).seats.find(s => s.id === id('goon'))?.alignment).toBe('evil');
+    await executeOnDay('gossip', 'goon');
+    expect(await suggestion()).toEqual({ team: 'good', reason: 'mastermind_evil_executed' });
+  });
+
+  describe('a Virgin execution on the extra day', () => {
+    const bmr = getScript('bad-moon-rising');
+    const script = { ...bmr, id: 'bmr-with-virgin', name: 'Bad Moon Rising with Virgin', characterIds: [...bmr.characterIds, 'virgin'] };
+    const renderDay = (view: StView) => renderToStaticMarkup(createElement(ConfirmProvider, null,
+      createElement(DayPanel, { view, act: async () => undefined, offsetMs: 0 }),
+    ));
+    beforeAll(() => registerScriptFile({ script, characters: [] }));
+    beforeEach(async () => {
+      await db.query('insert into scripts (id, name, is_official, source_json) values ($1, $2, false, $3)', [script.id, script.name, '{}']);
+      await startDay(cast.map(c => c === 'exorcist' ? 'virgin' : c), script.id);
+      await startExtraDay();
+    });
+
+    it('uses the executed nominator until their execution is undone', async () => {
+      const { nominationId } = await addNomination(db, g.gameId, id('gossip'), id('virgin'));
+      await recordVirgin(db, g.gameId, nominationId, true);
+      expect(await suggestion()).toEqual({ team: 'evil', reason: 'mastermind_good_executed' });
+
+      const view = await current();
+      expect(renderDay(view)).not.toContain('Change to no effect');
+      const death = view.day?.deathsToday.find(d => d.cause === 'virgin_trigger');
+      expect(death?.seatId).toBe(id('gossip'));
+      await undoDeath(db, g.gameId, death!.deathId);
+      expect(await suggestion()).toEqual({ team: 'good', reason: 'mastermind_no_execution' });
+    });
+
+    it('counts a late trigger even when the nominator is already dead', async () => {
+      const { nominationId: onBlock } = await addNomination(db, g.gameId, id('sailor'), id('mastermind'));
+      await setVotes(db, g.gameId, onBlock, { count: g.seats.length });
+      const { nominationId } = await addNomination(db, g.gameId, id('gossip'), id('virgin'));
+      await mark('gossip');
+      await recordVirgin(db, g.gameId, nominationId, true);
+      expect(await suggestion()).toEqual({ team: 'evil', reason: 'mastermind_good_executed' });
+      expect(renderDay(await current()).includes('Change to no effect')).toBe(true);
+      await expect(execute(db, g.gameId, onBlock, { scarletWomanTakesOver: false })).rejects.toMatchObject({
+        code: 'INVALID_STATE', message: 'There has already been an execution today',
+      });
+
+      await setVotes(db, g.gameId, onBlock, { count: 0 });
+      await recordVirgin(db, g.gameId, nominationId, false);
+      expect(await suggestion()).toEqual({ team: 'good', reason: 'mastermind_no_execution' });
+      expect(await errOf(execute(db, g.gameId, onBlock, { scarletWomanTakesOver: false }))).toMatchObject({
+        code: 'INVALID_STATE', message: 'Only the player on the block can be executed',
+      });
+    });
+  });
+
+  it('offers a conditional good win while the extra day has no execution', async () => {
+    await startDay();
+    await startExtraDay();
+    await mark('gossip');
+    const view = await current();
+    expect(view.end).toEqual({ suggestion: { team: 'good', reason: 'mastermind_no_execution' }, mayorHint: false, result: null });
+    expect(renderEnd(view)).toContain('If you end the day with no execution, good wins.');
+
+    await endGame(db, g.gameId, { winningTeam: 'good', winReason: 'mastermind_no_execution', notes: null });
+    expect((await current()).end.result).toEqual({ team: 'good', reason: 'mastermind_no_execution', notes: null });
+  });
+
+  it.each([false, true])('refuses dusk on the extra day with execution recorded = %s', async executed => {
+    await startDay();
+    await startExtraDay();
+    if (executed) await executeOnDay('gossip', 'mastermind');
+    await setDayTimer(db, g.gameId, { action: 'start', minutes: 5 });
+    const duskState = () => db.query(
+      `select g.current_phase, g.day_timer_ends_at, p.ended_at,
+              exists (select 1 from phases where game_id = g.id and phase = 'N3') as next_phase,
+              exists (select 1 from night_prompts where game_id = g.id and phase = 'N3') as next_prompts
+       from games g join phases p on p.game_id = g.id and p.phase = 'D2' where g.id = $1`, [g.gameId]);
+    const { rows: before } = await duskState();
+    expect(before).toMatchObject([{ current_phase: 'D2', ended_at: null, next_phase: false, next_prompts: false }]);
+    await expect(openNight(db, g.gameId)).rejects.toMatchObject({
+      code: 'INVALID_STATE', message: 'The game ends today: end it on the end-game panel',
+    });
+    expect((await duskState()).rows).toEqual(before);
+  });
+
+  it('offers Mastermind outcomes based on the script even when the Mastermind was not drawn', async () => {
+    await executeOnDay('chef', 'imp');
+    const troubleBrewing = renderEnd(await current());
+
+    await startDay(withoutMastermind);
+    await executeOnDay('gossip', 'po');
+    const badMoonRising = renderEnd(await current());
+
+    for (const label of ['A good player was executed on the extra day', 'An evil player was executed on the extra day', 'No one was executed on the extra day']) {
+      expect(badMoonRising).toContain(label);
+      expect(troubleBrewing).not.toContain(label);
+    }
+  });
+
+  it('keeps the final-two cause after the Zombuul only seems to die', async () => {
+    const characters = withoutMastermind.map(c => c === 'po' ? 'zombuul' : c);
+    await startDay(characters);
+    for (const c of characters.filter(c => !['gossip', 'sailor', 'zombuul'].includes(c))) await mark(c);
+    await executeOnDay('sailor', 'gossip');
+    expect(await suggestion()).toEqual({ team: 'evil', reason: 'final_two_by_execution' });
+
+    await openNight(db, g.gameId);
+    await mark('zombuul');
+    expect(await suggestion()).toEqual({ team: 'evil', reason: 'final_two_by_execution' });
+  });
+
+  it('uses the Zombuul’s real execution when both deaths happened in the same phase', async () => {
+    await startDay(withoutMastermind.map(c => c === 'po' ? 'zombuul' : c));
+    await mark('zombuul');
+    expect(await suggestion()).toBeNull();
+    await executeOnDay('gossip', 'zombuul');
+    expect(await suggestion()).toEqual({ team: 'good', reason: 'demon_executed' });
   });
 });
 
