@@ -5,9 +5,10 @@ import { phaseRank } from '@/lib/characters/abilities/effects';
 import { moduleFor } from '@/lib/characters/abilities/registry';
 import { suggestWin, type WinReason, type WinSuggestion } from '@/lib/rules/day';
 import { daySeats, executedPlayerOn, extraDayOn } from '@/server/day';
+import { stepOrder } from '@/server/effects';
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
-import { lockNightGame, nightNumber, type Rings } from '@/server/nightLoad';
+import { loadSnapshot, lockNightGame, nightNumber, placeWithoutStep, usesKillBox, type Rings } from '@/server/nightLoad';
 
 export type { WinReason, WinSuggestion };
 
@@ -23,18 +24,33 @@ export async function winSuggestion(db: Db, gameId: string): Promise<{ win: WinS
   const executedPlayer = isDay ? await executedPlayerOn(db, gameId, phase) : null;
   const { rows: deaths } = await db.query<{
     player_id: string; phase: string; cause: string; step_action_id: string | null; has_appears_dead: boolean;
+    acting: string | null; source: string | null;
   }>(
     `select d.player_id, d.phase, d.cause::text as cause, d.step_action_id,
+            a.character_id_used as acting, d.source_character_id as source,
             exists (select 1 from status_effects e where e.game_id = d.game_id and e.player_id = d.player_id and e.phase = d.phase
                     and e.step_action_id is not distinct from d.step_action_id and e.effect = 'appears_dead') as has_appears_dead
-     from deaths d where d.game_id = $1 order by d.created_at, d.id`, [gameId]);
+     from deaths d left join night_actions a on a.id = d.step_action_id
+     where d.game_id = $1 order by d.created_at, d.id`, [gameId]);
 
   // The appearance mark belongs to the first death of this player in that step (or phase, by hand).
   const deathGroup = (d: (typeof deaths)[number]) => `${d.player_id} ${d.phase} ${d.step_action_id ?? ''}`;
-  const newestFirst = realDeaths(
+  const landed = realDeaths(
     deaths.map(d => ({ ...d, seatId: deathGroup(d) })),
     deaths.filter(d => d.has_appears_dead).map(d => ({ seatId: deathGroup(d), effect: 'appears_dead' })),
-  ).reverse().sort((a, b) => phaseRank(b.phase) - phaseRank(a.phase));
+  );
+
+  // Generic steps can be confirmed in any order. Keep saved order within each step and in nights with only the kill box.
+  const orderedNights = new Set(landed
+    .filter(d => d.phase.startsWith('N') && d.acting !== null && !usesKillBox(d.acting))
+    .map(d => d.phase));
+  const nightsWithManualDeaths = [...orderedNights].filter(p => landed.some(d => d.phase === p && d.acting === null));
+  const atDusk = new Map(await Promise.all(nightsWithManualDeaths.map(async p => [p, await loadSnapshot(db, gameId, p)] as const)));
+  const orderOf = (d: (typeof landed)[number]) => {
+    if (!orderedNights.has(d.phase)) return 0;
+    return d.acting === null ? placeWithoutStep(d.phase, d.source, atDusk.get(d.phase) ?? []) : stepOrder(d.phase, d.acting);
+  };
+  const newestFirst = landed.reverse().sort((a, b) => phaseRank(b.phase) - phaseRank(a.phase) || orderOf(b) - orderOf(a));
 
   // How the most recent Demon died (a starpassed Imp's seat still says imp).
   const demonPlayers = new Set(seats.filter(s => getCharacter(s.characterId).team === 'demon').map(s => s.playerId));

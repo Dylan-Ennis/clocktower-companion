@@ -57,9 +57,11 @@ describe('winSuggestion', () => {
     await executeOnDay('scarletwoman', 'chef');
     expect((await winSuggestion(db, g.gameId)).win).toEqual({ team: 'evil', reason: 'final_two_by_execution' });
   });
-  it('evil wins by the kill when the Demon kills down to two at night', async () => {
-    for (const c of ['washerwoman', 'slayer', 'virgin', 'empath', 'mayor', 'soldier', 'saint', 'poisoner']) await markDeath(db, g.gameId, id(c));
-    await openNight(db, g.gameId); // night 2, three alive: Chef, Scarlet Woman, Imp
+  it('evil wins by the kill when the Imp kills down to two after a death marked at night', async () => {
+    for (const c of ['washerwoman', 'slayer', 'virgin', 'mayor', 'soldier', 'saint', 'poisoner']) await markDeath(db, g.gameId, id(c));
+    expect(await nightView(db, g.gameId)).toMatchObject({ phase: 'D1', canDusk: true });
+    await openNight(db, g.gameId);
+    await markDeath(db, g.gameId, id('empath'));
     const imp = g.seatOf('imp');
     const p = (await openPrompt(db, imp))!;
     await submitPrompt(db, imp, { promptId: p.promptId, targetSeatIds: [id('chef')] });
@@ -97,12 +99,13 @@ describe('Bad Moon Rising win suggestions', () => {
     await openNight(db, g.gameId);
     await toDay();
   };
-  const resolveDevilsAdvocate = async (target: string) => {
-    const player = g.seatOf('devilsadvocate');
+  const chooseAndConfirm = async (character: string, target: string) => {
+    const player = g.seatOf(character);
     const prompt = await openPrompt(db, player);
-    await submitPrompt(db, player, { promptId: prompt!.promptId, targetSeatIds: [id(target)] });
+    if (!prompt) throw new Error(`Expected a prompt for ${character}`);
+    await submitPrompt(db, player, { promptId: prompt.promptId, targetSeatIds: [id(target)] });
     const row = (await nightView(db, g.gameId)).rows.find(r => r.kind === 'character' && r.seatId === player.id);
-    if (row?.kind !== 'character' || !row.step?.prefill) throw new Error('Expected the Devil’s Advocate step');
+    if (row?.kind !== 'character' || !row.step?.prefill) throw new Error(`Expected a step for ${character}`);
     await confirmStep(db, g.gameId, { seatId: player.id, result: row.step.prefill });
   };
 
@@ -129,7 +132,7 @@ describe('Bad Moon Rising win suggestions', () => {
     await executeOnDay('gossip', 'po');
     await openNight(db, g.gameId);
     await mark('mastermind');
-    await resolveDevilsAdvocate('devilsadvocate');
+    await chooseAndConfirm('devilsadvocate', 'devilsadvocate');
     await toDay();
     await executeOnDay('gossip', 'devilsadvocate');
     expect((await current()).day?.survivedExecutionSeatId).toBe(id('devilsadvocate'));
@@ -140,7 +143,7 @@ describe('Bad Moon Rising win suggestions', () => {
     await startDay([...cast, 'goon']);
     await executeOnDay('gossip', 'po');
     await openNight(db, g.gameId);
-    await resolveDevilsAdvocate('goon');
+    await chooseAndConfirm('devilsadvocate', 'goon');
     await toDay();
     expect((await current()).seats.find(s => s.id === id('goon'))?.alignment).toBe('evil');
     await executeOnDay('gossip', 'goon');
@@ -208,8 +211,12 @@ describe('Bad Moon Rising win suggestions', () => {
 
   it.each([false, true])('refuses dusk on the extra day with execution recorded = %s', async executed => {
     await startDay();
-    await startExtraDay();
+    await executeOnDay('gossip', 'po');
+    expect(await nightView(db, g.gameId)).toMatchObject({ phase: 'D1', canDusk: true });
+    await openNight(db, g.gameId);
+    await toDay();
     if (executed) await executeOnDay('gossip', 'mastermind');
+    expect(await nightView(db, g.gameId)).toMatchObject({ phase: 'D2', canDusk: false });
     await setDayTimer(db, g.gameId, { action: 'start', minutes: 5 });
     const duskState = () => db.query(
       `select g.current_phase, g.day_timer_ends_at, p.ended_at,
@@ -236,6 +243,32 @@ describe('Bad Moon Rising win suggestions', () => {
       expect(badMoonRising).toContain(label);
       expect(troubleBrewing).not.toContain(label);
     }
+  });
+
+  it.each([
+    ['po', 'godfather'],
+    ['godfather', 'po'],
+  ])('uses the Godfather’s later kill when confirming %s before %s', async (first, second) => {
+    await startDay(['chambermaid', 'gossip', 'tinker', 'godfather', 'po']);
+    await markDeath(db, g.gameId, id('tinker'), { abilityOfSeatId: id('tinker') });
+    await openNight(db, g.gameId);
+
+    const target = (character: string) => character === 'po' ? 'chambermaid' : 'gossip';
+    await chooseAndConfirm(first, target(first));
+    await chooseAndConfirm(second, target(second));
+    const expected = { team: 'evil', reason: 'final_two' };
+    expect(await suggestion()).toEqual(expected);
+    await toDay();
+    expect(await suggestion()).toEqual(expected);
+  });
+
+  it('places the Tinker’s night death after the Po even when it is marked first', async () => {
+    await startDay(['chambermaid', 'gossip', 'tinker', 'godfather', 'po']);
+    await mark('chambermaid');
+    await openNight(db, g.gameId);
+    await markDeath(db, g.gameId, id('tinker'), { abilityOfSeatId: id('tinker') });
+    await chooseAndConfirm('po', 'gossip');
+    expect(await suggestion()).toEqual({ team: 'evil', reason: 'final_two' });
   });
 
   it('keeps the final-two cause after the Zombuul only seems to die', async () => {

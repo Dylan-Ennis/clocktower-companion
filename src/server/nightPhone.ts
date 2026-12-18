@@ -48,10 +48,11 @@ interface PromptRow {
   not_seat_ids: string[];
   allow_self: boolean;
   record_as: 'night_action' | 'suspicion';
+  waits_for_seat_id: string | null;
 }
 
 const PROMPT_COLUMNS = ['id', 'phase', 'kind', 'acting_character_id', 'title', 'header', 'choose_count', 'optional', 'choose_character',
-  'targets_must_be', 'not_seat_ids', 'allow_self', 'record_as'].map(c => `np.${c}`).join(', ');
+  'targets_must_be', 'not_seat_ids', 'allow_self', 'record_as', 'waits_for_seat_id'].map(c => `np.${c}`).join(', ');
 
 /**
  * A prompt the player can answer. One that waits for another player's choice does not exist for
@@ -156,7 +157,9 @@ function answers(p: PromptRow, seatId: string, scriptId: string, snapshot: Snaps
 }
 
 /** Records the player's choice. The response never echoes it back. */
-export async function submitPrompt(db: Db, seat: SeatRow, input: { promptId: string; targetSeatIds: string[]; characterId?: string | null }): Promise<Rings> {
+export async function submitPrompt(db: Db, seat: SeatRow, input: {
+  promptId: string; targetSeatIds: string[]; characterId?: string | null; displayedHeader?: string | null;
+}): Promise<Rings> {
   if (!isUuid(input.promptId)) throw new AppError('PROMPT_CLOSED', 'That prompt is no longer open');
   return db.transaction(async tx => {
     const game = await lockNightGame(tx, seat.gameId);
@@ -173,6 +176,10 @@ export async function submitPrompt(db: Db, seat: SeatRow, input: { promptId: str
     );
     const p = rows[0];
     if (!p) throw new AppError('PROMPT_CLOSED', 'That prompt is no longer open');
+    // Keep the prompt open if the phone confirmed before it saw the updated choice.
+    if (p.waits_for_seat_id !== null && input.displayedHeader !== undefined && input.displayedHeader !== p.header) {
+      throw new AppError('PROMPT_CHANGED', 'This question changed. Check the update and confirm again.');
+    }
 
     const snapshot = await loadSnapshot(tx, seat.gameId, p.phase);
     const playerOf = new Map(snapshot.map(s => [s.seatId, s.playerId]));

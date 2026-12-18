@@ -123,6 +123,30 @@ describe('Review Focus 4: the Demon waits for the Lunatic', () => {
       expect(await atDawn()).toMatchObject({ kind: 'nothing' });
     });
 
+    it('tells the Demon at dawn when the matching prompt went unanswered', async () => {
+      await submit('lunatic', 'fool', 'goon');
+      expect(await prompt('po')).toMatchObject({ header: 'The Lunatic chose P3, P6' });
+      const toldAtDawn = (await row('lunatic')).toldAtDawn;
+      expect(await atDawn()).toEqual({ kind: 'info', text: 'The Lunatic chose P3, P6 tonight.' });
+      expect(toldAtDawn).toEqual([id('po')]);
+    });
+
+    it('keeps the prompt open if the Demon answers after its displayed header changed', async () => {
+      await releasePrompt(db, g.gameId, id('po'));
+      const open = (await prompt('po'))!;
+      expect(open.header).toBe('The Lunatic has not chosen');
+      await submit('lunatic', 'fool', 'goon');
+
+      const answer = (displayedHeader: string | null) => submitPrompt(db, g.seatOf('po'), {
+        promptId: open.promptId, targetSeatIds: [id('fool')], displayedHeader,
+      });
+      expect((await errOf(answer(open.header)))?.code).toBe('PROMPT_CHANGED');
+      const updated = (await prompt('po'))!;
+      expect(updated).toMatchObject({ promptId: open.promptId, header: 'The Lunatic chose P3, P6' });
+      await answer(updated.header);
+      expect(await atDawn()).toMatchObject({ kind: 'nothing' });
+    });
+
     it('answered before the Lunatic chose: at dawn, though the Lunatic’s step is not confirmed', async () => {
       await releasePrompt(db, g.gameId, id('po'));
       await submit('po', 'fool');

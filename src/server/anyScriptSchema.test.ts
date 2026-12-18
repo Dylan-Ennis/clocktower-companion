@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { PGlite } from '@electric-sql/pglite';
+import { getCharacter } from '@/lib/characters';
 import { createTestDb } from '@/server/testDb';
 import { applyMigrations } from '@/server/db';
 import type { Db } from '@/server/db';
@@ -45,6 +46,13 @@ describe('any-script schema', () => {
   it.each(newValues)('has the new %s values', async (type, values) => {
     const { rows } = await db.query<{ v: string }>(`select unnest(enum_range(null::${type}))::text as v`);
     expect(rows.map(r => r.v)).toEqual(expect.arrayContaining(values));
+  });
+
+  it('seeds the Sailor summary with protection against dying from any cause', async () => {
+    const { rows } = await db.query<{ ability_text: string }>('select ability_text from characters where id = $1', ['sailor']);
+    const abilityText = getCharacter('sailor').abilityText;
+    expect(rows).toEqual([{ ability_text: abilityText }]);
+    expect(abilityText).toMatch(/A healthy Sailor cannot die.$/);
   });
 
   it('night_prompts accepts choose_count 0 to 3 and refuses 4', async () => {

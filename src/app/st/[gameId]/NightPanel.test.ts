@@ -19,14 +19,26 @@ const row = (more: Partial<NightRowCharacter> = {}): NightRowCharacter => ({
 const nightOf = (...rows: NightRowCharacter[]): NightView => ({
   phase: 'N3', isNight: true, promptsOpen: true, canDusk: false, canDawn: true, progress: { submitted: 4, total: 4, waitingOnSeatIds: [] }, held: [], rows,
 });
-const html = (r: NightRowCharacter) => {
+const renderNight = (night: NightView) => {
   const view = {
-    game: { id: 'g', playMode: 'in_person' }, night: nightOf(r), seats: Object.entries(NAMES).map(([id, displayName]) => ({ id, displayName })),
+    game: { id: 'g', playMode: 'in_person' }, night, seats: Object.entries(NAMES).map(([id, displayName]) => ({ id, displayName })),
     characters: Object.entries(CHARACTERS).map(([id, name]) => ({ id, name, team: 'demon' })),
   } as unknown as StView;
   return renderToStaticMarkup(createElement(ConfirmProvider, null, createElement(NightPanel, { view, act: async () => undefined })));
 };
+const html = (r: NightRowCharacter) => renderNight(nightOf(r));
 const die = (...seatIds: string[]) => seatIds.map(seatId => ({ seatId, cause: 'demon_kill' as const }));
+
+it('only shows the Dusk instruction and button when another night can start', () => {
+  const day = { ...nightOf(), phase: 'D2', isNight: false, promptsOpen: false, canDawn: false };
+  const ordinaryDay = renderNight({ ...day, canDusk: true });
+  expect(ordinaryDay).toContain('start the night.');
+  expect(ordinaryDay).toContain('Dusk: send prompts');
+
+  const extraDay = renderNight(day);
+  expect(extraDay).not.toContain('start the night.');
+  expect(extraDay).not.toContain('Dusk: send prompts');
+});
 
 describe('the poison control', () => {
   it('says "Auto: poisoned" for poison from any character, not for the Storyteller’s own call', () => {

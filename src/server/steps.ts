@@ -286,6 +286,17 @@ function victimChanged(suggestion: Resolution, confirmed: Resolution): boolean {
   return !allowedResults(suggestion, was).some(r => prefillKey(toStepResult(r)) === prefillKey(was));
 }
 
+/** Checks saved revivals against the current suggestion, even after the optional choice disappears. */
+function revivalChanged(suggestion: Resolution, confirmed: Resolution): boolean {
+  if (!confirmed.revivals.length) return false;
+  const was = toStepResult(confirmed);
+  const saved = [...was.revivals].sort();
+  return !allowedResults(suggestion, was).some(r => {
+    const allowed = r.revivals.map(v => v.seatId).sort();
+    return allowed.length === saved.length && allowed.every((id, i) => id === saved[i]);
+  });
+}
+
 export interface GenericStep {
   step: LoadedStep;
   /** What the character's module suggests as the night stands now. */
@@ -356,7 +367,9 @@ export function genericStep(night: LoadedNight, index: number): GenericStep | nu
   const key = action?.prefillKey ?? null;
   return {
     step, suggestion, prefill, confirmed: confirmed && toStepResult(confirmed),
-    outOfDate: confirmed !== null && key !== null && (key !== suggestionKey(suggestion) || victimChanged(suggestion, confirmed)),
+    outOfDate: confirmed !== null && key !== null && (
+      key !== suggestionKey(suggestion) || victimChanged(suggestion, confirmed) || revivalChanged(suggestion, confirmed)
+    ),
     turned: turn !== null && !suggestion.abilityWorked,
   };
 }

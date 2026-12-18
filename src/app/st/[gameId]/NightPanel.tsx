@@ -58,7 +58,7 @@ export function NightPanel({ view, act }: { view: StView; act: Act }) {
             </p>
           )}
           {night.isNight && !night.promptsOpen && <p className="text-mist">When everyone has seen their role, send the night prompts.</p>}
-          {!night.isNight && (
+          {!night.isNight && night.canDusk && (
             <p className="text-mist">
               {view.game.playMode === 'online'
                 ? 'Players talk in the chat and vote on their phones. When the day ends, start the night.'

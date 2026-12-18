@@ -29,7 +29,7 @@ export const pukka: CharacterModule = {
     if (!isHealthy(me, state.effects.filter(e => !ownPoison(e)))) {
       return resolution('poisoned_no_effect', { abilityWorked: false, effects: victims.map(poison) });
     }
-    const poisoned = action.targetSeatIds.map(poison);
+    const poisoned = action.targetSeatIds.filter(target => !state.poisonClearedSeatIds?.has(target)).map(poison);
     if (victims.length === 0 && poisoned.length === 0) return resolution('no_action');
     // The new poison comes first, then the death (wiki). The Pukka's poison on itself stops neither.
     const others = [...state.effects, ...poisoned].filter(e => !ownPoison(e));

@@ -7,6 +7,7 @@ import { buildNightState, judgedAt, standingAt } from '@/lib/characters/abilitie
 import type { Resolution, StepChoice, StepResult } from '@/lib/characters/abilities/types';
 import { checkInfo, infoGivenOnNight, infoKindFor, infoNote, startInfoKindFor, suggestInfo, type InfoDraft, type InfoKind, type RavenPreset } from '@/lib/rules/info';
 import { triggeredPromptFor } from '@/lib/rules/prompts';
+import { extraDayOn } from '@/server/day';
 import { appearsDeadSql } from '@/server/effects';
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
@@ -133,12 +134,13 @@ function killActionOf(actions: LoadedAction[]): LoadedAction | undefined {
 
 /** The Storyteller's live night: the checklist in official order, built from the dusk snapshot. */
 export async function nightView(db: Db, gameId: string): Promise<NightView> {
-  const { rows: [game] } = await db.query<{ status: string; current_phase: string }>(
-    'select status, current_phase from games where id = $1', [gameId]);
+  const { rows: [game] } = await db.query<{ current_phase: string; script_id: string }>(
+    'select current_phase, script_id from games where id = $1', [gameId]);
   const phase = game.current_phase;
   const empty = { submitted: 0, total: 0, waitingOnSeatIds: [] };
   if (!phase.startsWith('N')) {
-    return { phase, isNight: false, promptsOpen: false, canDusk: true, canDawn: false, progress: empty, held: [], rows: [] };
+    const extraDay = await extraDayOn(db, gameId, phase, game.script_id);
+    return { phase, isNight: false, promptsOpen: false, canDusk: extraDay?.endsOnPhase !== phase, canDawn: false, progress: empty, held: [], rows: [] };
   }
   const snapshot = await loadSnapshot(db, gameId, phase);
   if (snapshot.length === 0) {

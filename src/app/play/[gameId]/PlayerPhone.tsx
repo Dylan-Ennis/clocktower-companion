@@ -83,18 +83,16 @@ export function PlayerPhone() {
         setOffsetMs(inUse => steadyOffset(inUse, measured));
       }
       if (v.screen !== 'waiting') setSheet(null);
-      // Dawn (or the ST) closed the prompt while it was open: put it away.
-      // An open prompt stays open while a card arrives; it's put away only when the night closed it.
       if (v.screen === 'waiting' || v.screen === 'ended' || v.screen === 'lobby') setPrompt(null);
-      // A card arriving (dawn) may mean the night closed this prompt: ask, and put it away if so.
-      else if (v.screen === 'reveal_ready') {
-        const still = await api<{ prompt: PromptView | null }>(`/api/games/${gameId}/prompt`).catch(() => null);
-        if (mine === latest.current && still && !still.prompt) setPrompt(null);
-      }
-      // What stands above an open question can change (whom the Lunatic chose).
-      else if (v.screen === 'prompt_ready' && promptOpen.current) {
-        const now = await api<{ prompt: PromptView | null }>(`/api/games/${gameId}/prompt`).catch(() => null);
-        if (mine === latest.current && now?.prompt) setPrompt(p => (p && p.promptId === now.prompt!.promptId && p.header !== now.prompt!.header ? now.prompt : p));
+      else if (promptOpen.current) {
+        // A card can arrive while the question is open. Refresh its header and keep the player's picks.
+        const current = await api<{ prompt: PromptView | null }>(`/api/games/${gameId}/prompt`).catch(() => null);
+        if (mine !== latest.current) return;
+        if (current) {
+          const updated = current.prompt;
+          if (!updated) setPrompt(null);
+          else setPrompt(p => p?.promptId === updated.promptId && p.header !== updated.header ? updated : p);
+        }
       }
       setError('');
     } catch (err) {
@@ -173,13 +171,18 @@ export function PlayerPhone() {
     setBusy(true);
     setError('');
     try {
-      await api(`/api/games/${gameId}/prompt`, { method: 'POST', body: { promptId: prompt.promptId, targetSeatIds, ...(characterId === null ? {} : { characterId }) } });
+      await api(`/api/games/${gameId}/prompt`, { method: 'POST', body: {
+        promptId: prompt.promptId, targetSeatIds, displayedHeader: prompt.header, ...(characterId === null ? {} : { characterId }),
+      } });
       setPrompt(null);
       await refresh();
     } catch (err) {
       if (err instanceof ApiError && err.code === 'PROMPT_CLOSED') {
         setPrompt(null);
         await refresh();
+      } else if (err instanceof ApiError && err.code === 'PROMPT_CHANGED') {
+        await refresh();
+        setError(err.message);
       } else {
         setError(err instanceof ApiError ? err.message : 'Could not send. Try again.');
       }
