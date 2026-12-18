@@ -1,0 +1,1169 @@
+{
+  "games": [
+    {
+      "storyteller_player_id": "ST",
+      "script_id": "bad-moon-rising",
+      "player_count": 7,
+      "traveller_count": 0,
+      "townsfolk_count": 4,
+      "outsider_count": 1,
+      "minion_count": 1,
+      "demon_count": 1,
+      "info_view_mode": "view_once",
+      "logging_level": "light",
+      "current_phase": "D2",
+      "status": "ended",
+      "winning_team": "good",
+      "win_reason": "demon_executed",
+      "final_day": 2,
+      "final_alive_count": 3,
+      "is_practice": true,
+      "notes": null,
+      "play_mode": "in_person"
+    }
+  ],
+  "game_setup": [
+    {
+      "demon_bluff_1": "grandmother",
+      "demon_bluff_2": "chambermaid",
+      "demon_bluff_3": "exorcist",
+      "red_herring_player_id": null,
+      "drunk_shown_character_id": "pukka",
+      "baron_in_play": true,
+      "setup_notes": null
+    }
+  ],
+  "seats": [
+    {
+      "player_id": "P1",
+      "seat_number": 1,
+      "starting_character_id": "gossip",
+      "starting_alignment": "good",
+      "current_character_id": "gossip",
+      "current_alignment": "good",
+      "drunk_shown_character_id": null,
+      "final_character_id": "gossip",
+      "final_alignment": "good",
+      "is_traveller": false,
+      "is_alive": false,
+      "died_in_phase": "N2",
+      "death_cause": "ability",
+      "survived": false,
+      "ghost_vote_used": false,
+      "experience_note": null
+    },
+    {
+      "player_id": "P2",
+      "seat_number": 2,
+      "starting_character_id": "innkeeper",
+      "starting_alignment": "good",
+      "current_character_id": "innkeeper",
+      "current_alignment": "good",
+      "drunk_shown_character_id": null,
+      "final_character_id": "innkeeper",
+      "final_alignment": "good",
+      "is_traveller": false,
+      "is_alive": true,
+      "died_in_phase": null,
+      "death_cause": null,
+      "survived": true,
+      "ghost_vote_used": false,
+      "experience_note": null
+    },
+    {
+      "player_id": "P3",
+      "seat_number": 3,
+      "starting_character_id": "courtier",
+      "starting_alignment": "good",
+      "current_character_id": "courtier",
+      "current_alignment": "good",
+      "drunk_shown_character_id": null,
+      "final_character_id": "courtier",
+      "final_alignment": "good",
+      "is_traveller": false,
+      "is_alive": false,
+      "died_in_phase": "N2",
+      "death_cause": "demon_kill",
+      "survived": false,
+      "ghost_vote_used": false,
+      "experience_note": null
+    },
+    {
+      "player_id": "P4",
+      "seat_number": 4,
+      "starting_character_id": "sailor",
+      "starting_alignment": "good",
+      "current_character_id": "sailor",
+      "current_alignment": "good",
+      "drunk_shown_character_id": null,
+      "final_character_id": "sailor",
+      "final_alignment": "good",
+      "is_traveller": false,
+      "is_alive": true,
+      "died_in_phase": null,
+      "death_cause": null,
+      "survived": true,
+      "ghost_vote_used": false,
+      "experience_note": null
+    },
+    {
+      "player_id": "P5",
+      "seat_number": 5,
+      "starting_character_id": "lunatic",
+      "starting_alignment": "good",
+      "current_character_id": "lunatic",
+      "current_alignment": "good",
+      "drunk_shown_character_id": "pukka",
+      "final_character_id": "lunatic",
+      "final_alignment": "good",
+      "is_traveller": false,
+      "is_alive": false,
+      "died_in_phase": "D1",
+      "death_cause": "execution",
+      "survived": false,
+      "ghost_vote_used": false,
+      "experience_note": null
+    },
+    {
+      "player_id": "P6",
+      "seat_number": 6,
+      "starting_character_id": "godfather",
+      "starting_alignment": "evil",
+      "current_character_id": "godfather",
+      "current_alignment": "evil",
+      "drunk_shown_character_id": null,
+      "final_character_id": "godfather",
+      "final_alignment": "evil",
+      "is_traveller": false,
+      "is_alive": true,
+      "died_in_phase": null,
+      "death_cause": null,
+      "survived": true,
+      "ghost_vote_used": false,
+      "experience_note": null
+    },
+    {
+      "player_id": "P7",
+      "seat_number": 7,
+      "starting_character_id": "pukka",
+      "starting_alignment": "evil",
+      "current_character_id": "pukka",
+      "current_alignment": "evil",
+      "drunk_shown_character_id": null,
+      "final_character_id": "pukka",
+      "final_alignment": "evil",
+      "is_traveller": false,
+      "is_alive": false,
+      "died_in_phase": "D2",
+      "death_cause": "execution",
+      "survived": false,
+      "ghost_vote_used": false,
+      "experience_note": null
+    }
+  ],
+  "phases": [
+    {
+      "phase": "N1",
+      "alive_count_at_start": 7
+    },
+    {
+      "phase": "D1",
+      "alive_count_at_start": 7
+    },
+    {
+      "phase": "N2",
+      "alive_count_at_start": 6
+    },
+    {
+      "phase": "D2",
+      "alive_count_at_start": 4
+    }
+  ],
+  "night_prompts": [
+    {
+      "phase": "N1",
+      "seat_id": "S1",
+      "kind": "dusk",
+      "character_id": "gossip",
+      "acting_character_id": "gossip",
+      "alive_at_dusk": true,
+      "title": "Pick the player you suspect most",
+      "header": null,
+      "choose_count": 1,
+      "allow_self": false,
+      "record_as": "suspicion",
+      "st_poisoned": null,
+      "preset": null
+    },
+    {
+      "phase": "N1",
+      "seat_id": "S2",
+      "kind": "dusk",
+      "character_id": "innkeeper",
+      "acting_character_id": "innkeeper",
+      "alive_at_dusk": true,
+      "title": "Pick the player you suspect most",
+      "header": null,
+      "choose_count": 1,
+      "allow_self": false,
+      "record_as": "suspicion",
+      "st_poisoned": null,
+      "preset": null
+    },
+    {
+      "phase": "N1",
+      "seat_id": "S3",
+      "kind": "dusk",
+      "character_id": "courtier",
+      "acting_character_id": "courtier",
+      "alive_at_dusk": true,
+      "title": "Choose a character to make drunk (or skip)",
+      "header": null,
+      "choose_count": 0,
+      "allow_self": true,
+      "record_as": "night_action",
+      "st_poisoned": null,
+      "preset": null
+    },
+    {
+      "phase": "N1",
+      "seat_id": "S4",
+      "kind": "dusk",
+      "character_id": "sailor",
+      "acting_character_id": "sailor",
+      "alive_at_dusk": true,
+      "title": "Choose a player to drink with",
+      "header": null,
+      "choose_count": 1,
+      "allow_self": true,
+      "record_as": "night_action",
+      "st_poisoned": null,
+      "preset": null
+    },
+    {
+      "phase": "N1",
+      "seat_id": "S5",
+      "kind": "dusk",
+      "character_id": "lunatic",
+      "acting_character_id": "pukka",
+      "alive_at_dusk": true,
+      "title": "Choose a player to poison",
+      "header": null,
+      "choose_count": 1,
+      "allow_self": true,
+      "record_as": "night_action",
+      "st_poisoned": null,
+      "preset": null
+    },
+    {
+      "phase": "N1",
+      "seat_id": "S6",
+      "kind": "dusk",
+      "character_id": "godfather",
+      "acting_character_id": "godfather",
+      "alive_at_dusk": true,
+      "title": "Pick the player you suspect most",
+      "header": null,
+      "choose_count": 1,
+      "allow_self": false,
+      "record_as": "suspicion",
+      "st_poisoned": null,
+      "preset": null
+    },
+    {
+      "phase": "N1",
+      "seat_id": "S7",
+      "kind": "dusk",
+      "character_id": "pukka",
+      "acting_character_id": "pukka",
+      "alive_at_dusk": true,
+      "title": "Choose a player to poison",
+      "header": "The Lunatic chose P1",
+      "choose_count": 1,
+      "allow_self": true,
+      "record_as": "night_action",
+      "st_poisoned": null,
+      "preset": null
+    },
+    {
+      "phase": "N2",
+      "seat_id": "S1",
+      "kind": "dusk",
+      "character_id": "gossip",
+      "acting_character_id": "gossip",
+      "alive_at_dusk": true,
+      "title": "Pick the player you suspect most",
+      "header": null,
+      "choose_count": 1,
+      "allow_self": false,
+      "record_as": "suspicion",
+      "st_poisoned": null,
+      "preset": null
+    },
+    {
+      "phase": "N2",
+      "seat_id": "S2",
+      "kind": "dusk",
+      "character_id": "innkeeper",
+      "acting_character_id": "innkeeper",
+      "alive_at_dusk": true,
+      "title": "Choose two players to put up for the night",
+      "header": null,
+      "choose_count": 2,
+      "allow_self": true,
+      "record_as": "night_action",
+      "st_poisoned": null,
+      "preset": null
+    },
+    {
+      "phase": "N2",
+      "seat_id": "S3",
+      "kind": "dusk",
+      "character_id": "courtier",
+      "acting_character_id": "courtier",
+      "alive_at_dusk": true,
+      "title": "Choose a character to make drunk (or skip)",
+      "header": null,
+      "choose_count": 0,
+      "allow_self": true,
+      "record_as": "night_action",
+      "st_poisoned": null,
+      "preset": null
+    },
+    {
+      "phase": "N2",
+      "seat_id": "S4",
+      "kind": "dusk",
+      "character_id": "sailor",
+      "acting_character_id": "sailor",
+      "alive_at_dusk": true,
+      "title": "Choose a player to drink with",
+      "header": null,
+      "choose_count": 1,
+      "allow_self": true,
+      "record_as": "night_action",
+      "st_poisoned": null,
+      "preset": null
+    },
+    {
+      "phase": "N2",
+      "seat_id": "S5",
+      "kind": "dusk",
+      "character_id": "lunatic",
+      "acting_character_id": "pukka",
+      "alive_at_dusk": false,
+      "title": "Pick the player you suspect most",
+      "header": null,
+      "choose_count": 1,
+      "allow_self": false,
+      "record_as": "suspicion",
+      "st_poisoned": null,
+      "preset": null
+    },
+    {
+      "phase": "N2",
+      "seat_id": "S6",
+      "kind": "dusk",
+      "character_id": "godfather",
+      "acting_character_id": "godfather",
+      "alive_at_dusk": true,
+      "title": "Choose a player to kill",
+      "header": null,
+      "choose_count": 1,
+      "allow_self": true,
+      "record_as": "night_action",
+      "st_poisoned": null,
+      "preset": null
+    },
+    {
+      "phase": "N2",
+      "seat_id": "S7",
+      "kind": "dusk",
+      "character_id": "pukka",
+      "acting_character_id": "pukka",
+      "alive_at_dusk": true,
+      "title": "Choose a player to poison",
+      "header": null,
+      "choose_count": 1,
+      "allow_self": true,
+      "record_as": "night_action",
+      "st_poisoned": null,
+      "preset": null
+    }
+  ],
+  "night_actions": [
+    {
+      "phase": "N1",
+      "player_id": "P5",
+      "character_id_used": "pukka",
+      "target_1_id": "P1",
+      "target_2_id": null,
+      "was_poisoned": false,
+      "was_drunk": false,
+      "ability_worked": false,
+      "outcome": null
+    },
+    {
+      "phase": "N1",
+      "player_id": "P7",
+      "character_id_used": "pukka",
+      "target_1_id": "P3",
+      "target_2_id": null,
+      "was_poisoned": false,
+      "was_drunk": false,
+      "ability_worked": true,
+      "outcome": "recorded"
+    },
+    {
+      "phase": "N2",
+      "player_id": "P6",
+      "character_id_used": "godfather",
+      "target_1_id": "P1",
+      "target_2_id": null,
+      "was_poisoned": false,
+      "was_drunk": false,
+      "ability_worked": true,
+      "outcome": "recorded"
+    },
+    {
+      "phase": "N2",
+      "player_id": "P7",
+      "character_id_used": "pukka",
+      "target_1_id": "P2",
+      "target_2_id": null,
+      "was_poisoned": false,
+      "was_drunk": false,
+      "ability_worked": true,
+      "outcome": "kill_succeeded"
+    }
+  ],
+  "status_effects": [
+    {
+      "phase": "N1",
+      "player_id": "P3",
+      "effect": "poisoned",
+      "source_player_id": "P7"
+    },
+    {
+      "phase": "N2",
+      "player_id": "P2",
+      "effect": "poisoned",
+      "source_player_id": "P7"
+    }
+  ],
+  "info_given": [
+    {
+      "phase": "N1",
+      "player_id": "P1",
+      "info_type": "nothing",
+      "shown_player_1_id": null,
+      "shown_player_2_id": null,
+      "shown_character_id": null,
+      "shown_number": null,
+      "info_text": "Nothing new for you tonight.",
+      "info_is_true": "n_a",
+      "registered_as_note": null
+    },
+    {
+      "phase": "N1",
+      "player_id": "P1",
+      "info_type": "role",
+      "shown_player_1_id": null,
+      "shown_player_2_id": null,
+      "shown_character_id": "gossip",
+      "shown_number": null,
+      "info_text": null,
+      "info_is_true": "true",
+      "registered_as_note": null
+    },
+    {
+      "phase": "N1",
+      "player_id": "P2",
+      "info_type": "nothing",
+      "shown_player_1_id": null,
+      "shown_player_2_id": null,
+      "shown_character_id": null,
+      "shown_number": null,
+      "info_text": "Nothing new for you tonight.",
+      "info_is_true": "n_a",
+      "registered_as_note": null
+    },
+    {
+      "phase": "N1",
+      "player_id": "P2",
+      "info_type": "role",
+      "shown_player_1_id": null,
+      "shown_player_2_id": null,
+      "shown_character_id": "innkeeper",
+      "shown_number": null,
+      "info_text": null,
+      "info_is_true": "true",
+      "registered_as_note": null
+    },
+    {
+      "phase": "N1",
+      "player_id": "P3",
+      "info_type": "nothing",
+      "shown_player_1_id": null,
+      "shown_player_2_id": null,
+      "shown_character_id": null,
+      "shown_number": null,
+      "info_text": "Nothing new for you tonight.",
+      "info_is_true": "n_a",
+      "registered_as_note": null
+    },
+    {
+      "phase": "N1",
+      "player_id": "P3",
+      "info_type": "role",
+      "shown_player_1_id": null,
+      "shown_player_2_id": null,
+      "shown_character_id": "courtier",
+      "shown_number": null,
+      "info_text": null,
+      "info_is_true": "true",
+      "registered_as_note": null
+    },
+    {
+      "phase": "N1",
+      "player_id": "P4",
+      "info_type": "nothing",
+      "shown_player_1_id": null,
+      "shown_player_2_id": null,
+      "shown_character_id": null,
+      "shown_number": null,
+      "info_text": "Nothing new for you tonight.",
+      "info_is_true": "n_a",
+      "registered_as_note": null
+    },
+    {
+      "phase": "N1",
+      "player_id": "P4",
+      "info_type": "role",
+      "shown_player_1_id": null,
+      "shown_player_2_id": null,
+      "shown_character_id": "sailor",
+      "shown_number": null,
+      "info_text": null,
+      "info_is_true": "true",
+      "registered_as_note": null
+    },
+    {
+      "phase": "N1",
+      "player_id": "P5",
+      "info_type": "demon_info",
+      "shown_player_1_id": null,
+      "shown_player_2_id": null,
+      "shown_character_id": null,
+      "shown_number": null,
+      "info_text": "Your Minions: P2. Three characters not in play: Gambler, Pacifist, Tinker.",
+      "info_is_true": "n_a",
+      "registered_as_note": null
+    },
+    {
+      "phase": "N1",
+      "player_id": "P5",
+      "info_type": "nothing",
+      "shown_player_1_id": null,
+      "shown_player_2_id": null,
+      "shown_character_id": null,
+      "shown_number": null,
+      "info_text": "Nothing new for you tonight.",
+      "info_is_true": "n_a",
+      "registered_as_note": null
+    },
+    {
+      "phase": "N1",
+      "player_id": "P5",
+      "info_type": "role",
+      "shown_player_1_id": null,
+      "shown_player_2_id": null,
+      "shown_character_id": "pukka",
+      "shown_number": null,
+      "info_text": null,
+      "info_is_true": "false",
+      "registered_as_note": null
+    },
+    {
+      "phase": "N1",
+      "player_id": "P6",
+      "info_type": "characters",
+      "shown_player_1_id": null,
+      "shown_player_2_id": null,
+      "shown_character_id": "lunatic",
+      "shown_number": null,
+      "info_text": "The Outsiders in play: Lunatic.",
+      "info_is_true": "true",
+      "registered_as_note": null
+    },
+    {
+      "phase": "N1",
+      "player_id": "P6",
+      "info_type": "minion_info",
+      "shown_player_1_id": "P7",
+      "shown_player_2_id": null,
+      "shown_character_id": null,
+      "shown_number": null,
+      "info_text": "Your Demon is P7.",
+      "info_is_true": "n_a",
+      "registered_as_note": null
+    },
+    {
+      "phase": "N1",
+      "player_id": "P6",
+      "info_type": "role",
+      "shown_player_1_id": null,
+      "shown_player_2_id": null,
+      "shown_character_id": "godfather",
+      "shown_number": null,
+      "info_text": null,
+      "info_is_true": "true",
+      "registered_as_note": null
+    },
+    {
+      "phase": "N1",
+      "player_id": "P7",
+      "info_type": "demon_info",
+      "shown_player_1_id": null,
+      "shown_player_2_id": null,
+      "shown_character_id": null,
+      "shown_number": null,
+      "info_text": "Your Minions: P6. Three characters not in play: Grandmother, Chambermaid, Exorcist.",
+      "info_is_true": "n_a",
+      "registered_as_note": null
+    },
+    {
+      "phase": "N1",
+      "player_id": "P7",
+      "info_type": "nothing",
+      "shown_player_1_id": null,
+      "shown_player_2_id": null,
+      "shown_character_id": null,
+      "shown_number": null,
+      "info_text": "Nothing new for you tonight.",
+      "info_is_true": "n_a",
+      "registered_as_note": null
+    },
+    {
+      "phase": "N1",
+      "player_id": "P7",
+      "info_type": "players",
+      "shown_player_1_id": "P5",
+      "shown_player_2_id": null,
+      "shown_character_id": "lunatic",
+      "shown_number": null,
+      "info_text": "Your Lunatic is P5.",
+      "info_is_true": "n_a",
+      "registered_as_note": null
+    },
+    {
+      "phase": "N1",
+      "player_id": "P7",
+      "info_type": "role",
+      "shown_player_1_id": null,
+      "shown_player_2_id": null,
+      "shown_character_id": "pukka",
+      "shown_number": null,
+      "info_text": null,
+      "info_is_true": "true",
+      "registered_as_note": null
+    },
+    {
+      "phase": "N2",
+      "player_id": "P1",
+      "info_type": "nothing",
+      "shown_player_1_id": null,
+      "shown_player_2_id": null,
+      "shown_character_id": null,
+      "shown_number": null,
+      "info_text": "Nothing new for you tonight.",
+      "info_is_true": "n_a",
+      "registered_as_note": null
+    },
+    {
+      "phase": "N2",
+      "player_id": "P2",
+      "info_type": "nothing",
+      "shown_player_1_id": null,
+      "shown_player_2_id": null,
+      "shown_character_id": null,
+      "shown_number": null,
+      "info_text": "Nothing new for you tonight.",
+      "info_is_true": "n_a",
+      "registered_as_note": null
+    },
+    {
+      "phase": "N2",
+      "player_id": "P3",
+      "info_type": "nothing",
+      "shown_player_1_id": null,
+      "shown_player_2_id": null,
+      "shown_character_id": null,
+      "shown_number": null,
+      "info_text": "Nothing new for you tonight.",
+      "info_is_true": "n_a",
+      "registered_as_note": null
+    },
+    {
+      "phase": "N2",
+      "player_id": "P4",
+      "info_type": "nothing",
+      "shown_player_1_id": null,
+      "shown_player_2_id": null,
+      "shown_character_id": null,
+      "shown_number": null,
+      "info_text": "Nothing new for you tonight.",
+      "info_is_true": "n_a",
+      "registered_as_note": null
+    },
+    {
+      "phase": "N2",
+      "player_id": "P5",
+      "info_type": "nothing",
+      "shown_player_1_id": null,
+      "shown_player_2_id": null,
+      "shown_character_id": null,
+      "shown_number": null,
+      "info_text": "Nothing new for you tonight.",
+      "info_is_true": "n_a",
+      "registered_as_note": null
+    },
+    {
+      "phase": "N2",
+      "player_id": "P6",
+      "info_type": "nothing",
+      "shown_player_1_id": null,
+      "shown_player_2_id": null,
+      "shown_character_id": null,
+      "shown_number": null,
+      "info_text": "Nothing new for you tonight.",
+      "info_is_true": "n_a",
+      "registered_as_note": null
+    },
+    {
+      "phase": "N2",
+      "player_id": "P7",
+      "info_type": "nothing",
+      "shown_player_1_id": null,
+      "shown_player_2_id": null,
+      "shown_character_id": null,
+      "shown_number": null,
+      "info_text": "Nothing new for you tonight.",
+      "info_is_true": "n_a",
+      "registered_as_note": null
+    }
+  ],
+  "role_changes": [],
+  "deaths": [
+    {
+      "phase": "D1",
+      "player_id": "P5",
+      "cause": "execution",
+      "caused_by_player_id": null
+    },
+    {
+      "phase": "N2",
+      "player_id": "P1",
+      "cause": "ability",
+      "caused_by_player_id": "P6"
+    },
+    {
+      "phase": "N2",
+      "player_id": "P3",
+      "cause": "demon_kill",
+      "caused_by_player_id": "P7"
+    },
+    {
+      "phase": "D2",
+      "player_id": "P7",
+      "cause": "execution",
+      "caused_by_player_id": null
+    }
+  ],
+  "nominations": [
+    {
+      "phase": "D1",
+      "nominator_id": "P1",
+      "nominee_id": "P5",
+      "vote_count": 7,
+      "alive_count": 7,
+      "threshold_needed": 4,
+      "on_the_block": true,
+      "executed": true,
+      "voting_order": null
+    },
+    {
+      "phase": "D2",
+      "nominator_id": "P2",
+      "nominee_id": "P7",
+      "vote_count": 4,
+      "alive_count": 4,
+      "threshold_needed": 2,
+      "on_the_block": true,
+      "executed": true,
+      "voting_order": null
+    }
+  ],
+  "votes": [],
+  "day_abilities": [],
+  "suspicion_picks": [],
+  "events": [
+    {
+      "phase": null,
+      "actor": "seat:S1",
+      "type": "seat_joined",
+      "payload": {
+        "playerId": "P1",
+        "seatNumber": 1
+      }
+    },
+    {
+      "phase": null,
+      "actor": "seat:S2",
+      "type": "seat_joined",
+      "payload": {
+        "playerId": "P2",
+        "seatNumber": 2
+      }
+    },
+    {
+      "phase": null,
+      "actor": "seat:S3",
+      "type": "seat_joined",
+      "payload": {
+        "playerId": "P3",
+        "seatNumber": 3
+      }
+    },
+    {
+      "phase": null,
+      "actor": "seat:S4",
+      "type": "seat_joined",
+      "payload": {
+        "playerId": "P4",
+        "seatNumber": 4
+      }
+    },
+    {
+      "phase": null,
+      "actor": "seat:S5",
+      "type": "seat_joined",
+      "payload": {
+        "playerId": "P5",
+        "seatNumber": 5
+      }
+    },
+    {
+      "phase": null,
+      "actor": "seat:S6",
+      "type": "seat_joined",
+      "payload": {
+        "playerId": "P6",
+        "seatNumber": 6
+      }
+    },
+    {
+      "phase": null,
+      "actor": "seat:S7",
+      "type": "seat_joined",
+      "payload": {
+        "playerId": "P7",
+        "seatNumber": 7
+      }
+    },
+    {
+      "phase": null,
+      "actor": "st",
+      "type": "game_created",
+      "payload": {
+        "isPractice": true,
+        "playMode": "in_person",
+        "playerCount": 7,
+        "scriptId": "bad-moon-rising",
+        "storytellerPlayerId": "ST"
+      }
+    },
+    {
+      "phase": null,
+      "actor": "st",
+      "type": "setup_saved",
+      "payload": {
+        "assignments": [
+          {
+            "characterId": "gossip",
+            "seatId": "S1"
+          },
+          {
+            "characterId": "innkeeper",
+            "seatId": "S2"
+          },
+          {
+            "characterId": "courtier",
+            "seatId": "S3"
+          },
+          {
+            "characterId": "sailor",
+            "seatId": "S4"
+          },
+          {
+            "characterId": "lunatic",
+            "seatId": "S5"
+          },
+          {
+            "characterId": "godfather",
+            "seatId": "S6"
+          },
+          {
+            "characterId": "pukka",
+            "seatId": "S7"
+          }
+        ],
+        "bluffs": [
+          "grandmother",
+          "chambermaid",
+          "exorcist"
+        ],
+        "drunkShownCharacterId": "pukka",
+        "redHerringSeatId": null
+      }
+    },
+    {
+      "phase": "N1",
+      "actor": "seat:S5",
+      "type": "prompt_released",
+      "payload": {
+        "seatId": "S7",
+        "waitedForSeatId": "S5"
+      }
+    },
+    {
+      "phase": "N1",
+      "actor": "seat:S5",
+      "type": "prompt_submitted",
+      "payload": {
+        "kind": "dusk",
+        "promptId": "PROMPT N1 S5 dusk",
+        "targetSeatIds": [
+          "S1"
+        ]
+      }
+    },
+    {
+      "phase": "N1",
+      "actor": "seat:S7",
+      "type": "prompt_submitted",
+      "payload": {
+        "kind": "dusk",
+        "promptId": "PROMPT N1 S7 dusk",
+        "targetSeatIds": [
+          "S3"
+        ]
+      }
+    },
+    {
+      "phase": "N1",
+      "actor": "st",
+      "type": "dawn",
+      "payload": {}
+    },
+    {
+      "phase": "N1",
+      "actor": "st",
+      "type": "game_started",
+      "payload": {}
+    },
+    {
+      "phase": "N1",
+      "actor": "st",
+      "type": "night_opened",
+      "payload": {}
+    },
+    {
+      "phase": "N1",
+      "actor": "st",
+      "type": "step_confirmed",
+      "payload": {
+        "result": {
+          "deaths": [],
+          "effects": [
+            {
+              "effect": "poisoned",
+              "endsPhase": "N2",
+              "seatId": "S3"
+            }
+          ],
+          "infoFor": [],
+          "outcome": "recorded",
+          "revivals": [],
+          "roleChanges": []
+        },
+        "seatId": "S7"
+      }
+    },
+    {
+      "phase": "N1",
+      "actor": "system",
+      "type": "info_sent",
+      "payload": {
+        "auto": true,
+        "draft": {
+          "characterIds": [
+            "lunatic"
+          ],
+          "type": "characters"
+        },
+        "seatId": "S6"
+      }
+    },
+    {
+      "phase": "D1",
+      "actor": "st",
+      "type": "execution",
+      "payload": {
+        "nominationId": "NOM D1 P1>P5",
+        "scarletWomanTakesOver": false
+      }
+    },
+    {
+      "phase": "D1",
+      "actor": "st",
+      "type": "nomination",
+      "payload": {
+        "nominationId": "NOM D1 P1>P5",
+        "nominatorSeatId": "S1",
+        "nomineeSeatId": "S5"
+      }
+    },
+    {
+      "phase": "D1",
+      "actor": "st",
+      "type": "votes",
+      "payload": {
+        "count": 7,
+        "nominationId": "NOM D1 P1>P5"
+      }
+    },
+    {
+      "phase": "N2",
+      "actor": "seat:S6",
+      "type": "prompt_submitted",
+      "payload": {
+        "kind": "dusk",
+        "promptId": "PROMPT N2 S6 dusk",
+        "targetSeatIds": [
+          "S1"
+        ]
+      }
+    },
+    {
+      "phase": "N2",
+      "actor": "seat:S7",
+      "type": "prompt_submitted",
+      "payload": {
+        "kind": "dusk",
+        "promptId": "PROMPT N2 S7 dusk",
+        "targetSeatIds": [
+          "S2"
+        ]
+      }
+    },
+    {
+      "phase": "N2",
+      "actor": "st",
+      "type": "dawn",
+      "payload": {}
+    },
+    {
+      "phase": "N2",
+      "actor": "st",
+      "type": "night_opened",
+      "payload": {}
+    },
+    {
+      "phase": "N2",
+      "actor": "st",
+      "type": "step_confirmed",
+      "payload": {
+        "result": {
+          "deaths": [
+            {
+              "cause": "ability",
+              "seatId": "S1"
+            }
+          ],
+          "effects": [],
+          "infoFor": [],
+          "outcome": "recorded",
+          "revivals": [],
+          "roleChanges": []
+        },
+        "seatId": "S6"
+      }
+    },
+    {
+      "phase": "N2",
+      "actor": "st",
+      "type": "step_confirmed",
+      "payload": {
+        "result": {
+          "deaths": [
+            {
+              "cause": "demon_kill",
+              "seatId": "S3"
+            }
+          ],
+          "effects": [
+            {
+              "effect": "poisoned",
+              "endsPhase": "N3",
+              "seatId": "S2"
+            }
+          ],
+          "infoFor": [],
+          "outcome": "kill_succeeded",
+          "revivals": [],
+          "roleChanges": []
+        },
+        "seatId": "S7"
+      }
+    },
+    {
+      "phase": "D2",
+      "actor": "st",
+      "type": "execution",
+      "payload": {
+        "nominationId": "NOM D2 P2>P7",
+        "scarletWomanTakesOver": false
+      }
+    },
+    {
+      "phase": "D2",
+      "actor": "st",
+      "type": "game_ended",
+      "payload": {
+        "notes": null,
+        "winReason": "demon_executed",
+        "winningTeam": "good"
+      }
+    },
+    {
+      "phase": "D2",
+      "actor": "st",
+      "type": "nomination",
+      "payload": {
+        "nominationId": "NOM D2 P2>P7",
+        "nominatorSeatId": "S2",
+        "nomineeSeatId": "S7"
+      }
+    },
+    {
+      "phase": "D2",
+      "actor": "st",
+      "type": "votes",
+      "payload": {
+        "count": 4,
+        "nominationId": "NOM D2 P2>P7"
+      }
+    }
+  ]
+}

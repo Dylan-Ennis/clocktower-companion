@@ -19,6 +19,13 @@ export default defineConfig({
     url: 'http://localhost:3100',
     reuseExistingServer: false,
     timeout: 120_000,
-    env: { DATABASE_URL: '', NEXT_PUBLIC_SUPABASE_URL: '', NEXT_PUBLIC_SUPABASE_ANON_KEY: '', SUPABASE_SERVICE_ROLE_KEY: '' },
+    env: {
+      DATABASE_URL: '',
+      NEXT_PUBLIC_SUPABASE_URL: '',
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: '',
+      SUPABASE_SERVICE_ROLE_KEY: '',
+      ALLOW_UNRELEASED_SCRIPTS: '1',
+      NEXT_PUBLIC_ALLOW_UNRELEASED_SCRIPTS: '1',
+    },
   },
 });
