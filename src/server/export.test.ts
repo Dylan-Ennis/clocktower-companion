@@ -42,6 +42,14 @@ describe('exportGroup (Review Focus 1)', () => {
   let db: Db;
   beforeEach(async () => { db = await createTestDb(); });
 
+  it('documents Bad Moon Rising fields in the exported README', async () => {
+    const { groupId } = await createGroup(db, 'G');
+    const files = unzipSync(zipFiles(await exportGroup(db, groupId)));
+    const readme = strFromU8(files['README.txt']);
+    const terms = ['execution_survived', 'gossip_true', 'moonchild_pick', 'appears_dead', 'prefill_key', 'target_character_id'];
+    expect(terms.filter(term => !readme.includes(term)), 'Undocumented Bad Moon Rising fields').toEqual([]);
+  });
+
   it('has every table, only ended games, and no secrets', async () => {
     const done = await startedGame(db, ['chef', 'empath', 'monk', 'poisoner', 'imp'], { isPractice: false });
     await endGame(db, done.gameId, { winningTeam: 'good', winReason: 'other', notes: 'a, "quoted" note' });
