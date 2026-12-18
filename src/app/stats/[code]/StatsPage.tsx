@@ -77,6 +77,9 @@ export function StatsPage() {
 
   const { totals } = stats;
   const name = (id: string) => stats.players[id] ?? 'Someone';
+  const scriptOptions = script && !stats.availableScriptIds.includes(script)
+    ? [...stats.availableScriptIds, script]
+    : stats.availableScriptIds;
 
   return (
     <div className="rise flex flex-col gap-5">
@@ -90,7 +93,7 @@ export function StatsPage() {
           {stats.availableScriptIds.length > 1 || script !== '' ? (
             <Select aria-label="Script" value={script} onChange={e => setScript(e.target.value)}>
               <option value="">All scripts</option>
-              {stats.availableScriptIds.map(id => <option key={id} value={id}>{stats.scripts[id] ?? id}</option>)}
+              {scriptOptions.map(id => <option key={id} value={id}>{stats.scripts[id] ?? id}</option>)}
             </Select>
           ) : null}
           <label className="flex min-h-12 items-center gap-2 text-mist">

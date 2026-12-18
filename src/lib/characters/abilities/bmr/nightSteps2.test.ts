@@ -579,8 +579,9 @@ describe('the Lunatic', () => {
     await night();
     expect(await openPrompt(db, g.seatOf('lunatic'))).toMatchObject({ title: getCharacter('shabaloth').promptTitle, count: 2 });
     await pick('lunatic', 'sailor', 'professor');
-    // The Demon has read it above its own question.
+    // The Demon reads the choice and answers, so they need no reminder at dawn.
     expect(await openPrompt(db, g.seatOf('po'))).toMatchObject({ header: `The Lunatic chose ${name('sailor')}, ${name('professor')}` });
+    await pick('po', 'sailor');
     expect((await step('lunatic'))!.prefill).toEqual({ outcome: 'no_action', deaths: [], effects: [], revivals: [], roleChanges: [], infoFor: [] });
     await confirm('lunatic');
     await dawn(db, g.gameId);
@@ -607,6 +608,7 @@ describe('the Lunatic', () => {
     await night();
     await pick('lunatic');
     expect(await openPrompt(db, g.seatOf('zombuul'))).toMatchObject({ header: 'The Lunatic chose nobody' });
+    await pick('zombuul', 'sailor');
     expect(await told()).toEqual([]);
     await toDay();
     await mark('professor');

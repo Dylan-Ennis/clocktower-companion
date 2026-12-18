@@ -80,6 +80,7 @@ export function automaticEffects<S extends NightStep>(input: NightInput & { step
 
 function walkNight(input: NightInput, beforeIndex: number): { state: NightState; automatic: { effect: ActiveEffect; index: number }[] } {
   const { night, overrides, seed, lastNight, today } = input;
+  const poisonClearedSeatIds = new Set(Object.keys(overrides).filter(seatId => overrides[seatId] === false));
   let seats = input.seats;
   const deaths: PlannedDeath[] = [];
   let effects: ActiveEffect[] = [];
@@ -87,7 +88,7 @@ function walkNight(input: NightInput, beforeIndex: number): { state: NightState;
 
   /** Adds effects, apart from poison on a seat the Storyteller called healthy. Returns the ones added. */
   const add = (made: ActiveEffect[]): ActiveEffect[] => {
-    const kept = made.filter(e => !(e.effect === 'poisoned' && overrides[e.seatId] === false));
+    const kept = made.filter(e => !(e.effect === 'poisoned' && poisonClearedSeatIds.has(e.seatId)));
     effects = [...effects, ...kept];
     return kept;
   };
@@ -106,7 +107,9 @@ function walkNight(input: NightInput, beforeIndex: number): { state: NightState;
     seats = seats.map(s => (s.seatId === seatId ? { ...s, ...to } : s));
   };
   const now = (): NightState => ({
-    night, seats, effects: liveEffects(effects, seats), seed, ...(lastNight ? { lastNight } : {}), ...(deaths.length ? { deaths: [...deaths] } : {}), ...(today ? { today } : {}),
+    night, seats, effects: liveEffects(effects, seats), seed,
+    ...(poisonClearedSeatIds.size ? { poisonClearedSeatIds } : {}),
+    ...(lastNight ? { lastNight } : {}), ...(deaths.length ? { deaths: [...deaths] } : {}), ...(today ? { today } : {}),
   });
 
   add(input.carried);

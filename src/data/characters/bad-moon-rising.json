@@ -99,7 +99,7 @@
       "promptTitle": "Choose a player to drink with",
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "Each night shares a drink with a living player: either the Sailor or that player, the Storyteller's pick, is drunk until dusk. A healthy Sailor cannot be killed.",
+      "abilityText": "Each night shares a drink with a living player: either the Sailor or that player, the Storyteller's pick, is drunk until dusk. A healthy Sailor cannot die.",
       "hints": [
         "You decide which of the two is drunk. The app suggests the chosen player, unless the Sailor chose themself.",
         "The drunkenness lasts until the next dusk."

@@ -109,9 +109,9 @@ export async function saveSetup(db: Db, gameId: string, input: SetupInput & { po
   });
 }
 
-/** Starts night 1 and releases every player's role card at the same moment. */
 /**
- * @param opts.fakeDemonInfo the Storyteller's own fake Demon info per seat id (the Lunatic's); a seat without one is sent the seeded suggestion
+ * Starts night 1 and releases every player's role card at the same moment.
+ * The Storyteller can supply fake Demon info per seat. Otherwise the player gets the seeded suggestion.
  */
 export async function startGame(db: Db, gameId: string, opts: { fakeDemonInfo?: Record<string, InfoDraft> } = {}): Promise<void> {
   await db.transaction(async tx => {

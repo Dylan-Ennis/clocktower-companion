@@ -11,6 +11,7 @@ export type ErrorCode =
   | 'BAD_REQUEST'
   | 'INVALID_INPUT'
   | 'PROMPT_CLOSED'
+  | 'PROMPT_CHANGED'
   | 'INVALID_TARGETS'
   | 'KILL_LOCKED'
   | 'PLAYER_GONE';

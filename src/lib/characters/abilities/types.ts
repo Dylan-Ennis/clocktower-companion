@@ -29,6 +29,8 @@ export interface NightState {
   night: number;
   seats: SeatState[];
   effects: ActiveEffect[];           // grows as steps resolve in night order
+  /** Seats the Storyteller has cleared of poison tonight, including poison made during a step. */
+  poisonClearedSeatIds?: ReadonlySet<string>;
   /** This game and night (game id and phase), to seed a "random" suggestion: add the seat id and pass it to `seededPick`. */
   seed?: string;
   /** What each seat chose last night, for the nights its ability was free to work (the Shabaloth brings someone back from these). */

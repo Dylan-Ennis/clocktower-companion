@@ -845,7 +845,7 @@ describe('the Demons, night after night', () => {
   });
 
   describe('the Shabaloth', () => {
-    beforeEach(() => nightTwo(castWith('shabaloth'), 'bad-moon-rising'));
+    beforeEach(() => nightTwo(castWith('shabaloth').map(c => c === 'fool' ? 'gambler' : c), 'bad-moon-rising'));
     const bring = async (...who: string[]) => confirm('shabaloth', { ...(await prefill('shabaloth')), revivals: who.map(id) });
 
     it('kills two, and the next night may bring one of them back, with their ability as new', async () => {
@@ -871,6 +871,36 @@ describe('the Demons, night after night', () => {
       expect((await openPrompt(db, g.seatOf('courtier')))!.chooseCharacter).toBe(true); // asked again: the use is theirs once more
       await submit('shabaloth', 'professor', 'exorcist');
       expect((await row('shabaloth')).step!.choices).toEqual([{ kind: 'may_revive', seatIds: [id('chambermaid'), id('innkeeper')], atMost: 1 }]);
+    });
+
+    it('undoing an earlier death makes the Shabaloth’s saved revival out of date', async () => {
+      await submit('innkeeper', 'gambler', 'gossip');
+      await confirm('innkeeper');
+      await submit('shabaloth', 'gambler', 'gossip');
+      await confirm('shabaloth');
+      expect(await deathsIn('N2')).toEqual([]);
+
+      await nextNight();
+      const prompt = (await openPrompt(db, g.seatOf('gambler')))!;
+      await submitPrompt(db, g.seatOf('gambler'), { promptId: prompt.promptId, targetSeatIds: [id('shabaloth')], characterId: 'po' });
+      await confirm('gambler');
+      expect(await alive('gambler')).toBe(false);
+      await submit('shabaloth', 'courtier', 'chambermaid');
+      expect((await row('shabaloth')).step!.choices).toEqual([{ kind: 'may_revive', seatIds: [id('gambler')], atMost: 1 }]);
+      await bring('gambler');
+      const before = (await row('shabaloth')).step!;
+      expect(before).toMatchObject({ outOfDate: false, confirmed: { revivals: [id('gambler')] } });
+      const savedAction = await action('shabaloth', 'N3');
+
+      await undo('gambler');
+      expect((await row('shabaloth')).step).toMatchObject({ choices: [], prefill: before.prefill, confirmed: before.confirmed, outOfDate: true });
+      expect(await action('shabaloth', 'N3')).toEqual(savedAction);
+      expect(await errOf(dawn(db, g.gameId))).toMatchObject({ code: 'INVALID_STATE', message: 'Check the steps marked out of date' });
+
+      await confirm('shabaloth');
+      expect((await row('shabaloth')).step).toMatchObject({ outOfDate: false, confirmed: { revivals: [] } });
+      expect(await alive('gambler')).toBe(true);
+      await dawn(db, g.gameId);
     });
 
     it('what it chose while exorcised or poisoned brings nobody back', async () => {

@@ -251,15 +251,17 @@ export async function untoldChoices(tx: Db, gameId: string, phase: string, night
   const realOf = (seatId: string) => snapshot.find(s => s.seatId === seatId)?.characterId;
   const steps = [...night.steps.entries()].filter(([, s]) => s.action && moduleOrNull(realOf(s.seatId) ?? '')?.demonWaitsForMe);
   if (!steps.length) return [];
-  const { rows: prompts } = await tx.query<{ seat_id: string; header: string | null }>(
-    `select seat_id, header from night_prompts where game_id = $1 and phase = $2 and kind = 'dusk'`, [gameId, phase]);
+  const { rows: prompts } = await tx.query<{ seat_id: string; header: string | null; answered: boolean }>(
+    `select seat_id, header, submitted_at is not null as answered
+     from night_prompts where game_id = $1 and phase = $2 and kind = 'dusk'`, [gameId, phase]);
   return steps.flatMap(([index, { seatId, action }]) => {
     const { seats } = buildNightState(night, index);
     if (!seats.find(s => s.seatId === seatId)?.alive) return [];
     const character = realOf(seatId)!;
     const line = choiceLine(character, snapshot, action!.targetSeatIds);
     return seats.filter(s => s.alive && getCharacter(s.characterId).team === 'demon').flatMap(demon => {
-      const header = prompts.find(p => p.seat_id === demon.seatId)?.header ?? '';
+      const prompt = prompts.find(p => p.seat_id === demon.seatId);
+      const header = prompt?.answered ? prompt.header ?? '' : '';
       if (header === line || header.endsWith(` · ${line}`)) return [];
       const again = header.includes(`The ${getCharacter(character).name} chose `);
       return [{ bySeatId: seatId, stepActionId: action!.id, targetSeatIds: action!.targetSeatIds, toSeatId: demon.seatId, again }];

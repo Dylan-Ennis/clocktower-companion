@@ -158,9 +158,24 @@ test('a seven-player Bad Moon Rising game ends with good winning', async ({ brow
 
     await release.click();
     await expect(release).toHaveCount(0);
-    await tap(phones.Gus).click();
-    await expect(phones.Gus.getByText('The Lunatic has not chosen', { exact: true })).toBeVisible();
-    await submitChoice(phones.Gus, 'Di');
+    const demon = phones.Gus;
+    await tap(demon).click();
+    await expect(demon.getByText('The Lunatic has not chosen', { exact: true })).toBeVisible();
+    const target = demon.getByRole('list', { name: 'Players' }).getByRole('button', { name: /\bDi\b/ });
+    await target.click();
+
+    // A role reminder is ready to reveal behind the Pukka's already-open question.
+    await expect(await stPage.request.post(stPath + '/resend-role', { data: { seatId: seatId('Gus') } })).toBeOK();
+    const pending = await demon.request.get('/api/games/' + gameId + '/me');
+    await expect(pending).toBeOK();
+    expect(await pending.json()).toMatchObject({ screen: 'reveal_ready' });
+
+    await tap(phones.Ed).click();
+    await submitChoice(phones.Ed, 'Ann', 'Cy');
+    await expect(demon.getByText('The Lunatic chose Ann, Cy', { exact: true })).toBeVisible();
+    await expect(target).toHaveAttribute('aria-pressed', 'true');
+    await demon.getByRole('button', { name: 'Confirm', exact: true }).click();
+    await revealCard(demon, 'Pukka');
     // Wait for the Storyteller to show the new choice before confirming the Pukka step.
     await expect(pukka.getByText('Di is poisoned until the end of night 3.', { exact: true })).toBeVisible();
     await confirmStep(pukka, 'Flo dies.');
