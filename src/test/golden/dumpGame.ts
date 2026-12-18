@@ -60,6 +60,13 @@ export async function dumpGame(db: Db, gameId: string): Promise<Record<string, u
   const { rows: prompts } = await db.query<{ id: string; phase: string; seat_id: string; kind: string }>(
     'select id, phase, seat_id, kind from night_prompts where game_id = $1', [gameId]);
   for (const p of prompts) names.set(p.id, `PROMPT ${p.phase} ${names.get(p.seat_id)} ${p.kind}`);
+  // An execution event refers to any effects and survival record it wrote.
+  const { rows: effects } = await db.query<{ id: string; phase: string; player_id: string; effect: string; source_character_id: string | null }>(
+    'select id, phase, player_id, effect, source_character_id from status_effects where game_id = $1', [gameId]);
+  for (const e of effects) names.set(e.id, `EFFECT ${e.phase} ${names.get(e.player_id)} ${e.effect} (${e.source_character_id ?? 'ST'})`);
+  const { rows: abilities } = await db.query<{ id: string; phase: string; player_id: string; character_id: string; result: string }>(
+    'select id, phase, player_id, character_id, result from day_abilities where game_id = $1', [gameId]);
+  for (const a of abilities) names.set(a.id, `ABILITY ${a.phase} ${names.get(a.player_id)} ${a.character_id} ${a.result}`);
 
   // Replaces ids in values and object keys, and sorts object keys so the order is stable.
   const clean = (v: unknown): unknown => {

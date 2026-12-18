@@ -28,7 +28,7 @@ export async function startedGame(
     /** The Storyteller's own fake Demon info per seat (the Lunatic's), from the seats in seat order. */
     fakeDemonInfo?: (seats: SeatRow[]) => Record<string, InfoDraft>;
   } = {},
-): Promise<StartedGame> {
+): Promise<StartedGame & { stCode: string; seatTokens: ReadonlyMap<string, string> }> {
   const groupId = opts.groupId ?? (await createGroup(db, 'Night group')).groupId;
   // Names already in the group (a second game) are reused as returning players.
   const { rows: known } = await db.query<{ id: string; display_name: string }>('select id, display_name from players where group_id = $1', [groupId]);
@@ -38,10 +38,12 @@ export async function startedGame(
     groupId, scriptId, playerCount: characters.length,
     storyteller: st ? { playerId: st.id } : { newName: 'ST' }, isPractice: opts.isPractice ?? true, playMode: opts.playMode,
   });
+  const seatTokens = new Map<string, string>();
   for (let i = 0; i < characters.length; i++) {
     const name = opts.names?.[i] ?? `P${i + 1}`;
     const existing = known.find(k => k.display_name === name);
-    await joinGame(db, { roomCode: g.roomCode, player: existing ? { playerId: existing.id } : { newName: name } });
+    const { seatId, seatToken } = await joinGame(db, { roomCode: g.roomCode, player: existing ? { playerId: existing.id } : { newName: name } });
+    seatTokens.set(seatId, seatToken);
   }
   const before = await listSeats(db, g.gameId);
   // Who a player is shown to be when their character believes it is another: the Drunk the Monk, the Lunatic a Demon not in play.
@@ -66,6 +68,8 @@ export async function startedGame(
     gameId: g.gameId,
     groupId,
     roomCode: g.roomCode,
+    stCode: g.stCode,
+    seatTokens,
     seats,
     seatOf: id => {
       const i = characters.indexOf(id);

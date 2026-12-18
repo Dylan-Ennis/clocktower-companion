@@ -1,13 +1,19 @@
-// Golden master: complete Trouble Brewing games, dumped to files. These files must never change
-// while the rules engine is rewritten; a difference means the rewrite changed how the game plays.
-import type { Db } from '@/server/db';
+// Complete games dumped to files, so a rules change that alters how they play will show up in a diff.
 import { createTestDb } from '@/server/testDb';
+import { lunaticAndGodfather, pukkaInnkeeperFool, zombuulAndMastermind } from './bmrScenarios';
 import { dumpGame } from './dumpGame';
 import { G1, G2, G3, G4, G5, G5b, G6, G7 } from './scenarios';
 
-const scenarios: Record<string, (db: Db) => Promise<string>> = { G1, G2, G3, G4, G5, G5b, G6, G7 };
+const suites = [
+  ['Trouble Brewing', { G1, G2, G3, G4, G5, G5b, G6, G7 }],
+  ['Bad Moon Rising', {
+    'BMR-lunatic-godfather': lunaticAndGodfather,
+    'BMR-pukka-innkeeper-fool': pukkaInnkeeperFool,
+    'BMR-zombuul-mastermind': zombuulAndMastermind,
+  }],
+] as const;
 
-describe('golden master of Trouble Brewing games', () => {
+describe.each(suites)('golden master of %s games', (_script, scenarios) => {
   for (const [name, play] of Object.entries(scenarios)) {
     it(`${name} plays out as recorded`, async () => {
       const db = await createTestDb();
