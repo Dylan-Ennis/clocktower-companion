@@ -47,3 +47,6 @@ Terms that came up while building this project, one line each.
 - **Guard test:** a test that checks a rule about the code itself rather than what the app does (no rules or server file may name a character).
 - **Import cycle:** two files that each need the other to load first, so one of them sees the other half-built; the registry hands its lookups to the helper files instead of being imported by them.
 - **Data lineage / source column:** a column that records where a row came from (which character's ability caused this death), so later analysis can group by cause.
+- A **pipeline** is a series of steps where each step passes its result to the next. During a night, each step starts with the game state left by the earlier steps.
+- A **pre-fill key** is the saved text of the app's suggested result at confirmation. The app uses it to tell when a confirmed step's suggestion has changed.
+- A **seeded pick** uses a fixed starting value, the seed, to make a random-looking choice. The same seed and the same list in the same order give the same choice on reload.
