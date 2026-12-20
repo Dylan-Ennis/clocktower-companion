@@ -60,13 +60,14 @@ export function fittingBags(have: Record<Kind, string[]>, playerCount: number): 
   return bagOptions(have, playerCount).filter(option => missingCount(option) === 0);
 }
 
-/** Prefer counts the pool can fill, then show the closest counts a selected evil team can use. */
+/** Prefer counts the pool can fill. For a short pool, prefer the usual counts unless its evil team needs a shift. */
 function poolOption(have: Record<Kind, string[]>, playerCount: number): BagOption {
   const options = bagOptions(have, playerCount);
   const fits = options.filter(option => missingCount(option) === 0);
   return fits.find(option => option.outsiderShift === 0) ?? fits[0]
     ?? options.sort((a, b) => a.missing.minion - b.missing.minion
-      || missingCount(a) - missingCount(b) || Math.abs(a.outsiderShift) - Math.abs(b.outsiderShift))[0];
+      || Number(a.outsiderShift !== 0) - Number(b.outsiderShift !== 0)
+      || missingCount(a) - missingCount(b))[0];
 }
 
 /**
