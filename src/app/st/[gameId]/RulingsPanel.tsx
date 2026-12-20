@@ -86,6 +86,7 @@ function SeatRulings({ seat, view, note, submit }: {
   const [draftNote, setDraftNote] = useState<string | null>(null);
   const [characterId, setCharacter] = useState(seat.currentCharacterId ?? '');
   const [alignment, setAlignment] = useState(seat.alignment ?? 'good');
+  const [soloRole, setSoloRole] = useState<{ characterId: string; alignment: 'good' | 'evil' } | null>(null);
   const [otherSeatId, setOtherSeatId] = useState('');
   const [otherCharacter, setOtherCharacter] = useState('');
   const [otherAlignment, setOtherAlignment] = useState<'good' | 'evil'>('good');
@@ -117,10 +118,20 @@ function SeatRulings({ seat, view, note, submit }: {
           <label className="text-sm">Change a second player
             <Select value={otherSeatId} onChange={event => {
               const other = view.seats.find(s => s.id === event.target.value);
-              setOtherSeatId(other?.id ?? '');
+              if (!other) {
+                setOtherSeatId('');
+                if (soloRole) {
+                  setCharacter(soloRole.characterId);
+                  setAlignment(soloRole.alignment);
+                  setSoloRole(null);
+                }
+                return;
+              }
+              if (!otherSeatId) setSoloRole({ characterId, alignment });
+              setOtherSeatId(other.id);
               setOtherCharacter(seat.currentCharacterId ?? '');
-              setOtherAlignment(other?.alignment ?? 'good');
-              if (other?.currentCharacterId) setCharacter(other.currentCharacterId);
+              setOtherAlignment(other.alignment ?? 'good');
+              if (other.currentCharacterId) setCharacter(other.currentCharacterId);
             }}>
               <option value="">None</option>
               {view.seats.filter(s => s.id !== seat.id).map(s => <option key={s.id} value={s.id}>{s.displayName}</option>)}

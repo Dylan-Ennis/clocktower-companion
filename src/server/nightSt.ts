@@ -15,7 +15,7 @@ import {
   loadFacts, loadNight, loadSnapshot, lockNightGame, nightNumber, requireNight, usesKillBox, type LoadedAction, type Rings, type SnapshotSeat,
 } from '@/server/nightLoad';
 import { releaseWaiting, syncRevivedPrompts, writePrompt } from '@/server/nightPhone';
-import { answersOnTrigger, hasInfoTurn, loadInfoGrimoire, sentInfoFor, untoldChoices, type SentInfo } from '@/server/nightInfo';
+import { answersOnTrigger, hasInfoTurn, loadInfoGrimoire, sentInfoFor, startingInfoRevival, untoldChoices, type SentInfo } from '@/server/nightInfo';
 import { isUuid } from '@/server/sql';
 import { applyResolution, genericStep, stepResults, toStepResult, undoStep } from '@/server/steps';
 
@@ -175,11 +175,12 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
     snapshot.find(s => moduleFor(s.characterId).registersAs?.alignment === alignment)?.seatId ?? null;
 
   const contextFor = await loadInfoGrimoire(db, gameId, phase, tonight);
-  const infoPanel = (seatId: string, kind: InfoKind): InfoPanel => {
+  const infoPanel = (seatId: string, kind: InfoKind, revivalActionId: string | null): InfoPanel => {
     const ctx = contextFor(seatId);
     const suggestion = suggestInfo(kind, ctx);
     const seesGrimoire = getCharacter(kind).actionType === 'see_grimoire';
-    const mine = (sentInfo.get(seatId) ?? []).filter(i => (seesGrimoire ? i.infoType === 'grimoire' : !(onTeam(seatId) && ['minion_info', 'demon_info'].includes(i.infoType))));
+    const mine = (sentInfo.get(seatId) ?? []).filter(i => (i.revivalActionId ?? null) === revivalActionId
+      && (seesGrimoire ? i.infoType === 'grimoire' : !(onTeam(seatId) && ['minion_info', 'demon_info'].includes(i.infoType))));
     return {
       kind,
       suggestion,
@@ -201,6 +202,7 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
       return { kind: 'special', step: step.kind, sent: teamSent.some(i => i.infoType === step.kind) };
     }
     const infoKind = infoKindFor(step.actingAs);
+    const revivalActionId = infoKind ? startingInfoRevival(tonight, step.seatId) : null;
     // What was told at Start belongs to who they really are (the Lunatic acts as a Demon).
     const startInfoKind = night === 1 ? startInfoKindFor(step.characterId) : null;
     const dusk = prompts.find(p => p.seat_id === step.seatId && p.kind === 'dusk');
@@ -251,8 +253,9 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
       // Nothing for a character with no info tonight (the Godfather after the first night).
       info: stillDead.has(step.seatId) ? null
         : startInfoKind ? toldPanel(step.seatId, startInfoKind)
-          : infoKind && !answersOnTrigger(infoKind) && infoGivenOnNight(infoKind, night) && hasInfoTurn(tonight, seatIn(snapshot, step.seatId))
-            ? infoPanel(step.seatId, infoKind) : null,
+          : infoKind && !answersOnTrigger(infoKind) && (infoGivenOnNight(infoKind, night) || revivalActionId !== null)
+            && hasInfoTurn(tonight, seatIn(snapshot, step.seatId))
+            ? infoPanel(step.seatId, infoKind, revivalActionId) : null,
       raven: answersOnTrigger(infoKind)
         ? (() => {
             const answer = (sentInfo.get(step.seatId) ?? []).find(i => i.infoType === 'character');

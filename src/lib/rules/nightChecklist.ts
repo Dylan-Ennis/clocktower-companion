@@ -107,7 +107,8 @@ export function buildNightChecklist(ctx: NightContext): ChecklistStep[] {
   const takesOver = firstNight ? [] : script.characterIds.map(getCharacter).filter(c => moduleFor(c.id).onDemonDeath);
 
   ctx.seats.forEach((seat, index) => {
-    const alive = seat.aliveAtDusk || !!ctx.revivedBeforeTurn?.has(seat.seatId);
+    const revived = !!ctx.revivedBeforeTurn?.has(seat.seatId);
+    const alive = seat.aliveAtDusk || revived;
     const canAct = alive || !!moduleFor(seat.characterId).actsWhenDead;
     const confirmed = ctx.confirmed?.filter(s => s.seatId === seat.seatId) ?? [];
     if (!canAct && !confirmed.length) return;
@@ -120,7 +121,8 @@ export function buildNightChecklist(ctx: NightContext): ChecklistStep[] {
     // Told something at Start (the Lunatic): on the first night they have a row even if the Demon they think they are does nothing then.
     const order = nightOrderFor(seat.characterId, acting, ctx.night);
     const toldAtStart = firstNight && !!moduleFor(seat.characterId).info?.atStart;
-    if (order !== null && (wakes(acting) || toldAtStart)) entries.push({ order, step: characterStep(seat, acting) });
+    const startingInfoAgain = revived && moduleFor(acting.id).info?.repeatOnRevival;
+    if (order !== null && (wakes(acting) || toldAtStart || startingInfoAgain)) entries.push({ order, step: characterStep(seat, acting) });
   });
 
   // Array.prototype.sort is stable, so equal orders keep seat order.

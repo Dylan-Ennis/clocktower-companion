@@ -418,6 +418,9 @@ export async function confirmStep(db: Db, gameId: string, input: { seatId: strin
     const chosen = allowedResults(found.suggestion, input.result).find(r => prefillKey(toStepResult(r)) === wanted);
     if (!chosen) throw new AppError('INVALID_INPUT', 'That does not fit this step as it stands now. Check it again.');
 
+    // An unchanged revival confirmation keeps any starting information already saved for it.
+    if (chosen.revivals.length && found.confirmed && !found.outOfDate && prefillKey(found.confirmed) === wanted) return { ring };
+
     let actionId = found.step.action?.id;
     if (actionId) {
       await undoStep(tx, gameId, phase, actionId);

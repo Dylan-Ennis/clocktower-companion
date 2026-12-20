@@ -124,8 +124,19 @@ test('Sects & Violets plays as a regular game through a secret swap, executions 
 
     await player.selectOption(seatId('Cora'));
     await rulings.getByText('Character and alignment', { exact: true }).click();
-    await rulings.getByRole('combobox', { name: 'Change a second player' }).selectOption(seatId('Gray'));
-    await rulings.getByRole('combobox', { name: 'Cora alignment' }).selectOption('evil');
+    const secondPlayer = rulings.getByRole('combobox', { name: 'Change a second player' });
+    const coraCharacter = rulings.getByRole('combobox', { name: 'Cora character', exact: true });
+    const coraAlignment = rulings.getByRole('combobox', { name: 'Cora alignment', exact: true });
+    await secondPlayer.selectOption(seatId('Gray'));
+    await expect(coraCharacter).toHaveValue('vortox');
+    await coraAlignment.selectOption('evil');
+    await secondPlayer.selectOption('');
+    await expect(coraCharacter).toHaveValue('snakecharmer');
+    await expect(coraAlignment).toHaveValue('good');
+    await expect(button(page, 'Save role changes')).toBeDisabled();
+
+    await secondPlayer.selectOption(seatId('Gray'));
+    await coraAlignment.selectOption('evil');
     await rulings.getByRole('combobox', { name: 'Second player alignment' }).selectOption('good');
     await confirm(page, 'Save role changes');
     await phone('Cora').getByRole('button', { name: /^Storyteller, new private message$/ }).click();
