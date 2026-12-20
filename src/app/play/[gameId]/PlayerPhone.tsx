@@ -337,7 +337,11 @@ export function PlayerPhone() {
         </div>
       );
     }
-    if (waiting && sheet === 'table') return <TableSheet table={view.table} timer={timer} onBack={() => setSheet(null)} book={drawings.book} onChange={drawings.change} warning={drawings.warning} />;
+    if (waiting && sheet === 'table') {
+      return <TableSheet key={`${gameId}:${view.seatNumber}`} gameId={gameId} mySeatNumber={view.seatNumber}
+        table={view.table} timer={timer} onBack={() => setSheet(null)} book={drawings.book}
+        onChange={drawings.change} warning={drawings.warning} />;
+    }
     if (waiting && sheet === 'characters') {
       return <CharacterSheet phase={view.phase} scriptId={view.table.scriptId} onBack={() => setSheet(null)} />;
     }

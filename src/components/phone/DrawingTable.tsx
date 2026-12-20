@@ -1,6 +1,6 @@
 'use client';
 import { useRef, useState, type PointerEvent } from 'react';
-import { TableCircle, type TableSeatView } from '@/components/table/TableCircle';
+import { TableCircle, type TableRoleGuess, type TableSeatView } from '@/components/table/TableCircle';
 import type { DrawingBook, Stroke } from '@/lib/client/drawings';
 import { useConfirm } from '@/components/ui/Confirm';
 
@@ -8,8 +8,9 @@ const COLORS = ['#efe6d2', '#d4453a', '#60a5fa', '#c9a227'];
 const LABELS = ['Parchment', 'Red', 'Blue', 'Gold'];
 const B = 'min-h-11 rounded-lg border border-gold/40 bg-ink/85 px-3 disabled:opacity-40 aria-pressed:border-gold aria-pressed:bg-gold/20 aria-pressed:ring-1 aria-pressed:ring-gold';
 
-export function DrawingTable({ book, phase, seats, onChange }: {
+export function DrawingTable({ book, phase, seats, onChange, guesses, onSeatPress }: {
   book: DrawingBook; phase: string | null; seats: TableSeatView[]; onChange: (day: string, strokes: Stroke[]) => void;
+  guesses: ReadonlyMap<number, TableRoleGuess>; onSeatPress: (seat: TableSeatView) => void;
 }) {
   const [selected, setSelected] = useState('latest');
   const days = Object.keys(book.days).sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
@@ -22,12 +23,14 @@ export function DrawingTable({ book, phase, seats, onChange }: {
     </select></label>
     <Pad key={`${day}-${!!entry?.archived}`} strokes={entry?.strokes ?? []} seats={entry?.archived ? entry.seats : seats}
       editable={!!entry && !entry.archived && day === phase && !!phase?.startsWith('D')}
-      label={entry ? `Day ${day!.slice(1)}` : 'Drawing begins on Day 1'} onChange={s => { if (day) onChange(day, s); }} />
+      label={entry ? `Day ${day!.slice(1)}` : 'Drawing begins on Day 1'} onChange={s => { if (day) onChange(day, s); }}
+      guesses={guesses} onSeatPress={onSeatPress} />
   </>;
 }
 
-function Pad({ strokes, seats, editable, label, onChange }: {
+function Pad({ strokes, seats, editable, label, onChange, guesses, onSeatPress }: {
   strokes: Stroke[]; seats: TableSeatView[]; editable: boolean; label: string; onChange: (s: Stroke[]) => void;
+  guesses: ReadonlyMap<number, TableRoleGuess>; onSeatPress: (seat: TableSeatView) => void;
 }) {
   const [draw, setDraw] = useState(false), [erase, setErase] = useState(false);
   const [color, setColor] = useState(COLORS[0]), [width, setWidth] = useState(1.5);
@@ -82,8 +85,11 @@ function Pad({ strokes, seats, editable, label, onChange }: {
       <button className={B} disabled={!redo.length} onClick={() => { setUndo([...undo, strokes]); onChange(redo[redo.length - 1]); setRedo(redo.slice(0, -1)); }}>Redo</button>
       <button className={B} disabled={!strokes.length} onClick={async () => { if (await confirm('Clear this day’s drawing?', 'Clear')) commit([]); }}>Clear</button>
     </div>}
-    <p className="text-center text-sm text-mist">Only on this phone. {label}{editable ? ' · Draw during the day.' : ' · Read-only'}</p>
-    <TableCircle seats={seats} shape="tall" pill className="h-[calc(94dvh-22rem)] min-h-80 w-full" drawing={<>
+    <p className="rounded-full bg-ink/85 px-3 py-1 text-center text-sm text-parchment">
+      Only on this phone. {label} · {enabled ? 'Draw on the table.' : 'Tap a seat to guess.'}
+    </p>
+    <TableCircle seats={seats} shape="tall" pill className="h-[calc(94dvh-22rem)] min-h-80 w-full"
+      guesses={guesses} onSeatPress={enabled ? undefined : onSeatPress} drawing={<>
       {[...strokes, ...(draft ? [draft] : [])].map((s, i) => <path data-drawing-stroke key={i} d={s.points.map((p, j) => `${j ? 'L' : 'M'}${p[0]} ${p[1]}`).join(' ') + (s.points.length === 1 ? ' l0.01 0' : '')} fill="none" stroke={s.color} strokeWidth={s.width} strokeLinecap="round" strokeLinejoin="round" pointerEvents="none" />)}
       <rect data-drawing-surface width="222" height="380" fill="transparent" pointerEvents={enabled ? 'all' : 'none'} style={{ touchAction: enabled ? 'none' : 'auto' }} onPointerDown={down} onPointerMove={move} onPointerUp={e => finish(e)} onPointerCancel={e => finish(e, true)} onLostPointerCapture={e => finish(e, true)} />
     </>} />
