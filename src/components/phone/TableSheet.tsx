@@ -1,8 +1,13 @@
 'use client';
 
-import { type TableSeatView } from '@/components/table/TableCircle';
+import { useEffect, useState } from 'react';
+import type { TableRoleGuess, TableSeatView } from '@/components/table/TableCircle';
+import { roleIconUrl } from '@/lib/characters/roleIcons';
+import { scriptSheet } from '@/lib/characters/sheet';
+import { loadRoleGuesses, roleGuessScope, saveRoleGuess } from '@/lib/client/roleGuesses';
 import { phaseLabel } from './phase';
 import { DrawingTable } from './DrawingTable';
+import { RoleGuessPicker } from './RoleGuessPicker';
 import type { DrawingBook, Stroke } from '@/lib/client/drawings';
 
 /** The small round buttons on the shared screen and its sheets (the grimoire's chip, on a dark backing). */
@@ -22,11 +27,12 @@ export function SheetHeader({ phase, title, timer }: { phase: string | null; tit
 }
 
 /**
- * Public table facts with this phone's private drawing overlay and read-only day history.
- * Drawing data never goes to the shared screen or other players.
+ * Public table facts with this phone's private drawings and role guesses.
  */
-export function TableSheet({ table, timer, onBack, book, onChange, warning }: {
-  table: { phase: string | null; seats: TableSeatView[] };
+export function TableSheet({ gameId, mySeatNumber, table, timer, onBack, book, onChange, warning }: {
+  gameId: string;
+  mySeatNumber: number;
+  table: { scriptId: string; phase: string | null; seats: TableSeatView[] };
   /** The day timer as text, or null when none is running. */
   timer: string | null;
   onBack: () => void;
@@ -34,14 +40,54 @@ export function TableSheet({ table, timer, onBack, book, onChange, warning }: {
   onChange: (day: string, strokes: Stroke[]) => void;
   warning: string;
 }) {
+  const scope = roleGuessScope(gameId, mySeatNumber);
+  const [guesses, setGuesses] = useState(() => loadRoleGuesses(scope, table.seats));
+  const [guessingSeat, setGuessingSeat] = useState<number | null>(null);
+  const [guessWarning, setGuessWarning] = useState(false);
+  const player = table.seats.find(seat => seat.seatNumber === guessingSeat);
+  const groups = scriptSheet(table.scriptId);
+  const roles = new Map(groups.flatMap(group => group.characters.map(role => [role.id, role])));
+  const markers = new Map<number, TableRoleGuess>();
+  for (const seat of table.seats) {
+    const role = roles.get(guesses[seat.seatNumber]);
+    if (role) markers.set(seat.seatNumber, { name: role.name, iconUrl: roleIconUrl(table.scriptId, role.id) });
+  }
+
+  useEffect(() => {
+    const onStorage = ({ key }: StorageEvent) => {
+      if (key === null || key.startsWith(scope)) setGuesses(loadRoleGuesses(scope, table.seats));
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [scope, table.seats]);
+
+  function chooseRole(roleId: string | null) {
+    if (!player) return;
+    const { seatNumber } = player;
+    setGuessWarning(!saveRoleGuess(scope, seatNumber, roleId));
+    setGuesses(previous => {
+      const next = { ...previous };
+      if (roleId === null) delete next[seatNumber];
+      else next[seatNumber] = roleId;
+      return next;
+    });
+    setGuessingSeat(null);
+  }
+
   return (
     <div className="flex flex-1 flex-col items-center justify-between gap-2 pb-[6dvh]">
       <SheetHeader phase={table.phase} title="The table" timer={timer} />
-      <DrawingTable book={book} phase={table.phase} seats={table.seats} onChange={onChange} />
+      <DrawingTable book={book} phase={table.phase} seats={table.seats} onChange={onChange} guesses={markers}
+        onSeatPress={seat => setGuessingSeat(seat.seatNumber)} />
       {warning && <p role="alert" className="text-center text-blood-bright">{warning}</p>}
+      {guessWarning && <p role="alert" className="text-center text-blood-bright">Your guess could not be saved on this phone.</p>}
       <div className="flex min-h-16 w-full items-center justify-center">
         <button type="button" className={CHIP} onClick={onBack}>Back</button>
       </div>
+      {player && (
+        <RoleGuessPicker scriptId={table.scriptId} groups={groups} playerName={player.name}
+          currentGuess={guesses[player.seatNumber]} onSelect={chooseRole} onDismiss={() => setGuessingSeat(null)} />
+      )}
     </div>
   );
 }
