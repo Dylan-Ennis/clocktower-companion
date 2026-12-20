@@ -102,6 +102,11 @@ test('Sects & Violets plays as a regular game through a secret swap, executions 
       }
     }
 
+    await button(phone('Ada'), 'Characters').click();
+    await expect(phone('Ada').getByRole('link', { name: 'Open script PDF for Sects & Violets (opens in a new tab)' }))
+      .toHaveAttribute('href', 'https://img1.wsimg.com/blobby/go/6e24f0b1-27e8-4247-8677-8dc20ee179f9/Sects%20%26%20Violets%20script%20only.pdf');
+    await button(phone('Ada'), 'Back').click();
+
     await confirm(page, 'Dusk: send prompts');
     await pickPlayer(phone('Cora'), 'Gray');
     await expect(page.getByRole('listitem').filter({ hasText: 'Snake Charmer · Cora' })).toContainText('Gray');

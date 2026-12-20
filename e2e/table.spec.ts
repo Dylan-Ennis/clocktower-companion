@@ -257,6 +257,9 @@ test('the table, the timer and notes', async ({ browser }) => {
   // Anyone can check what a character does: the whole script, grouped, with when each wakes.
   await chip(di, 'Characters').click();
   await expect(di.getByRole('heading', { name: 'Characters' })).toBeVisible();
+  const scriptPdf = di.getByRole('link', { name: 'Open script PDF for Trouble Brewing (opens in a new tab)' });
+  await expect(scriptPdf).toHaveAttribute('href', 'https://img1.wsimg.com/blobby/go/6e24f0b1-27e8-4247-8677-8dc20ee179f9/Trouble%20is%20Brewing%20script%20only-bf3ceab.pdf');
+  await expect(scriptPdf).toHaveAttribute('target', '_blank');
   for (const group of ['Townsfolk', 'Outsiders', 'Minions', 'Demon']) await expect(di.getByRole('heading', { name: group, exact: true })).toBeVisible();
   const empath = di.getByRole('listitem').filter({ hasText: 'Empath' });
   await expect(empath).toContainText('neighbours are evil');
