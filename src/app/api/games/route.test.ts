@@ -45,7 +45,7 @@ describe('POST /api/games', () => {
     expect(res.status).toBe(400);
     expect(await res.json()).toMatchObject({ message: 'That script is not available yet' });
   });
-  it.each(['trouble-brewing', 'bad-moon-rising'])('starts %s as a regular game without the unreleased-script flag', async scriptId => {
+  it.each(['trouble-brewing', 'bad-moon-rising', 'sects-and-violets'])('starts %s as a regular game without the unreleased-script flag', async scriptId => {
     const res = await create(scriptId);
     expect(res.status).toBe(201);
     const { gameId } = await res.json() as { gameId: string };

@@ -20,6 +20,7 @@ import { DrawPool, useDrawPool } from './DrawPool';
 import { EndGamePanel } from './EndGamePanel';
 import { showsWhoSawRole } from './grimoire';
 import { NightPanel } from './NightPanel';
+import { RulingsPanel } from './RulingsPanel';
 import { swFor, takeoverLabel } from './scarlet';
 import { SeatOrder } from './SeatOrder';
 import type { StCharacter, StSeat, StView } from './types';
@@ -164,6 +165,7 @@ export function StGame() {
           <EndGamePanel view={view} act={act} />
           {view.night && <NightPanel view={view} act={act} />}
           {view.day && <DayPanel view={view} act={act} offsetMs={offsetMs ?? 0} />}
+          {view.storytellerRulings && <RulingsPanel view={view} act={act} />}
           {game.playMode === 'online' && game.status === 'in_progress' && (
             <Card>
               <h2 className="text-lg">Town square</h2>
@@ -445,6 +447,7 @@ function Grimoire({ view, act }: { view: StView; act: (fn: () => Promise<unknown
         {view.seats.map((s: StSeat) => {
           const c = s.currentCharacterId ? byId.get(s.currentCharacterId) : undefined;
           const shown = s.drunkShownCharacterId ? byId.get(s.drunkShownCharacterId) : undefined;
+          const note = view.storytellerRulings?.notes[s.id];
           // The only screen that knows of a player who looks dead but isn't. The table treats them as dead, ghost vote and all.
           const votesAsDead = !s.isAlive || s.looksDead;
           return (
@@ -470,6 +473,7 @@ function Grimoire({ view, act }: { view: StView; act: (fn: () => Promise<unknown
                 {c && s.alignment && s.alignment !== c.defaultAlignment && <span className="ml-2 text-sm text-ember">now {s.alignment}</span>}
                 {shown && <span className="block text-sm text-mist">(thinks {shown.name})</span>}
               </p>
+              {note && <p className="mt-1 whitespace-pre-wrap break-words text-sm text-mist">{note}</p>}
               {view.game.status === 'in_progress' && <div className="mt-2 flex flex-wrap gap-2">
                 {votesAsDead && (
                   <button className={chip}

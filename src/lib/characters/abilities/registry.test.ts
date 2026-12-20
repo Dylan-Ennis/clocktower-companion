@@ -15,9 +15,10 @@ describe('ability registry', () => {
       expect(() => getCharacter(m.id)).not.toThrow();
     }
   });
-  it('has 47 modules with unique ids (22 Trouble Brewing, 25 Bad Moon Rising)', () => {
-    expect(allModules()).toHaveLength(47);
-    expect(new Set(allModules().map((m) => m.id)).size).toBe(47);
+  it('has unique ids for every bundled character', () => {
+    const characterCount = scriptsList().flatMap(s => charactersForScript(s.id)).length;
+    expect(allModules()).toHaveLength(characterCount);
+    expect(new Set(allModules().map((m) => m.id)).size).toBe(characterCount);
   });
   it('carries the plain flags', () => {
     expect(moduleFor('baron').outsiderShifts).toEqual([2]);

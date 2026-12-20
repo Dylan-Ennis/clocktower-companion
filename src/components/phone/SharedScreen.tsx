@@ -8,7 +8,10 @@ import { CHIP } from './TableSheet';
  * The one screen every phone shows between private moments. "Waiting" and "Tap to reveal"
  * share this exact layout, so a glance at someone's phone tells you nothing about their role.
  */
-export function SharedScreen({ name, onReveal, busy, life, phase, timer, onTable, onNotes, onCharacters, onNominations, onChat, chatAlert = false }: {
+export function SharedScreen({
+  name, onReveal, busy, life, phase, timer, onTable, onNotes, onCharacters, onNominations, onChat, chatAlert = false,
+  onStoryteller, storytellerAlert = false,
+}: {
   name: string;
   /** "N2", "D3": public, so every phone shows the same. */
   phase?: string | null;
@@ -29,6 +32,8 @@ export function SharedScreen({ name, onReveal, busy, life, phase, timer, onTable
   onChat?: () => void;
   /** A private message waits: the Chat button lights up. */
   chatAlert?: boolean;
+  onStoryteller?: () => void;
+  storytellerAlert?: boolean;
 }) {
   return (
     <div className="flex flex-1 flex-col items-center justify-between pb-[6dvh] text-center">
@@ -72,6 +77,12 @@ export function SharedScreen({ name, onReveal, busy, life, phase, timer, onTable
           </div>
         ) : (
           <div className="min-h-16" aria-hidden />
+        )}
+        {onStoryteller && (
+          <button type="button" onClick={onStoryteller} aria-label={storytellerAlert ? 'Storyteller, new private message' : 'Storyteller'}
+            className={storytellerAlert ? `${CHIP} mt-2 !border-gold !bg-blood/80` : `${CHIP} mt-2`}>
+            Storyteller
+          </button>
         )}
       </div>
     </div>

@@ -41,6 +41,7 @@ export function DayPanel({ view, act, offsetMs }: { view: StView; act: Act; offs
   const nominationCharacter = view.characters.find(c => moduleOrNull(c.id)?.onNominated)?.name;
   const causeLabels: Record<string, string> = {
     ...CAUSE,
+    ...(view.storytellerRulings ? { ability: 'died to an ability', demon_kill: 'killed by the Demon' } : {}),
     slayer_shot: shotCharacter ? `shot by the ${shotCharacter}` : 'shot',
     virgin_trigger: nominationCharacter ? `executed by the ${nominationCharacter}` : 'executed after a nomination',
   };

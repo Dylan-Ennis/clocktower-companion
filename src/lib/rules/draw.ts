@@ -1,5 +1,5 @@
 import { charactersForScript } from '@/lib/characters';
-import { fittingOutsiderShifts, fittingShift, fittingShifters, isShifter, poolFits, tickedByKind } from '@/lib/rules/pool';
+import { fittingBags, isShifter, tickedByKind } from '@/lib/rules/pool';
 import { canBeShown, distributionFor, shownTeamOf } from '@/lib/rules/setup';
 
 /** Small deterministic PRNG (mulberry32) for reproducible draws in tests. */
@@ -41,26 +41,27 @@ export function drawBag(scriptId: string, playerCount: number, rng: () => number
   const take = (team: 'townsfolk' | 'outsider' | 'minion' | 'demon', n: number) => shuffle(have[team], rng).slice(0, n);
 
   const base = distributionFor(playerCount);
-  const demons = take('demon', base.demon);
+  const [firstDemon] = take('demon', base.demon);
   let minions = take('minion', base.minion);
-  if (pool) {
-    const withShifter = poolFits(characters, playerCount, ticked, true);
-    const without = poolFits(characters, playerCount, ticked, false);
-    if (!withShifter && !without) throw new RangeError('The chosen characters cannot fill this game');
+  const fitting = fittingBags(have, playerCount);
+  if (!fitting.length) throw new RangeError('The chosen characters cannot fill this game');
+  const demon = fitting.some(option => option.demon === firstDemon)
+    ? firstDemon
+    : pick([...new Set(fitting.map(option => option.demon!))], rng);
+  const options = fitting.filter(option => option.demon === demon);
+  const drawnShifters = minions.filter(isShifter);
+  let shifter: string | null = drawnShifters[0] ?? null;
+  if (drawnShifters.length > 1 || minions.length !== base.minion || !options.some(option => option.shiftingMinion === shifter)) {
     const others = have.minion.filter(m => !isShifter(m));
-    const drawnShifters = minions.filter(isShifter);
-    // The drawn Minions fit when they hold no shifter and the pool fits without one, or hold one shifter the pool fits with.
-    const fits = drawnShifters.length === 0 ? without
-      : drawnShifters.length === 1 && fittingShift(have, playerCount, drawnShifters[0]) !== null;
-    if (!fits && without) minions = shuffle(others, rng).slice(0, base.minion);
-    else if (!fits) minions = [pick(fittingShifters(characters, playerCount, ticked), rng), ...shuffle(others, rng).slice(0, base.minion - 1)];
+    shifter = options.some(option => option.shiftingMinion === null)
+      ? null
+      : pick([...new Set(options.map(option => option.shiftingMinion))], rng);
+    minions = shifter ? [shifter, ...shuffle(others, rng).slice(0, base.minion - 1)] : shuffle(others, rng).slice(0, base.minion);
   }
-  const shifts = fittingOutsiderShifts(have, playerCount, minions);
-  if (shifts.length === 0) throw new RangeError('The chosen characters cannot fill this game');
-  const counts = distributionFor(playerCount, { outsiderShift: pick(shifts, rng) });
+  const counts = pick(options.filter(option => option.shiftingMinion === shifter), rng).need;
   const outsiders = take('outsider', counts.outsider);
   const townsfolk = take('townsfolk', counts.townsfolk);
-  return shuffle([...demons, ...minions, ...outsiders, ...townsfolk], rng);
+  return shuffle([demon, ...minions, ...outsiders, ...townsfolk], rng);
 }
 
 /** Draws the character a player believes they are, using all characters on the script as candidates. */

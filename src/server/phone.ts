@@ -1,5 +1,5 @@
 import type { Db } from '@/server/db';
-import { getCharacter } from '@/lib/characters';
+import { getCharacter, getScript } from '@/lib/characters';
 import type { SeatRow } from '@/server/games';
 import { hasOpenPrompt } from '@/server/nightPhone';
 import { PUBLIC_LIFE_SQL, publiclyAlive, tableView, type PublicLifeRow, type TableView } from '@/server/table';
@@ -15,7 +15,10 @@ export type Life = { dead: boolean; ghostVoteUsed: boolean };
  * What every in-game screen carries. `table` is the public table, the same on every phone (the
  * one a TV shows); `seatNumber` is this phone's own seat, so its notes can skip it.
  */
-type InGame = { displayName: string; life: Life; phase: string | null; table: TableView; seatNumber: number };
+type InGame = {
+  displayName: string; life: Life; phase: string | null; table: TableView; seatNumber: number;
+  storyteller?: { latestMessageId: string | null };
+};
 
 export type PhoneView =
   | { screen: 'lobby'; displayName: string; seatNumber: number }
@@ -35,8 +38,8 @@ export type RevealCard =
   | { kind: 'info' | 'nothing'; text: string };
 
 export async function phoneView(db: Db, seat: SeatRow): Promise<PhoneView> {
-  const { rows: [game] } = await db.query<{ status: string; current_phase: string | null; winning_team: 'good' | 'evil' | null }>(
-    'select status, current_phase, winning_team from games where id = $1', [seat.gameId]);
+  const { rows: [game] } = await db.query<{ status: string; script_id: string; current_phase: string | null; winning_team: 'good' | 'evil' | null }>(
+    'select status, script_id, current_phase, winning_team from games where id = $1', [seat.gameId]);
   if (game.status === 'lobby' || game.status === 'setup') {
     return { screen: 'lobby', displayName: seat.displayName, seatNumber: seat.seatNumber };
   }
@@ -55,6 +58,12 @@ export async function phoneView(db: Db, seat: SeatRow): Promise<PhoneView> {
     [seat.gameId, seat.playerId],
   );
   const inGame: InGame = { displayName: seat.displayName, life, phase, table: await tableView(db, seat.gameId), seatNumber: seat.seatNumber };
+  if (getScript(game.script_id).storytellerRulings) {
+    const { rows: [message] } = await db.query<{ id: string }>(
+      `select id::text from events where game_id = $1 and type = 'storyteller_message' and actor = 'st'
+       and payload->>'seatId' = $2 order by events.id desc limit 1`, [seat.gameId, seat.id]);
+    inGame.storyteller = { latestMessageId: message?.id ?? null };
+  }
   if (rows.length) return { screen: 'reveal_ready', ...inGame };
   // A prompt waits behind the same "Tap to reveal" card, so an unattended phone never shows it.
   if (await hasOpenPrompt(db, seat)) return { screen: 'prompt_ready', ...inGame };

@@ -56,14 +56,23 @@ export function shiftsOf(characterId: string): readonly number[] {
 /** Each possible combined Outsider shift, limited to legal counts when the player count is given. */
 export function outsiderShiftsFor(characterIds: readonly string[], playerCount?: number): number[] {
   let sums = [0];
+  let reduction = 0;
   for (const id of characterIds) {
+    const shifts = shiftsOf(id);
+    if (playerCount !== undefined && moduleFor(id).capsOutsiderReduction) {
+      reduction += shifts[0];
+      continue;
+    }
     const next = new Set<number>();
-    for (const sum of sums) for (const shift of shiftsOf(id)) next.add(sum + shift);
+    for (const sum of sums) for (const shift of shifts) next.add(sum + shift);
     sums = [...next];
   }
   if (playerCount === undefined) return sums;
   const base = distributionFor(playerCount);
-  return sums.filter(shift => base.outsider + shift >= 0 && base.townsfolk - shift >= 0);
+  return [...new Set(sums
+    .filter(shift => base.outsider + shift >= 0)
+    .map(shift => Math.max(-base.outsider, shift + reduction))
+    .filter(shift => base.townsfolk - shift >= 0))];
 }
 
 /** The team of the character this player believes they are, when their own character shows as another. */

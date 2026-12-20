@@ -4,6 +4,7 @@ import { logEvent, type EventActor } from '@/server/events';
 import type { SeatRow } from '@/server/games';
 import { charactersForScript, getCharacter, type PromptTargets } from '@/lib/characters';
 import { buildNightState } from '@/lib/characters/abilities/state';
+import { moduleOrNull } from '@/lib/characters/abilities/registry';
 import type { PastChoice } from '@/lib/characters/abilities/types';
 import { infoKindFor } from '@/lib/rules/info';
 import { actingCharacterFor, type NightSeat } from '@/lib/rules/nightChecklist';
@@ -214,6 +215,13 @@ export async function hasOpenPrompt(db: Db, seat: SeatRow): Promise<boolean> {
   return rows.length > 0;
 }
 
+function characterOptions(prompt: PromptRow, scriptId: string) {
+  const characters = charactersForScript(scriptId);
+  return moduleOrNull(prompt.acting_character_id)?.promptGoodCharacter
+    ? characters.filter(character => character.defaultAlignment === 'good')
+    : characters;
+}
+
 /** The oldest open prompt for this seat tonight, or null. */
 export async function openPrompt(db: Db, seat: SeatRow): Promise<PromptView | null> {
   const { rows } = await db.query<PromptRow & { script_id: string }>(`${OPEN_PROMPT} order by np.sent_at, np.kind limit 1`, [seat.gameId, seat.id]);
@@ -233,7 +241,7 @@ export async function openPrompt(db: Db, seat: SeatRow): Promise<PromptView | nu
     players: snapshot.map(s => ({
       seatId: s.seatId, displayName: s.displayName, seatNumber: s.seatNumber, alive: s.aliveAtDusk && !s.looksDead, isYou: s.seatId === seat.id,
     })),
-    ...(p.choose_character ? { characters: charactersForScript(p.script_id).map(c => ({ id: c.id, name: c.name })) } : {}),
+    ...(p.choose_character ? { characters: characterOptions(p, p.script_id).map(c => ({ id: c.id, name: c.name })) } : {}),
   };
 }
 
@@ -244,7 +252,7 @@ function answers(p: PromptRow, seatId: string, scriptId: string, snapshot: Snaps
   return targets.length === p.choose_count
     && new Set(targets).size === targets.length
     && targets.every(t => snapshot.some(s => s.seatId === t && mayChoose(rules, seatId, s)))
-    && (p.choose_character ? charactersForScript(scriptId).some(c => c.id === characterId) : characterId === null);
+    && (p.choose_character ? characterOptions(p, scriptId).some(c => c.id === characterId) : characterId === null);
 }
 
 /** Records the player's choice. The response never echoes it back. */

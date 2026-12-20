@@ -178,6 +178,8 @@ export interface InfoHooks {
 export interface CharacterModule {
   id: string;
   outsiderShifts?: readonly number[];   // Baron [2]; default [0]
+  /** A fixed reduction removes only Outsiders the bag would otherwise contain. */
+  capsOutsiderReduction?: true;
   showsAs?: Team;                        // Drunk: 'townsfolk'; Lunatic: 'demon'
   needsRedHerring?: boolean;             // Fortune Teller
   neverWorks?: boolean;                  // Drunk, Lunatic
@@ -196,6 +198,8 @@ export interface CharacterModule {
   demonWaitsForMe?: true;
   /** The phone's question tonight: `base` (from the character's data) as it is or changed, or null for the decoy. */
   prompt?(base: PlayerPrompt, ctx: PromptContext): PlayerPrompt | null;
+  /** When this prompt asks for a character, list only good characters. */
+  promptGoodCharacter?: true;
   wakes?(ctx: WakeContext): boolean;     // default: has a night order for ctx.night
   resolveAuto?(action: ActionInput, state: NightState): ActiveEffect[]; // Poisoner, Monk, Butler
   /** The effect `resolveAuto` makes, and whether it needs a live source; declared with `resolveAuto`. */

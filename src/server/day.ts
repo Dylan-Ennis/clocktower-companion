@@ -146,7 +146,8 @@ export async function executedPlayerOn(tx: Db, gameId: string, phase: string): P
     `select coalesce(
        (select nominee_id from nominations where game_id = $1 and phase = $2 and executed limit 1),
        (select target_id from day_abilities where game_id = $1 and phase = $2 and result = 'virgin_triggered' and target_id is not null limit 1),
-       (select player_id from deaths where game_id = $1 and phase = $2 and cause = 'virgin_trigger' limit 1)
+       (select player_id from deaths where game_id = $1 and phase = $2 and cause = 'virgin_trigger' limit 1),
+       (select target_id from day_abilities where game_id = $1 and phase = $2 and result = 'storyteller_execution' limit 1)
      ) as player_id`,
     [gameId, phase]);
   return player_id;
@@ -687,7 +688,60 @@ export async function undoSlayerShot(db: Db, gameId: string, abilityId: string):
  * (the Tinker's own); one a step saved goes with that step.
  */
 export const UNDOABLE_DEATH_SQL = `(d.cause in ('execution', 'slayer_shot', 'virgin_trigger', 'other') or (d.cause = 'demon_kill' and d.phase like 'D%')
-  or (d.cause = 'ability' and d.step_action_id is null))`;
+  or (d.cause = 'ability' and d.step_action_id is null)
+  or (d.cause = 'demon_kill' and d.step_action_id is null and exists (
+    select 1 from events e where e.game_id = d.game_id and e.phase = d.phase and e.type = 'storyteller_death'
+      and e.payload->>'deathId' = d.id::text)))`;
+
+/** Records a resolved death or an execution outside nominations. The caller holds the game lock. */
+export async function recordRuledDeath(
+  tx: Db, game: NightGame, phase: string,
+  input: { seatId: string; sourceSeatId?: string; cause: 'demon_kill' | 'ability' | 'execution' | 'other' },
+): Promise<Rings> {
+  const gameId = game.id;
+  const seats = await daySeats(tx, gameId, nightNumber(phase));
+  const seat = seatOf(seats, input.seatId);
+  const source = input.sourceSeatId ? seatOf(seats, input.sourceSeatId) : null;
+  if (input.cause === 'execution') {
+    if (phase.startsWith('D') && await executionDoneOn(tx, gameId, phase)) {
+      throw new AppError('INVALID_STATE', 'Today’s execution is already recorded');
+    }
+    const actor = source ?? seat;
+    await tx.query(
+      `insert into day_abilities (game_id, phase, player_id, character_id, target_id, result)
+       values ($1, $2, $3, $4, $5, 'storyteller_execution')`,
+      [gameId, phase, actor.playerId, actor.characterId, seat.playerId]);
+  } else if (!seat.alive) {
+    throw new AppError('BAD_REQUEST', 'That player is already dead');
+  }
+  let deathId: string | null = null;
+  if (seat.alive) {
+    await killSeat(tx, gameId, phase, seat, input.cause, source?.playerId ?? null, source?.characterId ?? null);
+    const { rows: [death] } = await tx.query<{ id: string }>(
+      'select id from deaths where game_id = $1 and phase = $2 and player_id = $3 order by created_at desc, id limit 1',
+      [gameId, phase, seat.playerId]);
+    deathId = death.id;
+  }
+  await logEvent(tx, { gameId, phase, actor: 'st', type: 'storyteller_death', payload: { ...input, deathId } });
+  return { ring: everyone(game, seats) };
+}
+
+export async function undoRuledExecution(tx: Db, game: NightGame, phase: string, seatId: string): Promise<Rings> {
+  const gameId = game.id;
+  const seats = await daySeats(tx, gameId, nightNumber(phase));
+  const seat = seatOf(seats, seatId);
+  const params = [gameId, phase, seat.playerId];
+  const { rows: rulings } = await tx.query(
+    `delete from day_abilities where game_id = $1 and phase = $2 and target_id = $3 and result = 'storyteller_execution' returning id`,
+    params);
+  if (!rulings.length) throw new AppError('INVALID_STATE', 'There is no Storyteller execution to undo for this seat');
+  const { rows: [death] } = await tx.query<DeathRow>(
+    `select id, player_id, cause::text as cause from deaths
+     where game_id = $1 and phase = $2 and player_id = $3 and cause = 'execution'`, params);
+  if (death) await revertDeath(tx, gameId, phase, death);
+  await logEvent(tx, { gameId, phase, actor: 'st', type: 'storyteller_execution_undone', payload: { seatId } });
+  return { ring: everyone(game, seats) };
+}
 
 /**
  * The Storyteller marks a player dead. `demonKill` is for a kill the Storyteller forgot to confirm
@@ -813,6 +867,9 @@ async function revertDeath(tx: Db, gameId: string, phase: string, d: DeathRow): 
       const { rows: [nom] } = await tx.query<{ id: string }>(
         'select id from nominations where game_id = $1 and phase = $2 and nominee_id = $3 and executed', [gameId, phase, d.player_id]);
       if (nom) await revertExecutionRecords(tx, gameId, phase, nom.id, seat.is_alive);
+      else await tx.query(
+        `delete from day_abilities where game_id = $1 and phase = $2 and target_id = $3 and result = 'storyteller_execution'`,
+        [gameId, phase, d.player_id]);
     } else {
       const byHand = 'game_id = $1 and player_id = $2 and phase = $3 and step_action_id is null';
       const of = [gameId, d.player_id, phase];
