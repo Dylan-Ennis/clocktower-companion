@@ -1,13 +1,28 @@
+import { storytellerPoison } from '@/lib/characters/abilities/effects';
 import { scarletWomanTakes, type DaySeat } from '@/lib/rules/day';
 import type { StView } from './types';
 
-/** The seats as the day's rules see them (who is alive, who is poisoned today). */
+/** The seats as the day's rules see them (who is alive, who is poisoned or drunk today). */
 export function daySeatsOf(view: StView): DaySeat[] {
-  const poisoned = view.day?.poisonedSeatIds ?? [];
-  return view.seats.map(s => ({
-    seatId: s.id, seatNumber: s.seatNumber, characterId: s.currentCharacterId ?? 'chef', alive: s.isAlive,
-    poisoned: poisoned.includes(s.id),
-  }));
+  const impaired = view.day?.impairedSeatIds ?? [];
+  // The server has already worked out which effects count, so here each one simply holds, like the Storyteller's own poison.
+  const effects = impaired.map(storytellerPoison);
+  return view.seats.flatMap(s => s.currentCharacterId ? [{
+    seatId: s.id, seatNumber: s.seatNumber, characterId: s.currentCharacterId, alive: s.isAlive,
+    impaired: impaired.includes(s.id), effects,
+  }] : []);
+}
+
+export function characterForSeat(view: StView, seatId: string) {
+  const characterId = view.seats.find(s => s.id === seatId)?.currentCharacterId;
+  return view.characters.find(c => c.id === characterId);
+}
+
+export function takeoverLabel(view: StView, successorSeatId: string, demonSeatId: string): string {
+  const player = view.seats.find(s => s.id === successorSeatId)?.displayName ?? '—';
+  const successor = characterForSeat(view, successorSeatId)?.name ?? 'successor';
+  const demon = characterForSeat(view, demonSeatId)?.name ?? 'Demon';
+  return `The ${successor} (${player}) becomes the ${demon}`;
 }
 
 /**
@@ -16,7 +31,6 @@ export function daySeatsOf(view: StView): DaySeat[] {
  */
 export function swFor(view: StView, seatId: string): string | null {
   if (!view.day) return null;
-  const characterId = view.seats.find(s => s.id === seatId)?.currentCharacterId ?? null;
-  const team = view.characters.find(c => c.id === characterId)?.team;
-  return team === 'demon' ? scarletWomanTakes(daySeatsOf(view), seatId, view.day.aliveCount) : null;
+  const team = characterForSeat(view, seatId)?.team;
+  return team === 'demon' ? scarletWomanTakes(daySeatsOf(view), seatId, view.seats.filter(s => s.isAlive).length) : null;
 }

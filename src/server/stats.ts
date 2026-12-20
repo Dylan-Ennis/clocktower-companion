@@ -11,20 +11,30 @@ export interface StatsView extends GroupStats {
   /** Only the characters that appear in these stats. */
   characters: Record<string, { name: string; team: string }>;
   scripts: Record<string, string>;
+  /** The script these stats are limited to, or null for all scripts. */
+  scriptId: string | null;
+  /** Scripts that have ended games (practice counted only if included): what the filter offers. */
+  availableScriptIds: string[];
 }
 
 /** Stats for one group, from ended games only, so a game in progress reveals nothing. */
-export async function groupStats(db: Db, groupId: string, opts: { includePractice: boolean }): Promise<StatsView> {
+export async function groupStats(db: Db, groupId: string, opts: { includePractice: boolean; scriptId?: string | null }): Promise<StatsView> {
   const { rows: [group] } = await db.query<{ name: string; group_code: string }>(
     'select name, group_code from groups where id = $1', [groupId]);
   if (!group) throw new AppError('NOT_FOUND', 'No group with that code');
+
+  const scriptId = opts.scriptId ?? null;
+  const { rows: available } = await db.query<{ script_id: string }>(
+    `select distinct script_id from games
+     where group_id = $1 and status = 'ended' and winning_team is not null and ($2 or not is_practice) order by script_id`,
+    [groupId, opts.includePractice]);
 
   const { rows: games } = await db.query<{
     id: string; script_id: string; player_count: number; winning_team: 'good' | 'evil'; storyteller_player_id: string | null;
   }>(
     `select id, script_id, player_count, winning_team, storyteller_player_id from games
-     where group_id = $1 and status = 'ended' and winning_team is not null and ($2 or not is_practice)`,
-    [groupId, opts.includePractice]);
+     where group_id = $1 and status = 'ended' and winning_team is not null and ($2 or not is_practice) and ($3::text is null or script_id = $3)`,
+    [groupId, opts.includePractice, scriptId]);
   const { rows: seats } = await db.query<{ game_id: string; player_id: string; starting_character_id: string; final_alignment: 'good' | 'evil' }>(
     `select s.game_id, s.player_id, s.starting_character_id, s.final_alignment from seats s
      where s.game_id = any($1) and s.starting_character_id is not null and s.final_alignment is not null`,
@@ -43,6 +53,8 @@ export async function groupStats(db: Db, groupId: string, opts: { includePractic
     ...stats,
     group: { name: group.name, groupCode: group.group_code },
     includePractice: opts.includePractice,
+    scriptId,
+    availableScriptIds: available.map(a => a.script_id),
     players: Object.fromEntries(players.map(p => [p.id, p.display_name])),
     characters: Object.fromEntries(stats.byCharacter.map(c => {
       const ch = getCharacter(c.characterId);

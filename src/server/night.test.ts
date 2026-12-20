@@ -170,3 +170,32 @@ describe('the dawn release (Review Focus 1)', () => {
     expect(await revealNext(db, imp)).toMatchObject({ kind: 'nothing' });
   });
 });
+
+describe('dawn with two poison sources', () => {
+  it('writes each poison row with its own source, and was_poisoned follows each', async () => {
+    const g = await startedGame(db, EIGHT);
+    await openNight(db, g.gameId);
+    const [poisoner, empath, washerwoman] = [g.seatOf('poisoner'), g.seatOf('empath'), g.seatOf('washerwoman')];
+    const act = async (who: { playerId: string }, character: string, target?: { playerId: string }) =>
+      (await db.query<{ id: string }>(
+        `insert into night_actions (game_id, phase, player_id, character_id_used, target_1_id) values ($1, 'N1', $2, $3, $4) returning id`,
+        [g.gameId, who.playerId, character, target?.playerId ?? null])).rows[0].id;
+    const poisonStep = await act(poisoner, 'poisoner', empath);
+    await act(empath, 'empath');
+    await act(washerwoman, 'washerwoman');
+    // The Storyteller's own call poisons the Washerwoman: a second source, with no character.
+    await db.query(`update night_prompts set st_poisoned = true where seat_id = $1 and phase = 'N1'`, [washerwoman.id]);
+    await dawn(db, g.gameId);
+
+    const { rows: effects } = await db.query(
+      `select player_id, source_player_id, source_character_id, step_action_id from status_effects
+       where game_id = $1 and phase = 'N1' and effect = 'poisoned'`, [g.gameId]);
+    expect(effects).toHaveLength(2);
+    expect(effects).toContainEqual({ player_id: empath.playerId, source_player_id: poisoner.playerId, source_character_id: 'poisoner', step_action_id: poisonStep });
+    expect(effects).toContainEqual({ player_id: washerwoman.playerId, source_player_id: null, source_character_id: null, step_action_id: null });
+    const { rows: acts } = await db.query<{ player_id: string; was_poisoned: boolean }>(
+      'select player_id, was_poisoned from night_actions where game_id = $1', [g.gameId]);
+    const poisoned = Object.fromEntries(acts.map(a => [a.player_id, a.was_poisoned]));
+    expect(poisoned).toEqual({ [poisoner.playerId]: false, [empath.playerId]: true, [washerwoman.playerId]: true });
+  });
+});

@@ -2,8 +2,9 @@ import { createTestDb } from '@/server/testDb';
 import { charactersForScript } from '@/lib/characters';
 import { dawn, openNight } from '@/server/night';
 import { openPrompt, submitPrompt } from '@/server/nightPhone';
-import { confirmKill } from '@/server/nightSt';
-import { phoneView } from '@/server/phone';
+import { confirmKill, nightView, setPoisonOverride, type NightRowCharacter } from '@/server/nightSt';
+import { phoneView, revealNext } from '@/server/phone';
+import { confirmStep } from '@/server/steps';
 import { releaseSeat, seatFromToken } from '@/server/games';
 import { startedGame, type StartedGame } from '@/server/nightTestKit';
 import type { Db } from '@/server/db';
@@ -172,5 +173,176 @@ describe('a kill confirmed mid-night stays hidden until dawn (Review Focus 1)', 
     // Everything the victim's phone is sent is unchanged, the table included (bar the clock).
     const still = (v: unknown) => JSON.parse(JSON.stringify(v, (key, value) => (key === 'now' ? undefined : value)));
     expect(still(await phoneView(db, victim))).toEqual(still(before));
+  });
+});
+
+describe('the prompts of Bad Moon Rising', () => {
+  // 10 players, 7/0/2/1.
+  const CAST = ['gambler', 'courtier', 'professor', 'exorcist', 'chambermaid', 'sailor', 'fool', 'devilsadvocate', 'assassin', 'po'];
+  const allowBefore = process.env.ALLOW_UNRELEASED_SCRIPTS;
+  beforeAll(() => { process.env.ALLOW_UNRELEASED_SCRIPTS = '1'; });
+  afterAll(() => {
+    if (allowBefore === undefined) delete process.env.ALLOW_UNRELEASED_SCRIPTS;
+    else process.env.ALLOW_UNRELEASED_SCRIPTS = allowBefore;
+  });
+  const id = (c: string) => g.seatOf(c).id;
+  const choose = async (who: string, targets: string[], characterId?: string) =>
+    submitPrompt(db, g.seatOf(who), { promptId: (await promptOf(who)).promptId, targetSeatIds: targets.map(id), ...(characterId === undefined ? {} : { characterId }) });
+  const refused = async (who: string, targets: string[], characterId?: string) => {
+    expect((await errOf(choose(who, targets, characterId)))?.code).toBe('INVALID_TARGETS');
+    expect((await phoneView(db, g.seatOf(who))).screen).toBe('prompt_ready');
+  };
+  /** Ends the night and begins the next one. */
+  const nextNight = async () => {
+    await dawn(db, g.gameId);
+    for (const s of g.seats) await revealNext(db, s);
+    await openNight(db, g.gameId);
+  };
+  const dead = (c: string) => db.query('update seats set is_alive = false where id = $1', [id(c)]);
+  const actionOf = async (who: string) =>
+    (await db.query(
+      `select character_id_used, target_1_id, target_2_id, target_3_id, target_character_id from night_actions
+       where game_id = $1 and player_id = $2 order by submitted_at desc limit 1`, [g.gameId, g.seatOf(who).playerId])).rows[0];
+
+  beforeEach(async () => {
+    g = await startedGame(db, CAST, { scriptId: 'bad-moon-rising' });
+    await openNight(db, g.gameId);
+    await nextNight();
+  });
+
+  it('"nobody" is an answer on an optional prompt only, and is kept as a choice of nobody', async () => {
+    await refused('gambler', []);
+    await refused('sailor', []);
+    await refused('fool', []); // the decoy
+    for (const who of ['courtier', 'assassin', 'po']) {
+      expect(await promptOf(who)).toMatchObject({ optional: true });
+      await choose(who, []);
+      expect(await actionOf(who)).toEqual({ character_id_used: who, target_1_id: null, target_2_id: null, target_3_id: null, target_character_id: null });
+      expect((await phoneView(db, g.seatOf(who))).screen).toBe('waiting');
+    }
+  });
+
+  it('a player and a character: both are needed, the character from this script', async () => {
+    await refused('gambler', ['po']);
+    await refused('gambler', [], 'po');
+    await refused('gambler', ['po'], 'imp');
+    await refused('gambler', ['po'], 'nope');
+    await refused('gambler', ['po'], '');
+    await choose('gambler', ['po'], 'shabaloth');
+    expect(await actionOf('gambler')).toMatchObject({ target_1_id: g.seatOf('po').playerId, target_character_id: 'shabaloth' });
+  });
+
+  it('a character alone: no player may come with it', async () => {
+    expect(await promptOf('courtier')).toMatchObject({ count: 0, chooseCharacter: true, optional: true });
+    await refused('courtier', ['po'], 'po');
+    await choose('courtier', [], 'po');
+    expect(await actionOf('courtier')).toMatchObject({ target_1_id: null, target_character_id: 'po' });
+  });
+
+  it('a character is refused when the prompt asks for none', async () => {
+    await refused('sailor', ['fool'], 'po');
+    await refused('assassin', [], 'po');
+  });
+
+  it('lists the whole script, in the same order for everyone, only where a character is asked for', async () => {
+    const script = charactersForScript('bad-moon-rising').map(c => ({ id: c.id, name: c.name }));
+    expect((await promptOf('gambler')).characters).toEqual(script);
+    expect((await promptOf('courtier')).characters).toEqual(script);
+    for (const who of ['sailor', 'fool', 'po']) expect(await promptOf(who)).not.toHaveProperty('characters');
+  });
+
+  it('only the living, or only the dead, where the prompt says so (as they were at dusk)', async () => {
+    await dead('fool');
+    await nextNight();
+    expect(await promptOf('sailor')).toMatchObject({ targets: 'alive' });
+    await refused('sailor', ['fool']);
+    await choose('sailor', ['po']);
+    await refused('chambermaid', ['po', 'fool']);
+    await refused('professor', ['po']);
+    await dead('po'); // during the night: no phone knows yet
+    await choose('chambermaid', ['po', 'sailor']);
+    await choose('professor', ['fool']);
+    await choose('gambler', ['fool'], 'fool'); // the dead may be guessed
+  });
+
+  it('the decoy looks the same as in any other script', async () => {
+    const tb = await startedGame(db, EIGHT);
+    await openNight(db, tb.gameId);
+    const look = (p: object) => ({ ...p, promptId: '', players: [] });
+    expect(look(await promptOf('fool'))).toEqual(look((await openPrompt(db, tb.seatOf('empath')))!));
+  });
+
+  it('the Professor gets the decoy while nobody is dead', async () => {
+    expect(await promptOf('professor')).toMatchObject({ title: 'Pick the player you suspect most' });
+  });
+
+  it('the Po chose nobody, so next night it takes exactly three', async () => {
+    await choose('po', []);
+    await setPoisonOverride(db, g.gameId, id('po'), true); // poisoned or not (ruling B3)
+    await nextNight();
+    expect(await promptOf('po')).toMatchObject({ count: 3, optional: false });
+    await refused('po', []);
+    await refused('po', ['fool', 'sailor']);
+    await refused('po', ['fool', 'sailor', 'sailor']);
+    await choose('po', ['fool', 'sailor', 'gambler']);
+    expect(await actionOf('po')).toMatchObject({
+      target_1_id: g.seatOf('fool').playerId, target_2_id: g.seatOf('sailor').playerId, target_3_id: g.seatOf('gambler').playerId,
+    });
+    const row = (await nightView(db, g.gameId)).rows.find(r => r.kind === 'character' && r.actingAs === 'po');
+    expect(row).toMatchObject({ submission: { targetSeatIds: [id('fool'), id('sailor'), id('gambler')] } });
+    await nextNight();
+    expect(await promptOf('po')).toMatchObject({ count: 1, optional: true });
+  });
+
+  it('a Po that did not answer did not choose nobody', async () => {
+    await nextNight();
+    expect(await promptOf('po')).toMatchObject({ count: 1 });
+  });
+
+  it('an unanswered night does not lose the three the Po had earned (ruling B22)', async () => {
+    await choose('po', []);
+    await nextNight();
+    expect(await promptOf('po')).toMatchObject({ count: 3 });
+    await nextNight();
+    expect(await promptOf('po')).toMatchObject({ count: 3, optional: false });
+    await nextNight();
+    await choose('po', ['fool', 'sailor', 'gambler']);
+    await nextNight();
+    expect(await promptOf('po')).toMatchObject({ count: 1 });
+  });
+
+  it('an exorcised night changes nothing for the Po (ruling B3)', async () => {
+    const exorcise = async () => {
+      await choose('exorcist', ['po']);
+      await confirmStep(db, g.gameId, { seatId: id('exorcist'), result: await suggested('exorcist') });
+    };
+    const suggested = async (who: string) =>
+      (await nightView(db, g.gameId)).rows.find((r): r is NightRowCharacter => r.kind === 'character' && r.actingAs === who)!.step!.prefill;
+    // Choosing nobody while exorcised earns nothing.
+    await exorcise();
+    await choose('po', []);
+    await nextNight();
+    expect(await promptOf('po')).toMatchObject({ count: 1 });
+    // What was earned before stays, whatever was chosen while exorcised.
+    await choose('po', []);
+    await nextNight();
+    expect(await promptOf('po')).toMatchObject({ count: 3 });
+    await exorcise();
+    await choose('po', ['fool', 'sailor', 'gambler']);
+    await nextNight();
+    expect(await promptOf('po')).toMatchObject({ count: 3 });
+  });
+
+  it('the Exorcist and the Devil’s Advocate cannot choose the same player two nights running', async () => {
+    await choose('exorcist', ['fool']);
+    await choose('devilsadvocate', ['po']);
+    await nextNight();
+    expect(await promptOf('exorcist')).toMatchObject({ notSeatIds: [id('fool')] });
+    await refused('exorcist', ['fool']);
+    await refused('devilsadvocate', ['po']);
+    await choose('exorcist', ['sailor']);
+    await nextNight();
+    await choose('exorcist', ['fool']);
+    await choose('devilsadvocate', ['po']); // no choice last night
   });
 });

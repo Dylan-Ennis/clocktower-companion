@@ -1,5 +1,6 @@
 import troubleBrewing from '@/data/characters/trouble-brewing.json';
-import type { Character, ScriptData } from './types';
+import badMoonRising from '@/data/characters/bad-moon-rising.json';
+import type { Character, Edition, ScriptData } from './types';
 
 export type * from './types';
 
@@ -8,10 +9,30 @@ interface ScriptFile {
   characters: Character[];
 }
 
-const files: ScriptFile[] = [troubleBrewing as ScriptFile];
+/** Bundled script files. Later scripts are appended here. */
+const files: ScriptFile[] = [troubleBrewing as ScriptFile, badMoonRising as ScriptFile];
 
-const scripts = new Map<string, ScriptData>(files.map(f => [f.script.id, f.script]));
-const characters = new Map<string, Character>(files.flatMap(f => f.characters).map(c => [c.id, c]));
+const scripts = new Map<string, ScriptData>();
+const characters = new Map<string, Character>();
+
+/** Adds one file to the lookups, throwing (and adding nothing) if any script or character id is already loaded. */
+function addFile(file: ScriptFile): void {
+  if (scripts.has(file.script.id)) throw new Error(`Duplicate script id: ${file.script.id}`);
+  const seen = new Set<string>();
+  for (const c of file.characters) {
+    if (characters.has(c.id) || seen.has(c.id)) throw new Error(`Duplicate character id: ${c.id}`);
+    seen.add(c.id);
+  }
+  scripts.set(file.script.id, file.script);
+  file.characters.forEach(c => characters.set(c.id, c));
+}
+
+files.forEach(addFile);
+
+/** Adds a script file at runtime (tests, later custom scripts). */
+export function registerScriptFile(file: ScriptFile): void {
+  addFile(file);
+}
 
 export function getScript(id: string): ScriptData {
   const script = scripts.get(id);
@@ -27,4 +48,17 @@ export function getCharacter(id: string): Character {
 
 export function charactersForScript(scriptId: string): Character[] {
   return getScript(scriptId).characterIds.map(getCharacter);
+}
+
+export function scriptsList(): ScriptData[] {
+  return [...scripts.values()];
+}
+
+/** Ids of scripts a game can be started on; unreleased ones only when allowUnreleased is true. */
+export function playableScriptIds(allowUnreleased: boolean): string[] {
+  return scriptsList().filter(s => allowUnreleased || s.playable).map(s => s.id);
+}
+
+export function editionOf(characterId: string): Edition {
+  return getCharacter(characterId).edition;
 }

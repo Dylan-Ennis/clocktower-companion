@@ -2,7 +2,7 @@ import type { Db } from '@/server/db';
 import { getCharacter } from '@/lib/characters';
 import type { SeatRow } from '@/server/games';
 import { hasOpenPrompt } from '@/server/nightPhone';
-import { publiclyAlive, tableView, type TableView } from '@/server/table';
+import { PUBLIC_LIFE_SQL, publiclyAlive, tableView, type PublicLifeRow, type TableView } from '@/server/table';
 
 /**
  * Everything a player's phone may know, right now. It never carries role or info content:
@@ -66,12 +66,11 @@ export async function phoneView(db: Db, seat: SeatRow): Promise<PhoneView> {
  * confirmed during the night never shows before dawn.
  */
 async function lifeOf(db: Db, seat: SeatRow, phase: string | null): Promise<Life> {
-  const { rows: [s] } = await db.query<{ is_alive: boolean; ghost_vote_used: boolean; alive_at_dusk: boolean | null }>(
-    `select s.is_alive, s.ghost_vote_used,
-            (select np.alive_at_dusk from night_prompts np where np.seat_id = s.id and np.phase = $2 and np.kind = 'dusk') as alive_at_dusk
+  const { rows: [s] } = await db.query<PublicLifeRow & { ghost_vote_used: boolean }>(
+    `select s.ghost_vote_used, ${PUBLIC_LIFE_SQL}
      from seats s where s.id = $1`,
     [seat.id, phase ?? '']);
-  const alive = publiclyAlive(phase, s.is_alive, s.alive_at_dusk);
+  const alive = publiclyAlive(phase, s);
   return { dead: !alive, ghostVoteUsed: s.ghost_vote_used };
 }
 
@@ -101,7 +100,9 @@ export async function revealNext(db: Db, seat: SeatRow): Promise<RevealCard | nu
   const role = rows.find(r => (r.info_type === 'role' || r.info_type === 'role_reminder') && !r.info_text && r.shown_character_id);
   if (role) {
     const c = getCharacter(role.shown_character_id!);
-    let team = rows.filter(r => (r.info_type === 'minion_info' || r.info_type === 'demon_info') && r.info_text).map(r => r.info_text);
+    // The Demon also learns who holds a character it is told about (the Lunatic): after the Demon info itself.
+    const teamText = (types: string[]) => rows.filter(r => types.includes(r.info_type) && r.info_text).map(r => r.info_text);
+    let team = [...teamText(['minion_info', 'demon_info']), ...teamText(['players'])];
     // A reminder repeats what they learned at the start, while they are still that character.
     if (role.info_type === 'role_reminder' && !team.length) team = await startTeamInfo(db, seat, role.shown_character_id!);
     return {
@@ -123,10 +124,11 @@ async function startTeamInfo(db: Db, seat: SeatRow, characterId: string): Promis
   const { rows } = await db.query<{ info_text: string }>(
     `select t.info_text from info_given t
      where t.game_id = $1 and t.player_id = $2 and t.phase = 'N1'
-       and t.info_type in ('minion_info', 'demon_info') and t.info_text is not null
+       and t.info_type in ('minion_info', 'demon_info', 'players') and t.info_text is not null
+       and t.released_at is not null and t.step_action_id is null
        and exists (select 1 from info_given r where r.game_id = $1 and r.player_id = $2
                      and r.info_type = 'role' and r.shown_character_id = $3)
-     order by t.sent_at, t.id`,
+     order by t.info_type = 'players', t.sent_at, t.id`,
     [seat.gameId, seat.playerId, characterId]);
   return rows.map(r => r.info_text);
 }

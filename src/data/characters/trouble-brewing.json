@@ -3,6 +3,7 @@
     "id": "trouble-brewing",
     "name": "Trouble Brewing",
     "isOfficial": true,
+    "playable": true,
     "characterIds": [
       "washerwoman",
       "librarian",

@@ -242,7 +242,7 @@ describe('info in the night view', () => {
   });
 
   it('shows the Ravenkeeper preset once saved', async () => {
-    expect((await row('ravenkeeper')).raven).toEqual({ preset: null, spySeatId: null, recluseSeatId: null, answer: null });
+    expect((await row('ravenkeeper')).raven).toEqual({ preset: null, registersGoodSeatId: null, registersEvilSeatId: null, answer: null });
     const preset = { default: 'imp', bySeat: { [id('imp')]: 'monk' } };
     await setRavenPreset(db, g.gameId, id('ravenkeeper'), preset);
     expect((await row('ravenkeeper')).raven?.preset).toEqual(preset);
@@ -304,7 +304,7 @@ describe('a player who died tonight, on the night list', () => {
 // The rules: a poisoned player is poisoned only while a Poisoner is in play.
 describe('poison ends when the Poisoner is gone', () => {
   const kill = (c: string) => confirmKill(db, g.gameId, { outcome: 'kill_succeeded', diedSeatId: id(c), newImpSeatId: null });
-  const poisonedByDay = async () => (await dayView(db, g.gameId))!.poisonedSeatIds;
+  const poisonedByDay = async () => (await dayView(db, g.gameId))!.impairedSeatIds;
 
   it('a player who acts after the Demon is no longer poisoned once the Demon kills the Poisoner', async () => {
     await submit('poisoner', 'empath');

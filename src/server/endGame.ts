@@ -1,43 +1,77 @@
 import type { Db } from '@/server/db';
 import { getCharacter } from '@/lib/characters';
+import { realDeaths } from '@/lib/characters/abilities/deaths';
+import { phaseRank } from '@/lib/characters/abilities/effects';
+import { moduleFor } from '@/lib/characters/abilities/registry';
 import { suggestWin, type WinReason, type WinSuggestion } from '@/lib/rules/day';
-import { daySeats, executionDoneOn } from '@/server/day';
+import { daySeats, executedPlayerOn, extraDayOn } from '@/server/day';
+import { stepOrder } from '@/server/effects';
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
-import { lockNightGame, nightNumber, type Rings } from '@/server/night';
+import { loadSnapshot, lockNightGame, nightNumber, placeWithoutStep, usesKillBox, type Rings } from '@/server/nightLoad';
 
 export type { WinReason, WinSuggestion };
 
-/** Order of phases: N1 < D1 < N2 < D2 … */
-const phaseRank = (phase: string) => nightNumber(phase) * 2 + (phase.startsWith('D') ? 1 : 0);
-
 /** Whether the game looks over. The ST confirms; nothing ends by itself. */
 export async function winSuggestion(db: Db, gameId: string): Promise<{ win: WinSuggestion | null; mayorHint: boolean }> {
-  const { rows: [game] } = await db.query<{ status: string; current_phase: string | null }>(
-    'select status, current_phase from games where id = $1', [gameId]);
+  const { rows: [game] } = await db.query<{ status: string; current_phase: string | null; script_id: string }>(
+    'select status, current_phase, script_id from games where id = $1', [gameId]);
   if (!game || game.status !== 'in_progress' || !game.current_phase) return { win: null, mayorHint: false };
   const phase = game.current_phase;
+  const extraDay = await extraDayOn(db, gameId, phase, game.script_id);
   const isDay = phase.startsWith('D');
   const seats = await daySeats(db, gameId, nightNumber(phase));
-  const { rows: deaths } = await db.query<{ player_id: string; phase: string; cause: string; created_at: Date }>(
-    'select player_id, phase, cause::text as cause, created_at from deaths where game_id = $1', [gameId]);
+  const executedPlayer = isDay ? await executedPlayerOn(db, gameId, phase) : null;
+  const { rows: deaths } = await db.query<{
+    player_id: string; phase: string; cause: string; step_action_id: string | null; has_appears_dead: boolean;
+    acting: string | null; source: string | null;
+  }>(
+    `select d.player_id, d.phase, d.cause::text as cause, d.step_action_id,
+            a.character_id_used as acting, d.source_character_id as source,
+            exists (select 1 from status_effects e where e.game_id = d.game_id and e.player_id = d.player_id and e.phase = d.phase
+                    and e.step_action_id is not distinct from d.step_action_id and e.effect = 'appears_dead') as has_appears_dead
+     from deaths d left join night_actions a on a.id = d.step_action_id
+     where d.game_id = $1 order by d.created_at, d.id`, [gameId]);
+
+  // The appearance mark belongs to the first death of this player in that step (or phase, by hand).
+  const deathGroup = (d: (typeof deaths)[number]) => `${d.player_id} ${d.phase} ${d.step_action_id ?? ''}`;
+  const landed = realDeaths(
+    deaths.map(d => ({ ...d, seatId: deathGroup(d) })),
+    deaths.filter(d => d.has_appears_dead).map(d => ({ seatId: deathGroup(d), effect: 'appears_dead' })),
+  );
+
+  // Generic steps can be confirmed in any order. Keep saved order within each step and in nights with only the kill box.
+  const orderedNights = new Set(landed
+    .filter(d => d.phase.startsWith('N') && d.acting !== null && !usesKillBox(d.acting))
+    .map(d => d.phase));
+  const nightsWithManualDeaths = [...orderedNights].filter(p => landed.some(d => d.phase === p && d.acting === null));
+  const atDusk = new Map(await Promise.all(nightsWithManualDeaths.map(async p => [p, await loadSnapshot(db, gameId, p)] as const)));
+  const orderOf = (d: (typeof landed)[number]) => {
+    if (!orderedNights.has(d.phase)) return 0;
+    return d.acting === null ? placeWithoutStep(d.phase, d.source, atDusk.get(d.phase) ?? []) : stepOrder(d.phase, d.acting);
+  };
+  const newestFirst = landed.reverse().sort((a, b) => phaseRank(b.phase) - phaseRank(a.phase) || orderOf(b) - orderOf(a));
 
   // How the most recent Demon died (a starpassed Imp's seat still says imp).
   const demonPlayers = new Set(seats.filter(s => getCharacter(s.characterId).team === 'demon').map(s => s.playerId));
-  const newestFirst = [...deaths]
-    .sort((a, b) => phaseRank(b.phase) - phaseRank(a.phase) || new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
-  const demonDeaths = newestFirst.filter(d => demonPlayers.has(d.player_id));
+  const demonDeath = newestFirst.find(d => demonPlayers.has(d.player_id));
 
-  const saint = seats.find(s => s.characterId === 'saint');
-  const saintExecuted = isDay && saint && deaths.some(d => d.player_id === saint.playerId && d.phase === phase && d.cause === 'execution');
+  // A character whose team loses if they are executed (the Saint), executed today.
+  const saint = isDay ? seats.find(s => moduleFor(s.characterId).loseIfExecuted
+    && newestFirst.some(d => d.player_id === s.playerId && d.phase === phase && d.cause === 'execution')) : undefined;
+  const executedAlignment = extraDay?.endsOnPhase === phase
+    ? seats.find(s => s.playerId === executedPlayer)?.alignment ?? null
+    : null;
 
   return suggestWin({
     seats,
     isDay,
-    demonDeathCause: demonDeaths[0]?.cause ?? null,
+    phase,
+    demonDeathCause: demonDeath?.cause ?? null,
     lastDeathCause: newestFirst[0]?.cause ?? null,
-    saintExecutedToday: saintExecuted ? { poisoned: saint.poisoned } : null,
-    executedToday: isDay ? await executionDoneOn(db, gameId, phase) : false,
+    saintExecutedToday: saint ? { impaired: saint.impaired } : null,
+    executedToday: executedPlayer !== null,
+    extraDay: extraDay ? { phase: extraDay.endsOnPhase, executedAlignment } : null,
   });
 }
 

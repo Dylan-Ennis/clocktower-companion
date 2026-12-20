@@ -9,7 +9,8 @@ const seats = (chars: string[] = CHARS, dead: number[] = []): InfoSeat[] =>
   }));
 const ctx = (receiver: number, over: Partial<InfoContext> = {}): InfoContext => ({
   seats: seats(), receiverSeatId: `s${receiver}`, redHerringSeatId: null, picks: [], executedSeatId: null,
-  poisonedSeatIds: [], bluffs: ['monk', 'mayor', 'soldier'], ...over,
+  poisonedSeatIds: [], bluffs: ['monk', 'mayor', 'soldier'],
+  night: 1, seed: 'game:N1', wokeTonightSeatIds: [], effects: [], ...over,
 });
 const swap = (changes: Record<number, string>) => CHARS.map((c, i) => changes[i + 1] ?? c);
 

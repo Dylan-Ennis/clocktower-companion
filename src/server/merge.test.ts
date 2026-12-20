@@ -3,7 +3,7 @@ import { addNomination, setLoggingLevel, setVotes } from '@/server/day';
 import { DAY_GAME } from '@/server/dayTestKit';
 import { endGame } from '@/server/endGame';
 import { createGroup } from '@/server/groups';
-import { mergePlayers, PLAYER_REFERENCES } from '@/server/merge';
+import { mergePlayers, PLAYER_LIST_REFERENCES, PLAYER_REFERENCES } from '@/server/merge';
 import { dawn, openNight } from '@/server/night';
 import { openPrompt, submitPrompt } from '@/server/nightPhone';
 import { startedGame, type StartedGame } from '@/server/nightTestKit';
@@ -64,6 +64,34 @@ describe('mergePlayers', () => {
        where c.contype = 'f' and c.confrelid = 'players'::regclass`);
     const key = (r: { table: string; column: string }) => `${r.table}.${r.column}`;
     expect(rows.map(key).sort()).toEqual(PLAYER_REFERENCES.map(key).sort());
+  });
+
+  it('knows every column that holds a list of player ids', async () => {
+    const { rows } = await db.query<{ table: string; column: string }>(
+      `select table_name as table, column_name as column from information_schema.columns
+       where table_schema = 'public' and data_type = 'ARRAY' and udt_name = '_uuid'`);
+    const key = (r: { table: string; column: string }) => `${r.table}.${r.column}`;
+    // The other two lists hold seat ids, which a merge does not touch.
+    const seatLists = ['night_prompts.not_seat_ids', 'nominations.voting_order'];
+    expect(rows.map(key).filter(k => !seatLists.includes(k)).sort()).toEqual(PLAYER_LIST_REFERENCES.map(key).sort());
+  });
+
+  it('replaces the merged player inside a list of shown players, keeping the order', async () => {
+    const g = await startedGame(db, DAY_GAME, { isPractice: false });
+    const [a, b, c] = [g.seats[0].playerId, g.seats[1].playerId, g.seats[2].playerId];
+    await db.query(
+      `insert into info_given (game_id, phase, player_id, info_type, shown_player_ids, shown_character_ids)
+       values ($1, 'N1', $2, 'players', $3::uuid[], null), ($1, 'N1', $2, 'demon_info', $4::uuid[], '{monk,mayor,soldier}'), ($1, 'N1', $2, 'players', $5::uuid[], null)`,
+      [g.gameId, c, [a, b], [b, c], [c]]);
+    const y = (await createPlayer(db, g.groupId, 'Yolanda')).id;
+    // The merged player must have no seat in a running game: use a player who is only listed.
+    const spare = (await createPlayer(db, g.groupId, 'Spare')).id;
+    await db.query(`update info_given set shown_player_ids = array_append(shown_player_ids, $2::uuid) where game_id = $1 and shown_player_ids = $3::uuid[]`, [g.gameId, spare, [c]]);
+    await mergePlayers(db, g.groupId, { fromPlayerId: spare, keepPlayerId: y });
+    const { rows } = await db.query<{ shown_player_ids: string[] }>(`select shown_player_ids from info_given where game_id = $1 and shown_player_ids is not null order by shown_player_ids`, [g.gameId]);
+    expect(rows.map(r => r.shown_player_ids).filter(l => l.includes(y))).toEqual([[c, y]]);
+    expect(rows.flatMap(r => r.shown_player_ids)).not.toContain(spare);
+    expect(rows).toHaveLength(3);
   });
 
   it('is not blocked by a game that never started (review)', async () => {

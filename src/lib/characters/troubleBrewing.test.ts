@@ -1,4 +1,7 @@
-import { getScript, charactersForScript, getCharacter } from '@/lib/characters';
+import troubleBrewingFile from '@/data/characters/trouble-brewing.json';
+import { getScript, charactersForScript, getCharacter, scriptsList, playableScriptIds, editionOf,
+  registerScriptFile } from '@/lib/characters';
+import type { Character, ScriptData } from '@/lib/characters';
 
 const script = getScript('trouble-brewing');
 const chars = charactersForScript('trouble-brewing');
@@ -59,5 +62,49 @@ describe('Trouble Brewing data', () => {
   });
   it('unknown id throws', () => {
     expect(() => getCharacter('nope')).toThrow('Unknown character: nope');
+  });
+});
+
+describe('many scripts', () => {
+  it('Trouble Brewing is playable and listed', () => {
+    expect(getScript('trouble-brewing').playable).toBe(true);
+    expect(scriptsList().map(s => s.id)).toContain('trouble-brewing');
+  });
+  it('lists the released scripts in the standard selector', () => {
+    expect(playableScriptIds(false)).toEqual(['trouble-brewing', 'bad-moon-rising']);
+  });
+  it('editionOf maps a character to its edition', () => {
+    expect(editionOf('imp')).toBe('tb');
+    expect(() => editionOf('nope')).toThrow('Unknown character: nope');
+  });
+  it('character ids are unique across all loaded files', () => {
+    const files = [troubleBrewingFile as { characters: Character[] }];
+    const ids = files.flatMap(f => f.characters.map(c => c.id));
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+});
+
+describe('registerScriptFile', () => {
+  const chara = (id: string): Character => ({
+    id, name: id, team: 'townsfolk', defaultAlignment: 'good', edition: 'tb', firstNightOrder: null,
+    otherNightOrder: null, actionType: 'none', canTargetSelf: true, promptTitle: null, wake: 'dusk',
+    trigger: null, abilityText: 'x', hints: [] });
+  const script = (id: string, characterIds: string[], playable = false): ScriptData =>
+    ({ id, name: id, isOfficial: false, playable, characterIds, firstNight: [], otherNights: [] });
+
+  it('makes a registered script and its characters findable', () => {
+    registerScriptFile({ script: script('test-reg', ['test-reg-a']), characters: [chara('test-reg-a')] });
+    expect(getScript('test-reg').id).toBe('test-reg');
+    expect(getCharacter('test-reg-a').id).toBe('test-reg-a');
+    expect(charactersForScript('test-reg').map(c => c.id)).toEqual(['test-reg-a']);
+    expect(editionOf('test-reg-a')).toBe('tb');
+    expect(scriptsList().map(s => s.id)).toContain('test-reg');
+    expect(playableScriptIds(false)).not.toContain('test-reg');
+    expect(playableScriptIds(true)).toContain('test-reg');
+  });
+  it('throws on a duplicate script id or character id', () => {
+    expect(() => registerScriptFile({ script: script('trouble-brewing', []), characters: [] })).toThrow();
+    expect(() => registerScriptFile({ script: script('test-dup', ['imp']), characters: [chara('imp')] })).toThrow();
+    expect(() => getScript('test-dup')).toThrow();
   });
 });

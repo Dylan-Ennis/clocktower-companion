@@ -11,8 +11,10 @@ export async function GET(req: Request, ctx: { params: Promise<{ code: string }>
     const db = await getDb();
     const group = await groupByCode(db, code);
     if (!group) throw new AppError('NOT_FOUND', 'No group with that code');
-    const includePractice = new URL(req.url).searchParams.get('practice') === '1';
+    const params = new URL(req.url).searchParams;
+    const includePractice = params.get('practice') === '1';
+    const scriptId = params.get('script') || null;
     const isAdmin = await isGroupAdmin(db, group.id, readCookie(req, cookieNames.admin(group.id)));
-    return json({ ...(await groupStats(db, group.id, { includePractice })), isAdmin });
+    return json({ ...(await groupStats(db, group.id, { includePractice, scriptId })), isAdmin });
   });
 }

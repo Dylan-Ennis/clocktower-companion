@@ -20,6 +20,8 @@ interface Stats {
   players: Record<string, string>;
   characters: Record<string, { name: string; team: string }>;
   scripts: Record<string, string>;
+  scriptId: string | null;
+  availableScriptIds: string[];
 }
 
 /** "{pct}% ({wins} of {games})", or "—" with no games. */
@@ -31,15 +33,20 @@ export function StatsPage() {
   const { code } = useParams<{ code: string }>();
   const [stats, setStats] = useState<Stats | null>(null);
   const [practice, setPractice] = useState(false);
+  const [script, setScript] = useState('');
   const [missing, setMissing] = useState(false);
   const [error, setError] = useState('');
 
   // The latest request wins: a slow answer for an older toggle state is dropped.
   const latest = useRef(0);
-  const load = useCallback(async (withPractice: boolean) => {
+  const load = useCallback(async (withPractice: boolean, scriptId: string) => {
     const mine = ++latest.current;
     try {
-      const s = await api<Stats>(`/api/groups/${encodeURIComponent(code)}/stats${withPractice ? '?practice=1' : ''}`);
+      const query = new URLSearchParams();
+      if (withPractice) query.set('practice', '1');
+      if (scriptId) query.set('script', scriptId);
+      const qs = query.toString();
+      const s = await api<Stats>(`/api/groups/${encodeURIComponent(code)}/stats${qs ? `?${qs}` : ''}`);
       if (mine !== latest.current) return;
       setStats(s);
       setError('');
@@ -51,9 +58,9 @@ export function StatsPage() {
   }, [code]);
 
   useEffect(() => {
-    const t = window.setTimeout(() => load(practice), 0);
+    const t = window.setTimeout(() => load(practice, script), 0);
     return () => window.clearTimeout(t);
-  }, [load, practice]);
+  }, [load, practice, script]);
 
   if (missing) {
     return (
@@ -70,6 +77,9 @@ export function StatsPage() {
 
   const { totals } = stats;
   const name = (id: string) => stats.players[id] ?? 'Someone';
+  const scriptOptions = script && !stats.availableScriptIds.includes(script)
+    ? [...stats.availableScriptIds, script]
+    : stats.availableScriptIds;
 
   return (
     <div className="rise flex flex-col gap-5">
@@ -79,10 +89,18 @@ export function StatsPage() {
           <p className="font-display text-xs uppercase tracking-[0.3em] text-mist">Stats</p>
           <h1 className="text-3xl text-parchment">{stats.group.name}</h1>
         </div>
-        <label className="flex min-h-12 items-center gap-2 text-mist">
-          <input type="checkbox" className="h-5 w-5 accent-gold" checked={practice} onChange={e => setPractice(e.target.checked)} />
-          Include practice games
-        </label>
+        <div className="flex flex-wrap items-center gap-4">
+          {stats.availableScriptIds.length > 1 || script !== '' ? (
+            <Select aria-label="Script" value={script} onChange={e => setScript(e.target.value)}>
+              <option value="">All scripts</option>
+              {scriptOptions.map(id => <option key={id} value={id}>{stats.scripts[id] ?? id}</option>)}
+            </Select>
+          ) : null}
+          <label className="flex min-h-12 items-center gap-2 text-mist">
+            <input type="checkbox" className="h-5 w-5 accent-gold" checked={practice} onChange={e => setPractice(e.target.checked)} />
+            Include practice games
+          </label>
+        </div>
       </header>
       <ErrorText>{error}</ErrorText>
 
@@ -119,7 +137,7 @@ export function StatsPage() {
         </a>
       </Card>
 
-      {stats.isAdmin && <MergeCard stats={stats} onMerged={() => load(practice)} />}
+      {stats.isAdmin && <MergeCard stats={stats} onMerged={() => load(practice, script)} />}
     </div>
   );
 }

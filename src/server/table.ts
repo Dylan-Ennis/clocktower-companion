@@ -2,6 +2,7 @@ import type { Db } from '@/server/db';
 import { normalizeCode } from '@/server/codes';
 import { AppError } from '@/server/errors';
 import { nominationsOn } from '@/server/day';
+import { appearsDeadSql } from '@/server/effects';
 import { voteNow } from '@/server/phoneVote';
 import { isUuid } from '@/server/sql';
 
@@ -46,11 +47,19 @@ export type OnlineTable = {
 
 /**
  * Whether the room knows this player as alive. By day, death is public at once. By night the room
- * goes by who was alive at dusk, so a death during the night never shows before dawn.
+ * goes by who was alive at dusk, so a death during the night never shows before dawn. A player who
+ * only looks dead is dead for the room, with the same timing.
  */
-export function publiclyAlive(phase: string | null, isAlive: boolean, aliveAtDusk: boolean | null): boolean {
-  return phase?.startsWith('N') ? (aliveAtDusk ?? true) : isAlive;
+export function publiclyAlive(phase: string | null, s: PublicLifeRow): boolean {
+  return phase?.startsWith('N') ? (s.alive_at_dusk ?? true) && !s.looked_dead_at_dusk : s.is_alive && !s.looks_dead;
 }
+
+/** What `publiclyAlive` goes by. `is_alive` is the truth: never send it, or which of these decided. */
+export interface PublicLifeRow { is_alive: boolean; alive_at_dusk: boolean | null; looks_dead: boolean; looked_dead_at_dusk: boolean }
+
+/** The columns of a `seats` row `s` that make a `PublicLifeRow`. `$2` is the current phase (or ''). */
+export const PUBLIC_LIFE_SQL = `s.is_alive, ${appearsDeadSql('s')} as looks_dead, ${appearsDeadSql('s', 'at_dusk')} as looked_dead_at_dusk,
+            (select np.alive_at_dusk from night_prompts np where np.seat_id = s.id and np.phase = $2 and np.kind = 'dusk') as alive_at_dusk`;
 
 const iso = (v: Date | string) => new Date(v).toISOString();
 
@@ -65,11 +74,8 @@ export async function tableView(db: Db, gameId: string, opts: { now?: Date } = {
      from games where id = $1`, [gameId]);
   if (!g) throw new AppError('NOT_FOUND', 'Game not found');
 
-  const { rows } = await db.query<{
-    seat_number: number; display_name: string; is_alive: boolean; ghost_vote_used: boolean; alive_at_dusk: boolean | null;
-  }>(
-    `select s.seat_number, p.display_name, s.is_alive, s.ghost_vote_used,
-            (select np.alive_at_dusk from night_prompts np where np.seat_id = s.id and np.phase = $2 and np.kind = 'dusk') as alive_at_dusk
+  const { rows } = await db.query<PublicLifeRow & { seat_number: number; display_name: string; ghost_vote_used: boolean }>(
+    `select s.seat_number, p.display_name, s.ghost_vote_used, ${PUBLIC_LIFE_SQL}
      from seats s join players p on p.id = s.player_id
      where s.game_id = $1 order by s.seat_number`,
     [gameId, g.current_phase ?? '']);
@@ -81,7 +87,7 @@ export async function tableView(db: Db, gameId: string, opts: { now?: Date } = {
     phase: g.current_phase,
     seats: rows.map(r => {
       // Once the game is over nothing is hidden any more, even if it ended during a night.
-      const alive = g.status === 'ended' ? r.is_alive : publiclyAlive(g.current_phase, r.is_alive, r.alive_at_dusk);
+      const alive = g.status === 'ended' ? r.is_alive : publiclyAlive(g.current_phase, r);
       // A ghost vote only exists for the dead, so a seat shown as alive never reports one: a vote
       // changed during the night can't give away tonight's death.
       return { seatNumber: r.seat_number, name: r.display_name, dead: !alive, ghostVoteUsed: !alive && r.ghost_vote_used };

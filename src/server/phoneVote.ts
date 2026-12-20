@@ -61,7 +61,7 @@ export async function startVote(db: Db, gameId: string, nominationId: string, cl
     if (n.executed) throw new AppError('INVALID_STATE', 'This nomination has already been executed');
     if (openVote(await nominationsOn(tx, gameId, phase))) throw new AppError('INVALID_STATE', 'Another vote is still going');
     const nominee = seats.find(s => s.playerId === n.nominee_id)!;
-    const order = voteOrder(seats.map(s => ({ seatId: s.seatId, seatNumber: s.seatNumber, eligible: s.alive || !s.ghostVoteUsed })), nominee.seatId);
+    const order = voteOrder(seats.map(s => ({ seatId: s.seatId, seatNumber: s.seatNumber, eligible: s.publiclyAlive || !s.ghostVoteUsed })), nominee.seatId);
     await tx.query('delete from votes where nomination_id = $1', [n.id]);
     await tx.query('update nominations set voting_started_at = $2, voting_order = $3, vote_count = 0 where id = $1', [n.id, now, order]);
     await logEvent(tx, { gameId, phase, actor: 'st', type: 'phone_vote_started', payload: { nominationId: n.id, order } });
@@ -80,7 +80,7 @@ export async function castVote(db: Db, seat: SeatRow, nominationId: string, yes:
     const before = await clockOf(tx, n, seats, now);
     if (before.currentSeatId !== seat.id) throw new AppError('BAD_REQUEST', "It isn't your turn");
     const me = seatOf(seats, seat.id);
-    const ghost = yes && !me.alive;
+    const ghost = yes && !me.publiclyAlive;
     await tx.query(
       'insert into votes (nomination_id, voter_id, voted_yes, was_ghost_vote, voted_at) values ($1, $2, $3, $4, $5)',
       [n.id, me.playerId, yes, ghost, now]);

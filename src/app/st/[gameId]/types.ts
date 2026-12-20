@@ -4,7 +4,8 @@ import type { NightView } from '@/server/nightSt';
 
 export type { DayView, NominationView } from '@/server/day';
 
-export type { KillOutcome, KillSuggestion, NightRow, NightRowCharacter, NightView, TriggerState } from '@/server/nightSt';
+export type { EffectKind, StepChoice, StepResult } from '@/lib/characters/abilities/types';
+export type { KillOutcome, KillSuggestion, NightRow, NightRowCharacter, NightView, Submission, TriggerState } from '@/server/nightSt';
 
 export interface StSeat {
   id: string;
@@ -15,11 +16,15 @@ export interface StSeat {
   currentCharacterId: string | null;
   drunkShownCharacterId: string | null;
   alignment: 'good' | 'evil' | null;
+  /** Really alive. `looksDead`: but dead for everyone else at the table, with tonight's deaths in it. */
   isAlive: boolean;
+  looksDead: boolean;
   ghostVoteUsed: boolean;
   revealedRole: boolean;
-  /** This seat's death, if it happened in the current phase and the Storyteller can still undo it. */
+  /** This seat's (latest) death, if it happened in the current phase and the Storyteller can still undo it. */
   undoableDeathId: string | null;
+  /** Their own ability can kill them at any moment (the Tinker): the Storyteller has a button for it. */
+  diesAnytime: boolean;
 }
 
 export interface StCharacter {

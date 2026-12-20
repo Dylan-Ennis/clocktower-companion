@@ -2,7 +2,7 @@ import { randomInt } from 'node:crypto';
 import { requireStoryteller } from '@/server/auth';
 import { getDb } from '@/server/db';
 import { charactersForScript } from '@/lib/characters';
-import { drawBag } from '@/lib/rules/draw';
+import { drawBag, drawShownCharacter } from '@/lib/rules/draw';
 import { poolShortfall } from '@/lib/rules/pool';
 import { AppError } from '@/server/errors';
 import { listSeats } from '@/server/games';
@@ -41,6 +41,9 @@ export async function POST(req: Request, ctx: { params: Promise<{ gameId: string
       if (short.length > 0) throw new AppError('BAD_REQUEST', 'The ticked characters cannot fill this game.', short);
     }
     const bag = drawBag(game.scriptId, game.playerCount, rng, pool);
-    return json({ assignments: seats.slice(0, bag.length).map((s, i) => ({ seatId: s.id, characterId: bag[i] })) });
+    return json({
+      assignments: seats.slice(0, bag.length).map((s, i) => ({ seatId: s.id, characterId: bag[i] })),
+      drunkShownCharacterId: drawShownCharacter(game.scriptId, bag, rng),
+    });
   });
 }

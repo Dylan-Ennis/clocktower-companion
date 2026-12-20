@@ -5,6 +5,7 @@ import {
   createGame, gameByRoomCode, joinGame, seatFromToken, isStorytellerOf, reorderSeats, releaseSeat, listSeats,
 } from '@/server/games';
 import type { Db } from '@/server/db';
+import { registerScriptFile, type Character, type ScriptData } from '@/lib/characters';
 
 let db: Db;
 let groupId: string;
@@ -173,5 +174,33 @@ describe('resuming a seat from this phone', () => {
     const a = await joinGame(db, { roomCode: g.roomCode, player: { newName: 'Anna' } });
     const b = await joinGame(db, { roomCode: g.roomCode, player: { newName: 'Ben' } });
     expect(await errCode(joinGame(db, { roomCode: g.roomCode, player: { playerId: b.player.id }, existingSeatToken: a.seatToken }))).toBe('ALREADY_SEATED');
+  });
+});
+
+describe('a script that is not playable yet', () => {
+  // A test-only script, loaded here only: its ids are not in any real script.
+  const script: ScriptData = {
+    id: 'test-unreleased', name: 'Unreleased Test Script', isOfficial: false, playable: false,
+    characterIds: ['test_lamplighter'], firstNight: [], otherNights: [],
+  };
+  const lamplighter: Character = {
+    id: 'test_lamplighter', name: 'Lamplighter', team: 'townsfolk', defaultAlignment: 'good', edition: 'bmr',
+    firstNightOrder: null, otherNightOrder: null, actionType: 'none', canTargetSelf: false, promptTitle: null,
+    wake: 'dusk', trigger: null, abilityText: 'A test character with no ability.', hints: [],
+  };
+  beforeAll(() => registerScriptFile({ script, characters: [lamplighter] }));
+  beforeEach(async () => {
+    await db.query(`insert into scripts (id, name, is_official, source_json) values ($1, $2, false, '{}')`, [script.id, script.name]);
+  });
+
+  it('saves a game on it as practice, whatever was asked', async () => {
+    const g = await createGame(db, { groupId, scriptId: script.id, playerCount: 7, storyteller: { newName: 'Story Teller' }, isPractice: false });
+    const { rows: [row] } = await db.query<{ is_practice: boolean; script_id: string }>(
+      'select is_practice, script_id from games where id = $1', [g.gameId]);
+    expect(row).toEqual({ is_practice: true, script_id: 'test-unreleased' });
+  });
+  it('leaves a playable script\'s game as asked', async () => {
+    const g = await newGame(7);
+    expect((await db.query<{ is_practice: boolean }>('select is_practice from games where id = $1', [g.gameId])).rows[0].is_practice).toBe(false);
   });
 });

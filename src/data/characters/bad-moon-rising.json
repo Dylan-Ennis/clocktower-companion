@@ -1,0 +1,547 @@
+{
+  "script": {
+    "id": "bad-moon-rising",
+    "name": "Bad Moon Rising",
+    "isOfficial": true,
+    "playable": true,
+    "characterIds": [
+      "grandmother",
+      "sailor",
+      "chambermaid",
+      "exorcist",
+      "innkeeper",
+      "gambler",
+      "gossip",
+      "courtier",
+      "professor",
+      "minstrel",
+      "tealady",
+      "pacifist",
+      "fool",
+      "goon",
+      "lunatic",
+      "tinker",
+      "moonchild",
+      "godfather",
+      "devilsadvocate",
+      "assassin",
+      "mastermind",
+      "zombuul",
+      "pukka",
+      "shabaloth",
+      "po"
+    ],
+    "firstNight": [
+      {
+        "kind": "dusk",
+        "order": 1,
+        "minPlayers": null
+      },
+      {
+        "kind": "minion_info",
+        "order": 2,
+        "minPlayers": 7
+      },
+      {
+        "kind": "demon_info",
+        "order": 4,
+        "minPlayers": 7
+      },
+      {
+        "kind": "dawn",
+        "order": 12,
+        "minPlayers": null
+      }
+    ],
+    "otherNights": [
+      {
+        "kind": "dusk",
+        "order": 1,
+        "minPlayers": null
+      },
+      {
+        "kind": "dawn",
+        "order": 21,
+        "minPlayers": null
+      }
+    ]
+  },
+  "characters": [
+    {
+      "id": "grandmother",
+      "name": "Grandmother",
+      "team": "townsfolk",
+      "defaultAlignment": "good",
+      "edition": "bmr",
+      "firstNightOrder": 10,
+      "otherNightOrder": 19,
+      "actionType": "info_only",
+      "canTargetSelf": true,
+      "promptTitle": null,
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "Is shown one good player and their character on night one. If the Demon kills that player, the Grandmother dies in the same stroke.",
+      "hints": [
+        "The Grandmother learns a good player and their true character on the first night. Mark that player as the grandchild.",
+        "If the Demon kills the grandchild, the Grandmother dies too; the app suggests it when the kill is confirmed."
+      ]
+    },
+    {
+      "id": "sailor",
+      "name": "Sailor",
+      "team": "townsfolk",
+      "defaultAlignment": "good",
+      "edition": "bmr",
+      "firstNightOrder": 5,
+      "otherNightOrder": 2,
+      "actionType": "choose_one_player",
+      "canTargetSelf": true,
+      "promptTitle": "Choose a player to drink with",
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "Each night shares a drink with a living player: either the Sailor or that player, the Storyteller's pick, is drunk until dusk. A healthy Sailor cannot die.",
+      "hints": [
+        "You decide which of the two is drunk. The app suggests the chosen player, unless the Sailor chose themself.",
+        "The drunkenness lasts until the next dusk."
+      ],
+      "promptTargets": "alive"
+    },
+    {
+      "id": "chambermaid",
+      "name": "Chambermaid",
+      "team": "townsfolk",
+      "defaultAlignment": "good",
+      "edition": "bmr",
+      "firstNightOrder": 11,
+      "otherNightOrder": 20,
+      "actionType": "choose_two_players",
+      "canTargetSelf": false,
+      "promptTitle": "Choose two players to check on",
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "Each night names two other living players and is told how many of them were woken tonight by their own ability.",
+      "hints": [
+        "Count only players who woke for their own ability, using a real prompt or their own info.",
+        "Minion and Demon info wakes, and wakes caused by another player's ability, do not count."
+      ],
+      "promptTargets": "alive"
+    },
+    {
+      "id": "exorcist",
+      "name": "Exorcist",
+      "team": "townsfolk",
+      "defaultAlignment": "good",
+      "edition": "bmr",
+      "firstNightOrder": null,
+      "otherNightOrder": 8,
+      "actionType": "choose_one_player",
+      "canTargetSelf": true,
+      "promptTitle": "Choose a player to exorcise",
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "From night two, targets one player a night, never the same twice running. Hitting the Demon shuts down the Demon's night and tells them who the Exorcist is.",
+      "hints": [
+        "The Exorcist cannot pick the same player two nights in a row.",
+        "An exorcised Demon wakes only to be told who the Exorcist is; their pick has no effect."
+      ]
+    },
+    {
+      "id": "innkeeper",
+      "name": "Innkeeper",
+      "team": "townsfolk",
+      "defaultAlignment": "good",
+      "edition": "bmr",
+      "firstNightOrder": null,
+      "otherNightOrder": 4,
+      "actionType": "choose_two_players",
+      "canTargetSelf": true,
+      "promptTitle": "Choose two players to put up for the night",
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "From night two, shelters two players: neither can die that night, though the Storyteller makes one of them drunk until dusk.",
+      "hints": [
+        "You decide which of the two is drunk.",
+        "The Innkeeper may pick themself."
+      ]
+    },
+    {
+      "id": "gambler",
+      "name": "Gambler",
+      "team": "townsfolk",
+      "defaultAlignment": "good",
+      "edition": "bmr",
+      "firstNightOrder": null,
+      "otherNightOrder": 5,
+      "actionType": "choose_player_and_character",
+      "canTargetSelf": true,
+      "promptTitle": "Choose a player and guess their character",
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "From night two, bets on a player's character each night. A wrong bet from a healthy Gambler kills the Gambler.",
+      "hints": [
+        "The guess is compared with the player's true character; a healthy Gambler who is wrong dies.",
+        "A drunk or poisoned Gambler is safe whatever they guess."
+      ]
+    },
+    {
+      "id": "gossip",
+      "name": "Gossip",
+      "team": "townsfolk",
+      "defaultAlignment": "good",
+      "edition": "bmr",
+      "firstNightOrder": null,
+      "otherNightOrder": 15,
+      "actionType": "day_ability",
+      "canTargetSelf": true,
+      "promptTitle": null,
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "Can make a public statement during the day. When it turns out true, someone dies the following night.",
+      "hints": [
+        "Record each statement as true, false or not sure on the day panel.",
+        "If it was true and the Gossip is healthy, you choose who dies at night."
+      ]
+    },
+    {
+      "id": "courtier",
+      "name": "Courtier",
+      "team": "townsfolk",
+      "defaultAlignment": "good",
+      "edition": "bmr",
+      "firstNightOrder": 6,
+      "otherNightOrder": 3,
+      "actionType": "choose_character",
+      "canTargetSelf": true,
+      "promptTitle": "Choose a character to make drunk (or skip)",
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "Gets one use per game: at night, singles out a character. Whoever holds it is drunk for the next three nights and three days.",
+      "hints": [
+        "Works once; the player may skip tonight and save it.",
+        "If nobody holds the named character, nothing happens, but the ability is still spent."
+      ],
+      "promptOptional": true
+    },
+    {
+      "id": "professor",
+      "name": "Professor",
+      "team": "townsfolk",
+      "defaultAlignment": "good",
+      "edition": "bmr",
+      "firstNightOrder": null,
+      "otherNightOrder": 16,
+      "actionType": "choose_one_player",
+      "canTargetSelf": false,
+      "promptTitle": "Choose a dead player to bring back (or skip)",
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "One use per game, from night two: names a dead player, who returns to life if they were a Townsfolk.",
+      "hints": [
+        "Works once; the player may skip tonight and save it.",
+        "Only a Townsfolk comes back. A healthy Professor is needed for the revival."
+      ],
+      "promptTargets": "dead",
+      "promptOptional": true
+    },
+    {
+      "id": "minstrel",
+      "name": "Minstrel",
+      "team": "townsfolk",
+      "defaultAlignment": "good",
+      "edition": "bmr",
+      "firstNightOrder": null,
+      "otherNightOrder": null,
+      "actionType": "none",
+      "canTargetSelf": true,
+      "promptTitle": null,
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "When an executed Minion dies, every other player, living or dead, is drunk until dusk of the next day.",
+      "hints": [
+        "Triggered by an execution; the app marks every other player as drunk when it applies."
+      ]
+    },
+    {
+      "id": "tealady",
+      "name": "Tea Lady",
+      "team": "townsfolk",
+      "defaultAlignment": "good",
+      "edition": "bmr",
+      "firstNightOrder": null,
+      "otherNightOrder": null,
+      "actionType": "none",
+      "canTargetSelf": true,
+      "promptTitle": null,
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "Keeps the two living players beside them safe from dying, as long as both are good.",
+      "hints": [
+        "Looks at the nearest living player on each side. Protection only holds while the Tea Lady is healthy."
+      ]
+    },
+    {
+      "id": "pacifist",
+      "name": "Pacifist",
+      "team": "townsfolk",
+      "defaultAlignment": "good",
+      "edition": "bmr",
+      "firstNightOrder": null,
+      "otherNightOrder": null,
+      "actionType": "none",
+      "canTargetSelf": true,
+      "promptTitle": null,
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "A good player who is executed may be spared. The Storyteller makes that call.",
+      "hints": [
+        "After an execution of a good player, you choose whether they die or survive."
+      ]
+    },
+    {
+      "id": "fool",
+      "name": "Fool",
+      "team": "townsfolk",
+      "defaultAlignment": "good",
+      "edition": "bmr",
+      "firstNightOrder": null,
+      "otherNightOrder": null,
+      "actionType": "none",
+      "canTargetSelf": true,
+      "promptTitle": null,
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "Survives their first brush with death. After that they are as mortal as anyone.",
+      "hints": [
+        "Works once, and only while healthy. The app marks it as used."
+      ]
+    },
+    {
+      "id": "goon",
+      "name": "Goon",
+      "team": "outsider",
+      "defaultAlignment": "good",
+      "edition": "bmr",
+      "firstNightOrder": null,
+      "otherNightOrder": null,
+      "actionType": "none",
+      "canTargetSelf": true,
+      "promptTitle": null,
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "The first player each night to target the Goon is drunk until dusk, and the Goon switches to that player's team.",
+      "hints": [
+        "Only the first player to choose the Goon counts each night, even if that player is drunk or poisoned.",
+        "The Goon's alignment changes permanently."
+      ]
+    },
+    {
+      "id": "lunatic",
+      "name": "Lunatic",
+      "team": "outsider",
+      "defaultAlignment": "good",
+      "edition": "bmr",
+      "firstNightOrder": 3,
+      "otherNightOrder": 7,
+      "actionType": "none",
+      "canTargetSelf": true,
+      "promptTitle": null,
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "Thinks they are the Demon and takes the Demon's night turn, but their picks do nothing. The real Demon is shown who the Lunatic is and what they picked.",
+      "hints": [
+        "The Lunatic is shown a Demon character and acts through that role's prompt; their picks do nothing.",
+        "The real Demon learns who the Lunatic is on the first night."
+      ]
+    },
+    {
+      "id": "tinker",
+      "name": "Tinker",
+      "team": "outsider",
+      "defaultAlignment": "good",
+      "edition": "bmr",
+      "firstNightOrder": null,
+      "otherNightOrder": 17,
+      "actionType": "none",
+      "canTargetSelf": true,
+      "promptTitle": null,
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "Can drop dead at any time, whenever the Storyteller decides.",
+      "hints": [
+        "Use the \"Tinker dies\" button on the day or night panel when you choose to."
+      ]
+    },
+    {
+      "id": "moonchild",
+      "name": "Moonchild",
+      "team": "outsider",
+      "defaultAlignment": "good",
+      "edition": "bmr",
+      "firstNightOrder": null,
+      "otherNightOrder": 18,
+      "actionType": "none",
+      "canTargetSelf": true,
+      "promptTitle": null,
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "Once told they are dead, publicly names a living player. If that player is good, they die that night.",
+      "hints": [
+        "Record the Moonchild's pick on the day panel or at dawn.",
+        "The death only happens if the Moonchild was healthy and the named player is good."
+      ]
+    },
+    {
+      "id": "godfather",
+      "name": "Godfather",
+      "team": "minion",
+      "defaultAlignment": "evil",
+      "edition": "bmr",
+      "firstNightOrder": 7,
+      "otherNightOrder": 14,
+      "actionType": "choose_one_player",
+      "canTargetSelf": true,
+      "promptTitle": "Choose a player to kill",
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "Knows which Outsiders are in play. On a night after an Outsider died during the day, kills a player of their choice. Shifts the Outsider count by one at setup.",
+      "hints": [
+        "Only wakes on a night after an Outsider died during the day.",
+        "Setup moves the Outsider count up or down by one."
+      ]
+    },
+    {
+      "id": "devilsadvocate",
+      "name": "Devil's Advocate",
+      "team": "minion",
+      "defaultAlignment": "evil",
+      "edition": "bmr",
+      "firstNightOrder": 8,
+      "otherNightOrder": 6,
+      "actionType": "choose_one_player",
+      "canTargetSelf": true,
+      "promptTitle": "Choose a player to defend",
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "Each night shields a living player, never the same one twice running: if executed the next day, that player does not die.",
+      "hints": [
+        "The Devil's Advocate cannot pick the same player two nights in a row.",
+        "Protection only applies if the Devil's Advocate is healthy."
+      ],
+      "promptTargets": "alive"
+    },
+    {
+      "id": "assassin",
+      "name": "Assassin",
+      "team": "minion",
+      "defaultAlignment": "evil",
+      "edition": "bmr",
+      "firstNightOrder": null,
+      "otherNightOrder": 13,
+      "actionType": "choose_one_player",
+      "canTargetSelf": true,
+      "promptTitle": "Choose a player to assassinate (or skip)",
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "One use per game, from night two: kills a player outright, even one who would normally be protected.",
+      "hints": [
+        "Works once; the player may skip tonight and save it.",
+        "The kill ignores protection, but a drunk or poisoned Assassin kills nobody."
+      ],
+      "promptOptional": true
+    },
+    {
+      "id": "mastermind",
+      "name": "Mastermind",
+      "team": "minion",
+      "defaultAlignment": "evil",
+      "edition": "bmr",
+      "firstNightOrder": null,
+      "otherNightOrder": null,
+      "actionType": "none",
+      "canTargetSelf": true,
+      "promptTitle": null,
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "If the Demon is executed and dies, play goes on for one more day. The executed player's team loses; if nobody is executed, good wins.",
+      "hints": [
+        "On the extra day: executing a good player means evil wins, executing an evil player means good wins, and no execution means good wins."
+      ]
+    },
+    {
+      "id": "zombuul",
+      "name": "Zombuul",
+      "team": "demon",
+      "defaultAlignment": "evil",
+      "edition": "bmr",
+      "firstNightOrder": null,
+      "otherNightOrder": 9,
+      "actionType": "choose_one_player",
+      "canTargetSelf": true,
+      "promptTitle": "Choose a player to kill",
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "From night two, kills a player, but only after a day with no deaths. Their first death is faked: they look dead yet stay in the game.",
+      "hints": [
+        "Only wakes on a night when nobody died that day.",
+        "While appearing dead they count as dead in public, but as alive for the \"two players left\" evil win."
+      ]
+    },
+    {
+      "id": "pukka",
+      "name": "Pukka",
+      "team": "demon",
+      "defaultAlignment": "evil",
+      "edition": "bmr",
+      "firstNightOrder": 9,
+      "otherNightOrder": 10,
+      "actionType": "choose_one_player",
+      "canTargetSelf": true,
+      "promptTitle": "Choose a player to poison",
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "Poisons a player each night. The previous night's victim dies as the new one is poisoned.",
+      "hints": [
+        "Picks on the first night too, but nobody dies until the second night.",
+        "A dead Pukka's victim does not die."
+      ]
+    },
+    {
+      "id": "shabaloth",
+      "name": "Shabaloth",
+      "team": "demon",
+      "defaultAlignment": "evil",
+      "edition": "bmr",
+      "firstNightOrder": null,
+      "otherNightOrder": 11,
+      "actionType": "choose_two_players",
+      "canTargetSelf": true,
+      "promptTitle": "Choose two players to kill",
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "From night two, kills two players a night, and may let one of last night's victims return.",
+      "hints": [
+        "You decide whether one of last night's victims returns to life."
+      ]
+    },
+    {
+      "id": "po",
+      "name": "Po",
+      "team": "demon",
+      "defaultAlignment": "evil",
+      "edition": "bmr",
+      "firstNightOrder": null,
+      "otherNightOrder": 12,
+      "actionType": "choose_one_player",
+      "canTargetSelf": true,
+      "promptTitle": "Choose who to kill (nobody, one, or three)",
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "From night two may kill one player or nobody. After a night of killing nobody, they kill three players the next night.",
+      "hints": [
+        "The first night does not count as choosing nobody.",
+        "An exorcised night does not count as choosing nobody either."
+      ],
+      "promptOptional": true
+    }
+  ]
+}

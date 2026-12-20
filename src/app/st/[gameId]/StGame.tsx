@@ -5,17 +5,22 @@ import { useParams } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Button, Card, ErrorText, Select, Sigil, teamLabel, teamStyle } from '@/components/ui';
 import { useConfirm } from '@/components/ui/Confirm';
+import { suggestLunaticMinions } from '@/lib/characters/abilities/bmr/lunatic';
+import { moduleOrNull } from '@/lib/characters/abilities/registry';
 import { api, ApiError, storage } from '@/lib/client/api';
 import { clockOffset, steadyOffset } from '@/lib/client/countdown';
 import { useDoorbell } from '@/lib/client/useDoorbell';
+import { startInfoKindFor, type InfoDraft } from '@/lib/rules/info';
+import { TEAM_INFO_MIN_PLAYERS } from '@/lib/rules/infoHelpers';
 import { poolShortfall } from '@/lib/rules/pool';
+import { canBeShown, shownTeamOf } from '@/lib/rules/setup';
 import { DayPanel } from './DayPanel';
 import { ChatPanel, useChatFeed } from '@/components/chat/ChatPanel';
 import { DrawPool, useDrawPool } from './DrawPool';
 import { EndGamePanel } from './EndGamePanel';
 import { showsWhoSawRole } from './grimoire';
 import { NightPanel } from './NightPanel';
-import { swFor } from './scarlet';
+import { swFor, takeoverLabel } from './scarlet';
 import { SeatOrder } from './SeatOrder';
 import type { StCharacter, StSeat, StView } from './types';
 
@@ -243,16 +248,41 @@ function CharacterSelect({ value, onChange, characters, label, filter, allowEmpt
   );
 }
 
+type LunaticChoices = { seatId: string; minionSeatIds?: string[]; bluffOverrides?: Partial<Record<number, string>> };
+
 function SetupPanel({ view, act }: { view: StView; act: (fn: () => Promise<unknown>) => Promise<void> }) {
   const confirm = useConfirm();
   const { game, seats, characters } = view;
   const byId = useMemo(() => new Map(characters.map(c => [c.id, c])), [characters]);
   const [assign, setAssign] = useState<Record<string, string>>(() =>
     Object.fromEntries(seats.map(s => [s.id, s.currentCharacterId ?? ''])));
-  const [drunkShown, setDrunkShown] = useState(view.setup?.drunkShownCharacterId ?? '');
+  const [shownCharacter, setShownCharacter] = useState(view.setup?.drunkShownCharacterId ?? '');
   const [bluffs, setBluffs] = useState<string[]>(() => (view.setup?.bluffs ?? [null, null, null]).map(b => b ?? ''));
   const [redHerring, setRedHerring] = useState(view.setup?.redHerringSeatId ?? '');
-  const inPlay = new Set(Object.values(assign).filter(Boolean));
+  const [lunaticChoices, setLunaticChoices] = useState<LunaticChoices | null>(null);
+  const assignments = seats.map(s => ({ seatId: s.id, characterId: assign[s.id] ?? '' }));
+  const inPlay = new Set(assignments.map(a => a.characterId).filter(Boolean));
+  const shownAssignment = assignments.find(a => shownTeamOf(a.characterId));
+  const shownTeam = shownAssignment && shownTeamOf(shownAssignment.characterId);
+  const shownLabel = shownTeam && `Shown ${teamLabel[shownTeam]}`;
+  const lunaticSeatId = shownAssignment && shownTeam === 'demon' && game.playerCount >= TEAM_INFO_MIN_PLAYERS
+    && startInfoKindFor(shownAssignment.characterId) ? shownAssignment.seatId : undefined;
+  const fakeInfoName = shownAssignment && byId.get(shownAssignment.characterId)?.name;
+  const choices = lunaticSeatId && lunaticChoices?.seatId === lunaticSeatId ? lunaticChoices : null;
+  const assignedTeams = assignments.flatMap(a => {
+    const team = byId.get(a.characterId)?.team;
+    return team ? [{ seatId: a.seatId, team }] : [];
+  });
+  const suggestedMinions = lunaticSeatId ? suggestLunaticMinions(assignedTeams, lunaticSeatId, `${game.id}:N1`) : [];
+  const editedMinions = choices?.minionSeatIds?.length === suggestedMinions.length ? choices.minionSeatIds : undefined;
+  const fakeMinions = editedMinions ?? suggestedMinions;
+  const bluffOverrides = choices?.bluffOverrides ?? {};
+  const explicitBluffs = new Set(Object.values(bluffOverrides));
+  // An override can claim a real bluff from another slot. Leave room there for an unused real bluff.
+  const bluffSlots = bluffs.map((id, i) => bluffOverrides[i] || (id && explicitBluffs.has(id) ? undefined : id));
+  const unusedBluffs = [...new Set(bluffs)].filter(id => id && !bluffSlots.includes(id));
+  const fakeBluffs = bluffSlots.map(id => id ?? unusedBluffs.shift() ?? '');
+  const hasEditedFakeInfo = editedMinions !== undefined || fakeBluffs.some((id, i) => id !== bluffs[i]);
   const change = (fn: () => void) => fn();
   // "Draw from the bag" deals from the characters the Storyteller ticked (all of them, at first).
   const pool = useDrawPool(characters);
@@ -260,11 +290,13 @@ function SetupPanel({ view, act }: { view: StView; act: (fn: () => Promise<unkno
   const short = poolShortfall(characters, game.playerCount, pool.ticked);
 
   async function draw() {
-    const r = await api<{ assignments: { seatId: string; characterId: string }[] }>(`/api/games/${game.id}/st/draw`, {
+    const r = await api<{ assignments: typeof assignments; drunkShownCharacterId: string | null }>(`/api/games/${game.id}/st/draw`, {
       method: 'POST',
       body: pool.narrowed ? { pool: pool.ticked } : undefined,
     });
     change(() => setAssign(Object.fromEntries(r.assignments.map(a => [a.seatId, a.characterId]))));
+    setShownCharacter(r.drunkShownCharacterId ?? '');
+    setLunaticChoices(null);
   }
 
   /**
@@ -276,18 +308,24 @@ function SetupPanel({ view, act }: { view: StView; act: (fn: () => Promise<unkno
       await api(`/api/games/${game.id}/st/setup`, {
         method: 'POST',
         body: {
-          assignments: seats.map(s => ({ seatId: s.id, characterId: assign[s.id] ?? '' })),
-          drunkShownCharacterId: inPlay.has('drunk') ? drunkShown || null : null,
+          assignments,
+          drunkShownCharacterId: shownTeam ? shownCharacter || null : null,
           bluffs: bluffs.filter(Boolean),
           redHerringSeatId: redHerring || null,
+          // The ticked characters, as the draw used them; none while the whole script is ticked.
+          pool: pool.narrowed ? pool.ticked : null,
         },
       });
       if (!(await confirm('Start the game? Every phone will show "Tap to reveal" for its role.', 'Start'))) return;
-      await api(`/api/games/${game.id}/st/start`, { method: 'POST' });
+      const fakeDemonInfo: Record<string, InfoDraft> | undefined = lunaticSeatId && hasEditedFakeInfo
+        ? { [lunaticSeatId]: { type: 'demon_info', minionSeatIds: fakeMinions, bluffIds: fakeBluffs } }
+        : undefined;
+      await api(`/api/games/${game.id}/st/start`, { method: 'POST', body: fakeDemonInfo ? { fakeDemonInfo } : undefined });
     });
   }
 
-  const ftInPlay = inPlay.has('fortuneteller') || (inPlay.has('drunk') && drunkShown === 'fortuneteller');
+  const redHerringCharacter = characters.find(c => moduleOrNull(c.id)?.needsRedHerring
+    && (inPlay.has(c.id) || (shownTeam && c.id === shownCharacter)));
   const counts = TEAMS.map(t => [t, [...inPlay].filter(id => byId.get(id)?.team === t).length] as const);
 
   return (
@@ -321,23 +359,23 @@ function SetupPanel({ view, act }: { view: StView; act: (fn: () => Promise<unkno
       </ul>
 
       <div className="mt-5 grid gap-4 sm:grid-cols-2">
-        {inPlay.has('drunk') && (
+        {shownTeam && shownLabel && (
           <div>
-            <p className="mb-1 font-display text-xs uppercase tracking-[0.2em] text-gold">The Drunk is shown</p>
-            <CharacterSelect label="Drunk's shown Townsfolk" characters={characters} value={drunkShown}
-              filter={c => c.team === 'townsfolk' && !inPlay.has(c.id)} onChange={id => change(() => setDrunkShown(id))} />
+            <p className="mb-1 font-display text-xs uppercase tracking-[0.2em] text-gold">{shownLabel}</p>
+            <CharacterSelect label={shownLabel} characters={characters} value={shownCharacter}
+              filter={c => canBeShown(shownTeam, c, inPlay)} onChange={setShownCharacter} />
           </div>
         )}
-        {ftInPlay && (
+        {redHerringCharacter && (
           <div>
-            <p className="mb-1 font-display text-xs uppercase tracking-[0.2em] text-gold">Fortune Teller red herring</p>
+            <p className="mb-1 font-display text-xs uppercase tracking-[0.2em] text-gold">{redHerringCharacter.name} red herring</p>
             <Select aria-label="Red herring" value={redHerring} onChange={e => change(() => setRedHerring(e.target.value))}>
               <option value="">—</option>
               {seats.filter(s => byId.get(assign[s.id])?.defaultAlignment === 'good').map(s => <option key={s.id} value={s.id}>{s.displayName}</option>)}
             </Select>
           </div>
         )}
-        {game.playerCount >= 7 && (
+        {game.playerCount >= TEAM_INFO_MIN_PLAYERS && (
           <div className="sm:col-span-2">
             <p className="mb-1 font-display text-xs uppercase tracking-[0.2em] text-gold">Demon bluffs</p>
             <div className="grid grid-cols-3 gap-2">
@@ -348,6 +386,34 @@ function SetupPanel({ view, act }: { view: StView; act: (fn: () => Promise<unkno
               ))}
             </div>
           </div>
+        )}
+        {lunaticSeatId && fakeInfoName && (
+          <fieldset className="sm:col-span-2">
+            <legend className="mb-1 font-display text-xs uppercase tracking-[0.2em] text-gold">{fakeInfoName}&apos;s fake Demon info</legend>
+            {fakeMinions.length > 0 && (
+              <div className="mb-2 grid grid-cols-3 gap-2">
+                {fakeMinions.map((id, i) => (
+                  <Select key={i} aria-label={`${fakeInfoName} Minion ${i + 1}`} value={id}
+                    onChange={e => setLunaticChoices({ ...choices, seatId: lunaticSeatId,
+                      minionSeatIds: fakeMinions.map((x, j) => j === i ? e.target.value : x) })}>
+                    {seats.filter(s => s.id !== lunaticSeatId && (s.id === id || !fakeMinions.includes(s.id)))
+                      .map(s => <option key={s.id} value={s.id}>{s.seatNumber}. {s.displayName}</option>)}
+                  </Select>
+                ))}
+              </div>
+            )}
+            <div className="grid grid-cols-3 gap-2">
+              {fakeBluffs.map((id, i) => (
+                <CharacterSelect key={i} label={`${fakeInfoName} bluff ${i + 1}`} characters={characters} value={id}
+                  filter={c => c.defaultAlignment === 'good' && (c.id === id || !fakeBluffs.includes(c.id))}
+                  onChange={characterId => setLunaticChoices({ ...choices, seatId: lunaticSeatId,
+                    bluffOverrides: { ...bluffOverrides, [i]: characterId && characterId !== bluffs[i] ? characterId : undefined } })} />
+              ))}
+            </div>
+            {hasEditedFakeInfo && (
+              <Button className="mt-2" variant="ghost" block={false} onClick={() => setLunaticChoices(null)}>Use suggested info</Button>
+            )}
+          </fieldset>
         )}
       </div>
 
@@ -367,7 +433,6 @@ function Grimoire({ view, act }: { view: StView; act: (fn: () => Promise<unknown
   const [marking, setMarking] = useState<string | null>(null);
   const [swTakes, setSwTakes] = useState(true);
   const post = (path: string, body: unknown) => api(`/api/games/${view.game.id}/st/${path}`, { method: 'POST', body });
-  const nameOf = (id: string) => view.seats.find(x => x.id === id)?.displayName ?? '—';
   return (
     <Card>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -380,6 +445,8 @@ function Grimoire({ view, act }: { view: StView; act: (fn: () => Promise<unknown
         {view.seats.map((s: StSeat) => {
           const c = s.currentCharacterId ? byId.get(s.currentCharacterId) : undefined;
           const shown = s.drunkShownCharacterId ? byId.get(s.drunkShownCharacterId) : undefined;
+          // The only screen that knows of a player who looks dead but isn't. The table treats them as dead, ghost vote and all.
+          const votesAsDead = !s.isAlive || s.looksDead;
           return (
             <li key={s.id} className={`rounded-xl border p-3 ${s.isAlive ? 'border-gold/20 bg-dusk/50' : 'border-mist/15 bg-ink/40'}`}>
               <div className="flex items-center justify-between gap-2">
@@ -389,6 +456,8 @@ function Grimoire({ view, act }: { view: StView; act: (fn: () => Promise<unknown
                 </span>
                 {!s.isAlive ? (
                   <span className="shrink-0 rounded-full bg-blood/30 px-2 text-sm text-blood-bright">† dead</span>
+                ) : s.looksDead ? (
+                  <span className="shrink-0 rounded-full bg-ember/20 px-2 text-sm text-ember">alive (looks dead)</span>
                 ) : showSeen && (
                   <span className={`shrink-0 rounded-full px-2 text-sm ${s.revealedRole ? 'bg-dusk text-mist' : 'bg-ember/20 text-ember'}`}>
                     {s.revealedRole ? '✓ seen' : 'not seen'}
@@ -398,10 +467,11 @@ function Grimoire({ view, act }: { view: StView; act: (fn: () => Promise<unknown
               <p className="mt-1">
                 <span className={`font-display ${c ? teamStyle[c.team] : ''}`}>{c?.name ?? '—'}</span>
                 {c && <span className="ml-2 text-sm text-mist">{teamLabel[c.team]}</span>}
+                {c && s.alignment && s.alignment !== c.defaultAlignment && <span className="ml-2 text-sm text-ember">now {s.alignment}</span>}
                 {shown && <span className="block text-sm text-mist">(thinks {shown.name})</span>}
               </p>
               {view.game.status === 'in_progress' && <div className="mt-2 flex flex-wrap gap-2">
-                {!s.isAlive && (
+                {votesAsDead && (
                   <button className={chip}
                     onClick={() => act(() => api(`/api/games/${view.game.id}/st/ghost-vote`, { method: 'POST', body: { seatId: s.id, used: !s.ghostVoteUsed } }))}>
                     Ghost vote: {s.ghostVoteUsed ? 'used' : 'ready'}
@@ -452,7 +522,7 @@ function Grimoire({ view, act }: { view: StView; act: (fn: () => Promise<unknown
                     {swSeatId && (
                       <label className="mt-1 flex min-h-12 items-center gap-2 text-sm">
                         <input type="checkbox" className="h-5 w-5 accent-gold" checked={swTakes} onChange={e => setSwTakes(e.target.checked)} />
-                        The Scarlet Woman ({nameOf(swSeatId)}) becomes the Imp
+                        {takeoverLabel(view, swSeatId, s.id)}
                       </label>
                     )}
                     <div className="mt-2 flex flex-wrap gap-2">

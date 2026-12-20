@@ -37,3 +37,16 @@ Terms that came up while building this project, one line each.
 - **Unread indicator / badge:** a mark (the gold dot and glow) that shows a chat has messages you haven't looked at; "read state" is the record of what each person has seen.
 - **Stale state:** a screen still showing an old situation (a button stuck "busy" from the last game) because the app kept the page's memory when you left it.
 - **Navigation:** moving between screens; a Home button gives a fixed way back to the start without a reload.
+- **Enum:** a database column that only accepts values from a fixed list (death causes, win reasons); adding a value is a migration.
+- **Module:** one file of code with a single job, here one per character; the rest of the app calls it instead of knowing the character itself.
+- **Hook:** a set question a module can answer ("what does your choice do tonight?"), which the engine asks at the right moment.
+- **Script-agnostic:** works for any script rather than knowing one script's characters by name.
+- **Golden master test:** record what the old code does on fixed inputs, then check the rewritten code gives exactly the same results.
+- **Feature flag:** a switch that keeps finished-but-unreleased work hidden in the live app until it is turned on.
+- **Idempotent:** safe to run twice; the second run changes nothing (the back-fill only fills empty cells, so re-running it can't overwrite anything).
+- **Guard test:** a test that checks a rule about the code itself rather than what the app does (no rules or server file may name a character).
+- **Import cycle:** two files that each need the other to load first, so one of them sees the other half-built; the registry hands its lookups to the helper files instead of being imported by them.
+- **Data lineage / source column:** a column that records where a row came from (which character's ability caused this death), so later analysis can group by cause.
+- A **pipeline** is a series of steps where each step passes its result to the next. During a night, each step starts with the game state left by the earlier steps.
+- A **pre-fill key** is the saved text of the app's suggested result at confirmation. The app uses it to tell when a confirmed step's suggestion has changed.
+- A **seeded pick** uses a fixed starting value, the seed, to make a random-looking choice. The same seed and the same list in the same order give the same choice on reload.

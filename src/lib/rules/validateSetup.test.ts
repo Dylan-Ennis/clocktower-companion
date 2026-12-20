@@ -90,3 +90,44 @@ describe('small games: 3 or 4 players (Plan 10)', () => {
     expect(v(five, 5)).toContain('Expected 3 Townsfolk, 0 Outsiders, 1 Minions, 1 Demon');
   });
 });
+
+describe('Bad Moon Rising setup', () => {
+  const setup = (ids: readonly string[], shown: string | null = null) => validateSetup('bad-moon-rising', ids.length, {
+    assignments: ids.map((characterId, i) => ({ seatId: `s${i + 1}`, characterId })),
+    drunkShownCharacterId: shown,
+    bluffs: ['exorcist', 'professor', 'pacifist'],
+    redHerringSeatId: null,
+  });
+  const four = ['grandmother', 'sailor', 'chambermaid', 'innkeeper'];
+  const seven = [...four, 'lunatic', 'godfather', 'pukka'];
+
+  it('with a Godfather at seven players the sole Outsider can believe they are the real Demon', () => {
+    expect(setup(seven, 'pukka')).toEqual([]);
+    expect(setup([...four, 'fool', 'godfather', 'pukka'])).toEqual([
+      'Expected 4 Townsfolk, 1 Outsiders, 1 Minions, 1 Demon',
+    ]);
+    expect(setup([...four.slice(1), 'tinker', 'goon', 'godfather', 'pukka'])).toEqual([
+      'Expected 4 Townsfolk, 1 Outsiders, 1 Minions, 1 Demon',
+    ]);
+  });
+
+  it.each([
+    [-1, [...four, 'fool', 'gossip', 'lunatic', 'godfather', 'pukka']],
+    [1, [...four, 'lunatic', 'goon', 'tinker', 'godfather', 'pukka']],
+  ] as const)('accepts the %s Godfather shift at nine players', (_, ids) => {
+    expect(setup(ids, 'pukka')).toEqual([]);
+  });
+
+  it('lists both Godfather counts when neither is used at nine players', () => {
+    expect(setup([...four, 'fool', 'tinker', 'goon', 'godfather', 'pukka'])).toEqual([
+      'Expected 4 Townsfolk, 3 Outsiders, 1 Minions, 1 Demon or 6 Townsfolk, 1 Outsiders, 1 Minions, 1 Demon',
+    ]);
+  });
+
+  it('the Lunatic needs a shown Demon from this script', () => {
+    expect(setup(seven)).toEqual(['The Lunatic needs a shown Demon']);
+    expect(setup(seven, 'shabaloth')).toEqual([]);
+    expect(setup(seven, 'sailor')).toEqual(['The Lunatic must be shown a Demon on this script']);
+    expect(setup(seven, 'imp')).toEqual(['The Lunatic must be shown a Demon on this script']);
+  });
+});

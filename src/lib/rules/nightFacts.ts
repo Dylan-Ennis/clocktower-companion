@@ -1,7 +1,13 @@
 /**
  * Who is poisoned tonight, whose ability works, and who is protected. Pure: built from the
- * dusk snapshot, tonight's submissions and the Storyteller's poison calls.
+ * dusk snapshot, tonight's submissions and the Storyteller's poison calls. The effects
+ * themselves come from each character's module.
  */
+import { getCharacter } from '@/lib/characters';
+import { storytellerPoison } from '@/lib/characters/abilities/effects';
+import { isHealthy } from '@/lib/characters/abilities/health';
+import { moduleOrNull } from '@/lib/characters/abilities/registry';
+import type { ActiveEffect, NightState, SeatState } from '@/lib/characters/abilities/types';
 
 export interface FactSeat {
   seatId: string;
@@ -17,11 +23,16 @@ export interface FactAction {
   seatId: string;
   actingAs: string;
   targetSeatIds: string[];
+  /** The character they named, for those who name one. */
+  targetCharacterId?: string | null;
 }
 
 export interface NightFacts {
-  /** Only poisoned seats appear. */
-  poisonedBy: Record<string, 'poisoner' | 'storyteller'>;
+  /**
+   * Only poisoned seats appear: the character whose ability poisoned the seat, or
+   * 'storyteller' for the Storyteller's own call.
+   */
+  poisonedBy: Record<string, string>;
   /** Every seat: not poisoned and not the Drunk. */
   worked: Record<string, boolean>;
   /** The Monk's target, only if the Monk's ability worked. */
@@ -33,40 +44,73 @@ export interface NightFacts {
 }
 
 /**
+ * Where a character acts in the night. The night number isn't known here, so this uses the
+ * other-nights order, falling back to the first night's; actions with no order go last.
+ */
+function nightOrder(characterId: string): number {
+  try {
+    const c = getCharacter(characterId);
+    return c.otherNightOrder ?? c.firstNightOrder ?? Number.POSITIVE_INFINITY;
+  } catch {
+    return Number.POSITIVE_INFINITY;
+  }
+}
+
+/**
+ * Walks tonight's dusk actions in night order. Each acting module with an automatic effect
+ * (`resolveAuto`) adds its effects, but only if its seat is healthy when it acts.
  * @param overrides the ST's poisoned call per seat: true poisons, false clears even the
  *   Poisoner's choice, null or missing follows the Poisoner.
  */
 export function nightFacts(seats: FactSeat[], actions: FactAction[], overrides: Record<string, boolean | null>): NightFacts {
-  const poisonedBy: NightFacts['poisonedBy'] = {};
-  for (const [seatId, poisoned] of Object.entries(overrides)) {
-    if (poisoned === true) poisonedBy[seatId] = 'storyteller';
-  }
-
-  // The Poisoner acts first; only the ST can stop them.
-  const poisonerAction = actions.find(a => a.actingAs === 'poisoner');
-  let poisonerSeatId: string | null = null;
-  if (poisonerAction && !poisonedBy[poisonerAction.seatId]) {
-    poisonerSeatId = poisonerAction.seatId;
-    const target = poisonerAction.targetSeatIds[0];
-    if (target) poisonedBy[target] = 'poisoner';
-  }
-  for (const [seatId, poisoned] of Object.entries(overrides)) {
-    if (poisoned === false) delete poisonedBy[seatId];
-  }
-
-  const worked: Record<string, boolean> = {};
-  for (const s of seats) worked[s.seatId] = !poisonedBy[s.seatId] && s.characterId !== 'drunk';
-
-  const targetIfWorked = (actingAs: string) => {
-    const a = actions.find(x => x.actingAs === actingAs);
-    return a && worked[a.seatId] ? (a.targetSeatIds[0] ?? null) : null;
+  const state: NightState = {
+    night: 0, // not known here; no automatic effect reads it
+    seats: seats.map((s): SeatState => ({
+      seatId: s.seatId,
+      seatNumber: s.seatNumber,
+      characterId: s.characterId,
+      shownCharacterId: s.actingAs !== s.characterId ? s.actingAs : null,
+      alignment: getCharacter(s.characterId).defaultAlignment,
+      aliveAtDusk: s.aliveAtDusk,
+      alive: s.aliveAtDusk,
+    })),
+    effects: [],
   };
+  for (const [seatId, poisoned] of Object.entries(overrides)) {
+    if (poisoned === true) state.effects.push(storytellerPoison(seatId));
+  }
+  const cleared = new Set(Object.entries(overrides).filter(([, poisoned]) => poisoned === false).map(([seatId]) => seatId));
+
+  let poisonerSeatId: string | null = null;
+  const acted = new Set<string>();
+  // Array sort is stable: actions at the same point keep their order.
+  const ordered = [...actions].sort((a, b) => nightOrder(a.actingAs) - nightOrder(b.actingAs));
+  for (const a of ordered) {
+    // One seat acts as each character; only the first action for it counts.
+    if (acted.has(a.actingAs)) continue;
+    acted.add(a.actingAs);
+    const resolveAuto = moduleOrNull(a.actingAs)?.resolveAuto;
+    const actor = state.seats.find(s => s.seatId === a.seatId);
+    if (!resolveAuto || !actor || !isHealthy(actor, state.effects)) continue;
+    const made = resolveAuto({ seatId: a.seatId, actingAs: a.actingAs, targetSeatIds: a.targetSeatIds }, state);
+    // The poison that ends with its source is the Poisoner's: they poisoned tonight, even if the ST clears the target.
+    poisonerSeatId ??= made.find(e => e.effect === 'poisoned' && e.needsLiveSource)?.sourceSeatId ?? null;
+    state.effects.push(...made.filter(e => !(e.effect === 'poisoned' && cleared.has(e.seatId))));
+  }
+
+  const poisonedBy: NightFacts['poisonedBy'] = {};
+  for (const e of state.effects) {
+    if (e.effect === 'poisoned') poisonedBy[e.seatId] = e.sourceSeatId === null ? 'storyteller' : (e.sourceCharacterId ?? 'storyteller');
+  }
+  const worked: Record<string, boolean> = {};
+  for (const s of state.seats) worked[s.seatId] = isHealthy(s, state.effects);
+  const targetOf = (effect: ActiveEffect['effect']) => state.effects.find(e => e.effect === effect)?.seatId ?? null;
 
   return {
     poisonedBy,
     worked,
-    protectedSeatId: targetIfWorked('monk'),
-    masterSeatId: targetIfWorked('butler'),
+    protectedSeatId: targetOf('protected'),
+    masterSeatId: targetOf('master'),
     poisonerSeatId,
   };
 }
@@ -76,12 +120,15 @@ export function nightFacts(seats: FactSeat[], actions: FactAction[], overrides: 
  * play, so once the Poisoner is gone (dead, or no longer the Poisoner) it no longer counts for
  * characters that act after the Demon. Characters that acted before the Demon were still
  * poisoned when they acted. The Storyteller's own poison call never ends this way.
+ * The night screen and dawn now read the night state builder instead; this stays as what the
+ * builder is checked against (state.test.ts), so Trouble Brewing nights never change.
  * @param afterDemon whether this seat's character acts after the Demon in the night order
  */
 export function standingWhenActed(
   facts: NightFacts, seat: { seatId: string; characterId: string }, afterDemon: boolean, poisonerGone: boolean,
-): { poisonedBy: 'poisoner' | 'storyteller' | null; worked: boolean } {
+): { poisonedBy: string | null; worked: boolean } {
   const by = facts.poisonedBy[seat.seatId] ?? null;
-  if (by === 'poisoner' && poisonerGone && afterDemon) return { poisonedBy: null, worked: seat.characterId !== 'drunk' };
+  const byAbility = by !== null && by !== 'storyteller';
+  if (byAbility && poisonerGone && afterDemon) return { poisonedBy: null, worked: isHealthy(seat, []) };
   return { poisonedBy: by, worked: facts.worked[seat.seatId] ?? false };
 }

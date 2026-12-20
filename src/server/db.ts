@@ -50,11 +50,24 @@ export function pgliteDb(pg: PgliteLike): Db {
   };
 }
 
-export async function applyMigrations(pg: PgliteLike): Promise<void> {
-  await pg.exec('create role anon; create role authenticated; create role service_role;');
+const appliedMigrations = new WeakMap<object, Set<string>>();
+
+/**
+ * Applies every file in supabase/migrations in name order. With upTo, only files whose name sorts
+ * at or before it. A second call on the same database skips files already applied and applies the rest.
+ */
+export async function applyMigrations(pg: PgliteLike, opts?: { upTo?: string }): Promise<void> {
+  let applied = appliedMigrations.get(pg);
+  if (!applied) {
+    await pg.exec('create role anon; create role authenticated; create role service_role;');
+    applied = new Set();
+    appliedMigrations.set(pg, applied);
+  }
   const dir = path.join(process.cwd(), 'supabase', 'migrations');
   for (const file of readdirSync(dir).filter(f => f.endsWith('.sql')).sort()) {
+    if (applied.has(file) || (opts?.upTo !== undefined && file.slice(0, opts.upTo.length) > opts.upTo)) continue;
     await pg.exec(readFileSync(path.join(dir, file), 'utf8'));
+    applied.add(file);
   }
 }
 

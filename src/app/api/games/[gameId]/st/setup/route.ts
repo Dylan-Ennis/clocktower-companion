@@ -5,9 +5,11 @@ import { handle, json, obj, optStr, readJson, str, strArray } from '@/server/htt
 import { saveSetup } from '@/server/setup';
 import type { SetupInput } from '@/lib/rules/validateSetup';
 
-function parseSetup(v: unknown): SetupInput {
+/** The setup, and the characters the ST ticked for the draw when the request names them. */
+function parseSetup(v: unknown): SetupInput & { pool?: string[] } {
   const o = obj(v);
   if (!Array.isArray(o.assignments) || o.assignments.length > 20) throw new AppError('BAD_REQUEST', 'assignments must be a list');
+  const pool = o.pool === undefined || o.pool === null ? undefined : strArray(o, 'pool', 100);
   return {
     assignments: o.assignments.map(a => {
       const x = obj(a);
@@ -16,6 +18,7 @@ function parseSetup(v: unknown): SetupInput {
     drunkShownCharacterId: optStr(o, 'drunkShownCharacterId', 40),
     bluffs: strArray(o, 'bluffs', 3).filter(Boolean),
     redHerringSeatId: optStr(o, 'redHerringSeatId', 64),
+    ...(pool ? { pool } : {}),
   };
 }
 

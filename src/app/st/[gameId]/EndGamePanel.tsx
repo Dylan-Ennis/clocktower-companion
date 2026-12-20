@@ -4,32 +4,42 @@ import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { Button, Card, Input } from '@/components/ui';
 import { useConfirm } from '@/components/ui/Confirm';
-import { OUTCOMES, type WinReason } from '@/lib/rules/day';
+import { moduleOrNull } from '@/lib/characters/abilities/registry';
+import { outcomesForScript, type WinReason, type WinSuggestion } from '@/lib/rules/day';
 import { api } from '@/lib/client/api';
 import type { StView } from './types';
 
 type Act = (fn: () => Promise<unknown>) => Promise<void>;
 
-export const REASON_LABEL: Record<WinReason, string> = {
+const REASON_LABEL: Record<WinReason, string> = {
   demon_executed: 'The Demon was executed',
-  demon_killed_by_slayer: 'The Slayer killed the Demon',
-  mayor_win: 'The Mayor, three players left and no execution',
+  demon_killed_by_slayer: 'A day shot killed the Demon',
+  mayor_win: 'Three players left and no execution',
   final_two_by_kill: "Two players left after the Demon's kill",
   final_two_by_execution: 'Two players left after an execution',
   final_two: 'Only two players are left',
-  saint_executed: 'The Saint was executed',
+  saint_executed: 'An execution gave evil the win',
+  mastermind_good_executed: 'A good player was executed on the extra day',
+  mastermind_evil_executed: 'An evil player was executed on the extra day',
+  mastermind_no_execution: 'No one was executed on the extra day',
   other: 'Another way',
 };
 
-type Outcome = { team: 'good' | 'evil'; reason: WinReason };
 const teamWins = (team: 'good' | 'evil') => (team === 'good' ? 'Good wins' : 'Evil wins');
-/** The reason as it reads in the list of outcomes (beside the two more exact "two players left"). */
-const pickLabel = (reason: WinReason) => (reason === 'final_two' ? 'Two players left another way' : REASON_LABEL[reason]);
 const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
 
 /** The suggested result (never automatic), and ending the game. */
 export function EndGamePanel({ view, act }: { view: StView; act: Act }) {
   const { end } = view;
+  const shooter = view.characters.find(c => moduleOrNull(c.id)?.dayShot)?.name;
+  const finalThree = view.characters.find(c => moduleOrNull(c.id)?.finalThreeWin)?.name;
+  const losesIfExecuted = view.characters.find(c => moduleOrNull(c.id)?.loseIfExecuted)?.name;
+  const labels: Record<WinReason, string> = {
+    ...REASON_LABEL,
+    demon_killed_by_slayer: shooter ? `The ${shooter} killed the Demon` : REASON_LABEL.demon_killed_by_slayer,
+    mayor_win: finalThree ? `The ${finalThree}, three players left and no execution` : REASON_LABEL.mayor_win,
+    saint_executed: losesIfExecuted ? `The ${losesIfExecuted} was executed` : REASON_LABEL.saint_executed,
+  };
   // Kept here so a changed suggestion (which resets the form) never loses what was typed.
   const [notes, setNotes] = useState('');
   if (end.result) {
@@ -38,38 +48,46 @@ export function EndGamePanel({ view, act }: { view: StView; act: Act }) {
       <Card className="text-center">
         <p className="font-display text-xs uppercase tracking-[0.3em] text-mist">Game over</p>
         <p className={`mt-2 font-display text-3xl ${good ? 'text-azure' : 'text-blood-bright'}`}>{good ? 'Good wins' : 'Evil wins'}</p>
-        <p className="mt-1 text-mist">{REASON_LABEL[end.result.reason]}</p>
+        <p className="mt-1 text-mist">{labels[end.result.reason]}</p>
         {end.result.notes && <p className="mt-2 italic">&ldquo;{end.result.notes}&rdquo;</p>}
         <NewGameButton view={view} />
         <p className="mt-2 text-sm text-mist">Same group and room code. You can change the number of players.</p>
       </Card>
     );
   }
-  return <EndForm key={JSON.stringify(end.suggestion)} view={view} act={act} notes={notes} setNotes={setNotes} />;
+  return <EndForm key={JSON.stringify(end.suggestion)} view={view} act={act} notes={notes} setNotes={setNotes}
+    labels={labels} finalThree={finalThree} />;
 }
 
-function EndForm({ view, act, notes, setNotes }: { view: StView; act: Act; notes: string; setNotes: (n: string) => void }) {
+function EndForm({ view, act, notes, setNotes, labels, finalThree }: {
+  view: StView; act: Act; notes: string; setNotes: (n: string) => void; labels: Record<WinReason, string>; finalThree?: string;
+}) {
   const confirm = useConfirm();
   const { suggestion, mayorHint } = view.end;
+  const outcomes = outcomesForScript(view.characters);
+  // Distinguish the generic two-player ending from the two more specific ways to reach it.
+  const pickLabel = (reason: WinReason) => reason === 'final_two' ? 'Two players left another way' : labels[reason];
   const [open, setOpen] = useState(false);
   // The app's suggestion is chosen to begin with; with no suggestion, the Storyteller chooses.
-  const [choice, setChoice] = useState<Outcome | null>(suggestion);
-  const endWith = async (o: Outcome) => {
+  const [choice, setChoice] = useState<WinSuggestion | null>(suggestion);
+  const endWith = async (o: WinSuggestion) => {
     if (!(await confirm(`End the game: ${teamWins(o.team)}?`))) return;
     act(() => api(`/api/games/${view.game.id}/st/end`, { method: 'POST', body: { winningTeam: o.team, winReason: o.reason, notes: notes.trim() || null } }));
   };
   return (
     <Card className={suggestion ? 'border-gold/70' : ''}>
-      {suggestion && (
+      {suggestion?.reason === 'mastermind_no_execution' ? (
+        <p className="text-lg text-azure">If you end the day with no execution, good wins.</p>
+      ) : suggestion && (
         <p className="text-lg">
           <span className={suggestion.team === 'good' ? 'text-azure' : 'text-blood-bright'}>{teamWins(suggestion.team)}</span>
-          : {lowerFirst(REASON_LABEL[suggestion.reason])}. End the game?
+          : {lowerFirst(labels[suggestion.reason])}. End the game?
         </p>
       )}
       {!suggestion && mayorHint && (
         <>
-          <p className="text-lg">Three players are alive and the Mayor is one of them. If the day ends with no execution, good wins.</p>
-          <Button className="mt-3" onClick={() => endWith({ team: 'good', reason: 'mayor_win' })}>No execution today: Good wins (Mayor)</Button>
+          <p className="text-lg">{finalThree ? `Three players are alive and the ${finalThree} is one of them. ` : ''}If the day ends with no execution, good wins.</p>
+          <Button className="mt-3" onClick={() => endWith({ team: 'good', reason: 'mayor_win' })}>No execution today: Good wins{finalThree && ` (${finalThree})`}</Button>
         </>
       )}
       {!suggestion && !open && (
@@ -82,7 +100,7 @@ function EndForm({ view, act, notes, setNotes }: { view: StView; act: Act; notes
             {(['good', 'evil'] as const).map(team => (
               <div key={team} className="flex flex-col gap-2">
                 <p aria-hidden className={`font-display text-sm uppercase tracking-[0.2em] ${team === 'good' ? 'text-azure' : 'text-blood-bright'}`}>{teamWins(team)}</p>
-                {OUTCOMES.filter(o => o.team === team).map(o => {
+                {outcomes.filter(o => o.team === team).map(o => {
                   const on = choice?.team === o.team && choice.reason === o.reason;
                   return (
                     <button key={o.reason} type="button" role="radio" aria-checked={on}
