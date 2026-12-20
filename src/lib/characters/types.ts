@@ -52,6 +52,8 @@ export interface ScriptData {
   isOfficial: boolean;
   /** Release state of the app, not part of the script itself: false hides it until released. */
   playable: boolean;
+  /** Allows the Storyteller to record rulings and send private instructions during a game. */
+  storytellerRulings?: true;
   characterIds: string[];
   firstNight: SpecialStep[];
   otherNights: SpecialStep[];

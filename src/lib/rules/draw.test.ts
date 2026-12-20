@@ -105,6 +105,10 @@ describe('poolShortfall', () => {
       'Tick at least 2 Outsiders, as the Baron will be in play (0 ticked)',
     ]);
   });
+  it('uses the usual counts when an optional Baron does not make a short pool playable', () => {
+    const pool = all.filter(character => character.team !== 'townsfolk').map(character => character.id);
+    expect(short(5, pool)).toEqual(['Tick at least 3 Townsfolk (0 ticked)']);
+  });
   it('is fine when the pool fits only with the Baron', () => {
     expect(short(7, ['chef', 'empath', 'monk', 'butler', 'saint', 'poisoner', 'baron', 'imp'])).toEqual([]);
   });

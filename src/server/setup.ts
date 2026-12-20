@@ -42,7 +42,7 @@ function outsiderShiftOf(playerCount: number, characterIds: string[], counts: Di
   if (shifts.length === 1 && shifts[0] === 0) return 0;
   const base = distributionFor(playerCount);
   const shift = counts.outsider - base.outsider;
-  return shifts.includes(shift) && counts.townsfolk === base.townsfolk - shift ? shift : null;
+  return outsiderShiftsFor(characterIds, playerCount).includes(shift) && counts.townsfolk === base.townsfolk - shift ? shift : null;
 }
 
 /**

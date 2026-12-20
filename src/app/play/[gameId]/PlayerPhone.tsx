@@ -9,6 +9,7 @@ import { RoleCard, type RevealCard } from '@/components/phone/RoleCard';
 import { CharacterSheet } from '@/components/phone/CharacterSheet';
 import { NotesSheet } from '@/components/phone/NotesSheet';
 import { ChatPanel, useChatFeed } from '@/components/chat/ChatPanel';
+import { StorytellerThread } from '@/components/chat/StorytellerThread';
 import { unreadChannels } from '@/lib/client/chatUnread';
 import { SheetHeader } from '@/components/phone/TableSheet';
 import { mayNominate, NominationsSheet, VoteSheet } from '@/components/phone/OnlineDay';
@@ -22,15 +23,9 @@ import { api, ApiError, storage } from '@/lib/client/api';
 import { clockOffset, steadyOffset } from '@/lib/client/countdown';
 import { useDoorbell } from '@/lib/client/useDoorbell';
 import { useDrawings } from '@/lib/client/useDrawings';
-import type { TableView } from '@/server/table';
+import type { PhoneView as PlayerView } from '@/server/phone';
 
-type Life = { dead: boolean; ghostVoteUsed: boolean };
-type PhoneView = { channelKey: string } & (
-  | { screen: 'lobby'; displayName: string; seatNumber: number }
-  // `table` is the public table (the one a TV shows); `seatNumber` is this phone's own seat.
-  | { screen: 'reveal_ready' | 'prompt_ready' | 'waiting'; displayName: string; life: Life; phase: string | null; table: TableView; seatNumber: number }
-  | { screen: 'ended'; displayName: string; winningTeam: 'good' | 'evil'; nextRoomCode: string | null }
-);
+type PhoneView = { channelKey: string } & PlayerView;
 
 const POLL_MS = 4000;
 const isInfoCard = (c: RevealCard | InfoCardData): c is InfoCardData => c.kind === 'info' || c.kind === 'nothing';
@@ -47,8 +42,9 @@ export function PlayerPhone() {
   const [notSeated, setNotSeated] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [returningFromCard, setReturningFromCard] = useState(false);
   // The table or the notes, opened from the waiting screen. Anything private arriving closes it.
-  const [sheet, setSheet] = useState<'table' | 'notes' | 'characters' | 'nominations' | 'chat' | null>(null);
+  const [sheet, setSheet] = useState<'table' | 'notes' | 'characters' | 'nominations' | 'chat' | 'storyteller' | null>(null);
   // Bumped on every answer (each poll or doorbell), so an open chat fetches straight away.
   const [pulse, setPulse] = useState(0);
   // The gap to the server's clock, measured as each answer arrives (for the day timer).
@@ -73,6 +69,7 @@ export function PlayerPhone() {
       const v = await api<PhoneView>(`/api/games/${gameId}/me`);
       if (mine !== latest.current) return;
       setView(v);
+      setReturningFromCard(false);
       observeDrawing('phase' in v ? v.phase : null, 'table' in v ? v.table.seats : null, v.screen === 'ended');
       setPulse(p => p + 1);
       // The newest answer decides. This page keeps its state while the phone visits another page
@@ -82,7 +79,7 @@ export function PlayerPhone() {
         const measured = clockOffset(v.table.now, Date.now());
         setOffsetMs(inUse => steadyOffset(inUse, measured));
       }
-      if (v.screen !== 'waiting') setSheet(null);
+      if (v.screen !== 'waiting') setSheet(open => open === 'storyteller' && 'storyteller' in v ? open : null);
       if (v.screen === 'waiting' || v.screen === 'ended' || v.screen === 'lobby') setPrompt(null);
       else if (promptOpen.current) {
         // A card can arrive while the question is open. Refresh its header and keep the player's picks.
@@ -96,6 +93,8 @@ export function PlayerPhone() {
       }
       setError('');
     } catch (err) {
+      if (mine !== latest.current) return;
+      setReturningFromCard(false);
       if (err instanceof ApiError && (err.status === 403 || err.status === 404)) setNotSeated(true);
       else setError(err instanceof ApiError ? err.message : 'Connection trouble…');
     }
@@ -136,6 +135,15 @@ export function PlayerPhone() {
     });
   }, [seenKey]);
   const mySeatNumber = view && 'seatNumber' in view ? view.seatNumber : null;
+  const storyteller = view && 'storyteller' in view ? view.storyteller : null;
+  const storytellerSeenKey = `cc_st_seen_${gameId}_${mySeatNumber}`;
+  const [readStorytellerId, setReadStorytellerId] = useState<string | null>(null);
+  const markStorytellerRead = useCallback((id: string) => {
+    storage.set(storytellerSeenKey, id);
+    setReadStorytellerId(id);
+  }, [storytellerSeenKey]);
+  const storytellerAlert = Boolean(storyteller?.latestMessageId
+    && storyteller.latestMessageId !== (readStorytellerId ?? storage.get<string>(storytellerSeenKey)));
   const unread = useMemo(() => unreadChannels(chat.messages, seen, mySeatNumber), [chat.messages, seen, mySeatNumber]);
   const newPrivate = [...unread].some(c => c !== 'town');
 
@@ -209,6 +217,7 @@ export function PlayerPhone() {
 
   // Forget the card completely once it has been shown.
   const done = useCallback(() => {
+    setReturningFromCard(true);
     setCard(null);
     refresh();
   }, [refresh]);
@@ -295,6 +304,15 @@ export function PlayerPhone() {
         </>
       );
     }
+    if (storyteller && sheet === 'storyteller') {
+      return (
+        <div className="flex flex-1 flex-col items-center gap-4 pb-[3dvh]">
+          <SheetHeader phase={view.phase} title="Storyteller" timer={timer} />
+          <StorytellerThread path={`/api/games/${gameId}/storyteller`} onRead={markStorytellerRead} />
+          <button type="button" className="min-h-11 px-4 text-mist underline-offset-4 hover:underline" onClick={() => setSheet(null)}>Back</button>
+        </div>
+      );
+    }
     if (waiting && online && sheet === 'nominations') {
       return (
         <>
@@ -338,7 +356,9 @@ export function PlayerPhone() {
           onNominations={waiting && online && view.phase?.startsWith('D') ? () => setSheet('nominations') : undefined}
           onChat={waiting && online ? () => setSheet('chat') : undefined}
           chatAlert={newPrivate}
-          busy={busy}
+          onStoryteller={storyteller ? () => setSheet('storyteller') : undefined}
+          storytellerAlert={storytellerAlert}
+          busy={busy || returningFromCard}
         />
         <ErrorText>{error}</ErrorText>
       </>

@@ -1,0 +1,525 @@
+{
+  "script": {
+    "id": "sects-and-violets",
+    "name": "Sects & Violets",
+    "isOfficial": true,
+    "playable": true,
+    "storytellerRulings": true,
+    "characterIds": [
+      "clockmaker",
+      "dreamer",
+      "snakecharmer",
+      "mathematician",
+      "flowergirl",
+      "towncrier",
+      "oracle",
+      "savant",
+      "seamstress",
+      "philosopher",
+      "artist",
+      "juggler",
+      "sage",
+      "mutant",
+      "sweetheart",
+      "barber",
+      "klutz",
+      "eviltwin",
+      "witch",
+      "cerenovus",
+      "pithag",
+      "fanggu",
+      "vigormortis",
+      "nodashii",
+      "vortox"
+    ],
+    "firstNight": [
+      {
+        "kind": "dusk",
+        "order": 1,
+        "minPlayers": null
+      },
+      {
+        "kind": "minion_info",
+        "order": 3,
+        "minPlayers": 7
+      },
+      {
+        "kind": "demon_info",
+        "order": 4,
+        "minPlayers": 7
+      },
+      {
+        "kind": "dawn",
+        "order": 13,
+        "minPlayers": null
+      }
+    ],
+    "otherNights": [
+      {
+        "kind": "dusk",
+        "order": 1,
+        "minPlayers": null
+      },
+      {
+        "kind": "dawn",
+        "order": 22,
+        "minPlayers": null
+      }
+    ]
+  },
+  "characters": [
+    {
+      "id": "clockmaker",
+      "name": "Clockmaker",
+      "team": "townsfolk",
+      "defaultAlignment": "good",
+      "edition": "snv",
+      "firstNightOrder": 9,
+      "otherNightOrder": null,
+      "actionType": "info_only",
+      "canTargetSelf": true,
+      "promptTitle": null,
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "Look for your first-night reading from the Storyteller.",
+      "hints": [
+        "Count the shorter distance around the table between a Demon and a Minion."
+      ]
+    },
+    {
+      "id": "dreamer",
+      "name": "Dreamer",
+      "team": "townsfolk",
+      "defaultAlignment": "good",
+      "edition": "snv",
+      "firstNightOrder": 10,
+      "otherNightOrder": 15,
+      "actionType": "choose_one_player",
+      "canTargetSelf": false,
+      "promptTitle": "Whose character will you ask about?",
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "Use your night prompt to pick the seat you want to ask about.",
+      "hints": [
+        "Send the two character names privately after this choice."
+      ]
+    },
+    {
+      "id": "snakecharmer",
+      "name": "Snake Charmer",
+      "team": "townsfolk",
+      "defaultAlignment": "good",
+      "edition": "snv",
+      "firstNightOrder": 5,
+      "otherNightOrder": 3,
+      "actionType": "choose_one_player",
+      "canTargetSelf": true,
+      "promptTitle": "Whom will you charm?",
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "Pick a living player when you wake.",
+      "hints": [
+        "If a valid choice reaches a Demon, record the swap before the new Demon acts."
+      ],
+      "promptTargets": "alive"
+    },
+    {
+      "id": "mathematician",
+      "name": "Mathematician",
+      "team": "townsfolk",
+      "defaultAlignment": "good",
+      "edition": "snv",
+      "firstNightOrder": 12,
+      "otherNightOrder": 21,
+      "actionType": "info_only",
+      "canTargetSelf": true,
+      "promptTitle": null,
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "Look for your count after the other night turns.",
+      "hints": [
+        "Review whose ability behaved differently because of another character."
+      ]
+    },
+    {
+      "id": "flowergirl",
+      "name": "Flowergirl",
+      "team": "townsfolk",
+      "defaultAlignment": "good",
+      "edition": "snv",
+      "firstNightOrder": null,
+      "otherNightOrder": 16,
+      "actionType": "info_only",
+      "canTargetSelf": true,
+      "promptTitle": null,
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "Look for a private answer about the day’s votes.",
+      "hints": [
+        "Check all votes from the day. A total without voter names leaves this to your notes."
+      ]
+    },
+    {
+      "id": "towncrier",
+      "name": "Town Crier",
+      "team": "townsfolk",
+      "defaultAlignment": "good",
+      "edition": "snv",
+      "firstNightOrder": null,
+      "otherNightOrder": 17,
+      "actionType": "info_only",
+      "canTargetSelf": true,
+      "promptTitle": null,
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "Look for a private answer about the day’s nominations.",
+      "hints": [
+        "Check who nominated during the day."
+      ]
+    },
+    {
+      "id": "oracle",
+      "name": "Oracle",
+      "team": "townsfolk",
+      "defaultAlignment": "good",
+      "edition": "snv",
+      "firstNightOrder": null,
+      "otherNightOrder": 18,
+      "actionType": "info_only",
+      "canTargetSelf": true,
+      "promptTitle": null,
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "Look for your reading after the night’s deaths.",
+      "hints": [
+        "Read current alignments of the dead seats at this point of the night."
+      ]
+    },
+    {
+      "id": "savant",
+      "name": "Savant",
+      "team": "townsfolk",
+      "defaultAlignment": "good",
+      "edition": "snv",
+      "firstNightOrder": null,
+      "otherNightOrder": null,
+      "actionType": "day_ability",
+      "canTargetSelf": true,
+      "promptTitle": null,
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "Open Storyteller during the day to ask for your two statements.",
+      "hints": [
+        "Send your two statements in the player’s private conversation."
+      ]
+    },
+    {
+      "id": "seamstress",
+      "name": "Seamstress",
+      "team": "townsfolk",
+      "defaultAlignment": "good",
+      "edition": "snv",
+      "firstNightOrder": 11,
+      "otherNightOrder": 19,
+      "actionType": "choose_two_players",
+      "canTargetSelf": false,
+      "promptTitle": "Whose alignments will you compare?",
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "When you want your reading, pick two other seats.",
+      "hints": [
+        "Check both alignments and send the answer to the player."
+      ],
+      "promptOptional": true
+    },
+    {
+      "id": "philosopher",
+      "name": "Philosopher",
+      "team": "townsfolk",
+      "defaultAlignment": "good",
+      "edition": "snv",
+      "firstNightOrder": 2,
+      "otherNightOrder": 2,
+      "actionType": "choose_character",
+      "canTargetSelf": true,
+      "promptTitle": "Which good ability will you take?",
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "Select the good character whose ability you want. You can wait for a later night.",
+      "hints": [
+        "Record the borrowed ability in the grimoire and send any additional prompts privately."
+      ],
+      "promptOptional": true
+    },
+    {
+      "id": "artist",
+      "name": "Artist",
+      "team": "townsfolk",
+      "defaultAlignment": "good",
+      "edition": "snv",
+      "firstNightOrder": null,
+      "otherNightOrder": null,
+      "actionType": "day_ability",
+      "canTargetSelf": true,
+      "promptTitle": null,
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "Use the private Storyteller conversation for your question.",
+      "hints": [
+        "Record when the question is used and send your answer privately."
+      ]
+    },
+    {
+      "id": "juggler",
+      "name": "Juggler",
+      "team": "townsfolk",
+      "defaultAlignment": "good",
+      "edition": "snv",
+      "firstNightOrder": null,
+      "otherNightOrder": 20,
+      "actionType": "info_only",
+      "canTargetSelf": true,
+      "promptTitle": null,
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "Make your guesses publicly on your first day with this character.",
+      "hints": [
+        "Use the public guesses to prepare the count for the next night."
+      ]
+    },
+    {
+      "id": "sage",
+      "name": "Sage",
+      "team": "townsfolk",
+      "defaultAlignment": "good",
+      "edition": "snv",
+      "firstNightOrder": null,
+      "otherNightOrder": 14,
+      "actionType": "receive_only",
+      "canTargetSelf": true,
+      "promptTitle": null,
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "Look for a private reading if your ability triggers.",
+      "hints": [
+        "If the Demon’s kill triggered this ability, send the two names privately."
+      ]
+    },
+    {
+      "id": "mutant",
+      "name": "Mutant",
+      "team": "outsider",
+      "defaultAlignment": "good",
+      "edition": "snv",
+      "firstNightOrder": null,
+      "otherNightOrder": null,
+      "actionType": "day_ability",
+      "canTargetSelf": true,
+      "promptTitle": null,
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "The Storyteller handles your public claims.",
+      "hints": [
+        "Use a Storyteller execution if you rule on a claim."
+      ]
+    },
+    {
+      "id": "sweetheart",
+      "name": "Sweetheart",
+      "team": "outsider",
+      "defaultAlignment": "good",
+      "edition": "snv",
+      "firstNightOrder": null,
+      "otherNightOrder": 13,
+      "actionType": "receive_only",
+      "canTargetSelf": true,
+      "promptTitle": null,
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "The Storyteller records the effect of your death.",
+      "hints": [
+        "If this ability worked at death, record the drunkenness in the grimoire."
+      ]
+    },
+    {
+      "id": "barber",
+      "name": "Barber",
+      "team": "outsider",
+      "defaultAlignment": "good",
+      "edition": "snv",
+      "firstNightOrder": null,
+      "otherNightOrder": 12,
+      "actionType": "receive_only",
+      "canTargetSelf": true,
+      "promptTitle": null,
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "The Storyteller handles any swap caused by your death.",
+      "hints": [
+        "Ask the Demon privately for a swap, then record both changes together."
+      ]
+    },
+    {
+      "id": "klutz",
+      "name": "Klutz",
+      "team": "outsider",
+      "defaultAlignment": "good",
+      "edition": "snv",
+      "firstNightOrder": null,
+      "otherNightOrder": null,
+      "actionType": "day_ability",
+      "canTargetSelf": true,
+      "promptTitle": null,
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "Make your choice publicly when the Storyteller announces your death.",
+      "hints": [
+        "Check the chosen player’s current alignment before continuing."
+      ]
+    },
+    {
+      "id": "eviltwin",
+      "name": "Evil Twin",
+      "team": "minion",
+      "defaultAlignment": "evil",
+      "edition": "snv",
+      "firstNightOrder": 6,
+      "otherNightOrder": null,
+      "actionType": "info_only",
+      "canTargetSelf": true,
+      "promptTitle": null,
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "Look for a private message identifying your twin.",
+      "hints": [
+        "Choose and record the twin pair, then inform each of them privately."
+      ]
+    },
+    {
+      "id": "witch",
+      "name": "Witch",
+      "team": "minion",
+      "defaultAlignment": "evil",
+      "edition": "snv",
+      "firstNightOrder": 7,
+      "otherNightOrder": 4,
+      "actionType": "choose_one_player",
+      "canTargetSelf": true,
+      "promptTitle": "Whom will you curse?",
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "Choose the seat you want to curse in your night prompt.",
+      "hints": [
+        "Record the curse privately and watch for a nomination by that seat."
+      ]
+    },
+    {
+      "id": "cerenovus",
+      "name": "Cerenovus",
+      "team": "minion",
+      "defaultAlignment": "evil",
+      "edition": "snv",
+      "firstNightOrder": 8,
+      "otherNightOrder": 5,
+      "actionType": "choose_player_and_character",
+      "canTargetSelf": true,
+      "promptTitle": "Choose a player and a good character",
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "Pick the player and character you want to use for the next day.",
+      "hints": [
+        "Tell the player privately what to claim. Handle any execution as a Storyteller ruling."
+      ]
+    },
+    {
+      "id": "pithag",
+      "name": "Pit-Hag",
+      "team": "minion",
+      "defaultAlignment": "evil",
+      "edition": "snv",
+      "firstNightOrder": null,
+      "otherNightOrder": 6,
+      "actionType": "choose_player_and_character",
+      "canTargetSelf": true,
+      "promptTitle": "Choose a player and a character to give them",
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "Use the night prompt to name the player and character.",
+      "hints": [
+        "Check which characters are already in play. Record a valid change before resolving later turns."
+      ]
+    },
+    {
+      "id": "fanggu",
+      "name": "Fang Gu",
+      "team": "demon",
+      "defaultAlignment": "evil",
+      "edition": "snv",
+      "firstNightOrder": null,
+      "otherNightOrder": 7,
+      "actionType": "choose_one_player",
+      "canTargetSelf": true,
+      "promptTitle": "Whom will you attack?",
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "Choose your target when you wake.",
+      "hints": [
+        "Check for the first successful attack on an Outsider before confirming the death."
+      ]
+    },
+    {
+      "id": "vigormortis",
+      "name": "Vigormortis",
+      "team": "demon",
+      "defaultAlignment": "evil",
+      "edition": "snv",
+      "firstNightOrder": null,
+      "otherNightOrder": 10,
+      "actionType": "choose_one_player",
+      "canTargetSelf": true,
+      "promptTitle": "Whom will you attack?",
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "Choose your target when you wake.",
+      "hints": [
+        "If your Minion was killed by this ability, track their continued ability and poisoning."
+      ]
+    },
+    {
+      "id": "nodashii",
+      "name": "No Dashii",
+      "team": "demon",
+      "defaultAlignment": "evil",
+      "edition": "snv",
+      "firstNightOrder": null,
+      "otherNightOrder": 8,
+      "actionType": "choose_one_player",
+      "canTargetSelf": true,
+      "promptTitle": "Whom will you attack?",
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "Choose your target when you wake.",
+      "hints": [
+        "Track the nearest Townsfolk in each direction when checking poison."
+      ]
+    },
+    {
+      "id": "vortox",
+      "name": "Vortox",
+      "team": "demon",
+      "defaultAlignment": "evil",
+      "edition": "snv",
+      "firstNightOrder": null,
+      "otherNightOrder": 9,
+      "actionType": "choose_one_player",
+      "canTargetSelf": true,
+      "promptTitle": "Whom will you attack?",
+      "wake": "dusk",
+      "trigger": null,
+      "abilityText": "Choose your target when you wake.",
+      "hints": [
+        "Check Townsfolk information for falsehood and check for an execution before dusk."
+      ]
+    }
+  ]
+}

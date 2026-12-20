@@ -1,5 +1,5 @@
 import type { Db } from '@/server/db';
-import { charactersForScript, type Character } from '@/lib/characters';
+import { charactersForScript, getScript, type Character } from '@/lib/characters';
 import { moduleFor } from '@/lib/characters/abilities/registry';
 import { AppError } from '@/server/errors';
 import { appearsDeadSql } from '@/server/effects';
@@ -7,6 +7,7 @@ import { dayView, UNDOABLE_DEATH_SQL, type DayView } from '@/server/day';
 import { winSuggestion, type WinReason, type WinSuggestion } from '@/server/endGame';
 import { nightView, type NightView } from '@/server/nightSt';
 import { isUuid } from '@/server/sql';
+import { storytellerRulingsView, type RulingsView } from '@/server/storytellerRulings';
 
 export interface StSeat {
   id: string;
@@ -44,6 +45,7 @@ export interface StView {
   end: { suggestion: WinSuggestion | null; mayorHint: boolean; result: { team: 'good' | 'evil'; reason: WinReason; notes: string | null } | null };
   setup: { bluffs: (string | null)[]; redHerringSeatId: string | null; drunkShownCharacterId: string | null; baronInPlay: boolean } | null;
   characters: Pick<Character, 'id' | 'name' | 'team' | 'defaultAlignment' | 'abilityText'>[];
+  storytellerRulings?: RulingsView;
 }
 
 /** The grimoire: the only view that carries characters. Callers must check requireStoryteller first. */
@@ -80,6 +82,9 @@ export async function stView(db: Db, gameId: string): Promise<StView> {
     red_herring_player_id: string | null; drunk_shown_character_id: string | null; baron_in_play: boolean;
   }>('select * from game_setup where game_id = $1', [gameId]);
   const s = setupRows[0];
+  const storytellerRulings = g.status === 'in_progress' && g.current_phase && getScript(g.script_id).storytellerRulings
+    ? await storytellerRulingsView(db, g.id, g.current_phase)
+    : null;
 
   return {
     game: {
@@ -102,6 +107,7 @@ export async function stView(db: Db, gameId: string): Promise<StView> {
       alignment: r.current_alignment, isAlive: r.is_alive, looksDead: r.looks_dead, ghostVoteUsed: r.ghost_vote_used, revealedRole: r.revealed_role,
       undoableDeathId: r.undoable_death_id, diesAnytime: r.current_character_id !== null && !!moduleFor(r.current_character_id).diesAnytime,
     })),
+    ...(storytellerRulings ? { storytellerRulings } : {}),
     setup: s
       ? {
           bluffs: [s.demon_bluff_1, s.demon_bluff_2, s.demon_bluff_3],

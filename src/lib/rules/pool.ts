@@ -1,4 +1,4 @@
-import { distributionFor, outsiderShiftsFor, shiftsOf, type Distribution } from '@/lib/rules/setup';
+import { distributionFor, OFFICIAL_MIN_PLAYERS, outsiderShiftsFor, shiftsOf, type Distribution } from '@/lib/rules/setup';
 
 /**
  * The Storyteller's pool for "Draw from the bag": the characters they ticked. It takes the script's
@@ -16,66 +16,58 @@ export function tickedByKind(characters: readonly PoolCharacter[], pool: readonl
   return { townsfolk: of('townsfolk'), outsider: of('outsider'), minion: of('minion'), demon: of('demon') };
 }
 
-/** A Minion whose ability changes the number of Outsiders (the Baron). */
+/** A character whose ability changes the number of Outsiders. */
 export function isShifter(characterId: string): boolean {
   return shiftsOf(characterId).some(s => s !== 0);
 }
 
-/** Whether the ticked Townsfolk, Outsiders and Demons can fill these counts. */
-export function othersFit(have: Record<Kind, string[]>, need: Distribution): boolean {
-  return need.townsfolk >= 0 && need.outsider >= 0 && have.townsfolk.length >= need.townsfolk
-    && have.outsider.length >= need.outsider && have.demon.length >= need.demon;
+interface BagOption {
+  demon: string | null;
+  shiftingMinion: string | null;
+  outsiderShift: number;
+  need: Distribution;
+  missing: Distribution;
 }
 
-/** The legal shifts these characters can make that the ticked pool can fill. */
-export function fittingOutsiderShifts(have: Record<Kind, string[]>, playerCount: number, characterIds: readonly string[]): number[] {
-  return outsiderShiftsFor(characterIds, playerCount).filter(outsiderShift => othersFit(have, distributionFor(playerCount, { outsiderShift })));
-}
-
-/** The first of this shifter's Outsider shifts that the pool can fill, or null. */
-export function fittingShift(have: Record<Kind, string[]>, playerCount: number, shifterId: string): number | null {
+/** The counts and shortages for the available Demon and Outsider-shifting Minion combinations. */
+function bagOptions(have: Record<Kind, string[]>, playerCount: number): BagOption[] {
   const base = distributionFor(playerCount);
-  const others = have.minion.filter(m => !isShifter(m));
-  if (base.minion < 1 || 1 + others.length < base.minion) return null;
-  return fittingOutsiderShifts(have, playerCount, [shifterId]).find(shift => shift !== 0) ?? null;
+  const demons = have.demon.length ? have.demon : [null];
+  const shifters = base.minion ? have.minion.filter(isShifter) : [];
+  const otherMinions = have.minion.filter(id => !isShifter(id)).length;
+  const options = demons.flatMap(demon => [null, ...shifters].flatMap(shiftingMinion => {
+    const picked = [shiftingMinion, demon].filter((id): id is string => id !== null);
+    const shifts = playerCount < OFFICIAL_MIN_PLAYERS ? [0] : outsiderShiftsFor(picked, playerCount);
+    return shifts.map(outsiderShift => {
+      const need = distributionFor(playerCount, { outsiderShift });
+      return {
+        demon, shiftingMinion, outsiderShift, need,
+        missing: {
+          townsfolk: Math.max(0, need.townsfolk - have.townsfolk.length),
+          outsider: Math.max(0, need.outsider - have.outsider.length),
+          minion: Math.max(0, need.minion - otherMinions - Number(shiftingMinion !== null)),
+          demon: Number(demon === null),
+        },
+      };
+    });
+  }));
+  return options;
 }
 
-/** The ticked shifters a legal bag can be drawn with (each one in play, the other shifters left out). */
-export function fittingShifters(characters: readonly PoolCharacter[], playerCount: number, pool: readonly string[]): string[] {
-  const have = tickedByKind(characters, pool);
-  return have.minion.filter(m => isShifter(m) && fittingShift(have, playerCount, m) !== null);
+const missingCount = (option: BagOption) => KINDS.reduce((sum, team) => sum + option.missing[team], 0);
+
+export function fittingBags(have: Record<Kind, string[]>, playerCount: number): BagOption[] {
+  return bagOptions(have, playerCount).filter(option => missingCount(option) === 0);
 }
 
-/** Whether a legal bag can be drawn from the pool with a shifter such as the Baron in play (or with none). */
-export function poolFits(characters: readonly PoolCharacter[], playerCount: number, pool: readonly string[], withShifter: boolean): boolean {
-  if (withShifter) return fittingShifters(characters, playerCount, pool).length > 0;
-  const have = tickedByKind(characters, pool);
-  const need = distributionFor(playerCount);
-  return othersFit(have, need) && have.minion.filter(m => !isShifter(m)).length >= need.minion;
-}
-
-/** The counts the draw goes by, and the shifter whose counts they are (null for the usual counts). */
-function needsWithShifter(characters: readonly PoolCharacter[], playerCount: number, pool: readonly string[]): { need: Distribution; shifter: string | null } {
-  const base = { need: distributionFor(playerCount), shifter: null };
-  if (poolFits(characters, playerCount, pool, false)) return base;
-  const have = tickedByKind(characters, pool);
-  const counts = (shifter: string, shift: number) => ({ need: distributionFor(playerCount, { outsiderShift: shift }), shifter });
-  const fitting = fittingShifters(characters, playerCount, pool)[0];
-  if (fitting) return counts(fitting, fittingShift(have, playerCount, fitting)!);
-  // A shifter is forced when it is needed to fill the Minions, even if the pool is short.
-  const shifters = have.minion.filter(isShifter);
-  const forced = shifters.length > 0 && have.minion.length >= base.need.minion
-    && have.minion.length - shifters.length < base.need.minion;
-  if (!forced) return base;
-
-  // Guide the Storyteller toward the legal counts that need the fewest additional ticks.
-  const missing = (outsiderShift: number) => {
-    const need = distributionFor(playerCount, { outsiderShift });
-    return Math.max(0, need.outsider - have.outsider.length) + Math.max(0, need.townsfolk - have.townsfolk.length);
-  };
-  const shifter = shifters[0];
-  const shift = outsiderShiftsFor([shifter], playerCount).filter(s => s !== 0).sort((a, b) => missing(a) - missing(b))[0];
-  return shift === undefined ? base : counts(shifter, shift);
+/** Prefer counts the pool can fill. For a short pool, prefer the usual counts unless its evil team needs a shift. */
+function poolOption(have: Record<Kind, string[]>, playerCount: number): BagOption {
+  const options = bagOptions(have, playerCount);
+  const fits = options.filter(option => missingCount(option) === 0);
+  return fits.find(option => option.outsiderShift === 0) ?? fits[0]
+    ?? options.sort((a, b) => a.missing.minion - b.missing.minion
+      || Number(a.outsiderShift !== 0) - Number(b.outsiderShift !== 0)
+      || missingCount(a) - missingCount(b))[0];
 }
 
 /**
@@ -84,7 +76,7 @@ function needsWithShifter(characters: readonly PoolCharacter[], playerCount: num
  * with it, or when it is the only way to fill the Minions.
  */
 export function poolNeeds(characters: readonly PoolCharacter[], playerCount: number, pool: readonly string[]): Distribution {
-  return needsWithShifter(characters, playerCount, pool).need;
+  return poolOption(tickedByKind(characters, pool), playerCount).need;
 }
 
 /**
@@ -92,9 +84,9 @@ export function poolNeeds(characters: readonly PoolCharacter[], playerCount: num
  * bag can be drawn from it, with a shifter such as the Baron or without one.
  */
 export function poolShortfall(characters: readonly PoolCharacter[], playerCount: number, pool: readonly string[]): string[] {
-  if (poolFits(characters, playerCount, pool, false) || poolFits(characters, playerCount, pool, true)) return [];
   const have = tickedByKind(characters, pool);
-  const { need, shifter } = needsWithShifter(characters, playerCount, pool);
+  const { need, missing, shiftingMinion, demon, outsiderShift } = poolOption(have, playerCount);
+  const shifter = outsiderShift ? shiftingMinion ?? demon : null;
   const shifterName = shifter && characters.find(c => c.id === shifter)?.name;
   const why = shifterName ? `, as the ${shifterName} will be in play` : '';
   const word: Record<Kind, [string, string]> = {
@@ -103,9 +95,9 @@ export function poolShortfall(characters: readonly PoolCharacter[], playerCount:
   const onlyDemon = characters.filter(c => c.team === 'demon').length === 1;
   const out: string[] = [];
   for (const kind of KINDS) {
-    if (have[kind].length >= need[kind]) continue;
+    if (missing[kind] === 0) continue;
     if (kind === 'demon' && need.demon === 1) out.push(onlyDemon ? 'Tick the Demon' : 'Tick a Demon');
-    else out.push(`Tick at least ${need[kind]} ${word[kind][need[kind] === 1 ? 0 : 1]}${why} (${have[kind].length} ticked)`);
+    else out.push(`Tick at least ${need[kind]} ${word[kind][need[kind] === 1 ? 0 : 1]}${why} (${need[kind] - missing[kind]} ticked)`);
   }
   return out;
 }

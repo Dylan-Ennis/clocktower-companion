@@ -1,5 +1,5 @@
 import type { Db } from '@/server/db';
-import { getCharacter } from '@/lib/characters';
+import { getCharacter, getScript } from '@/lib/characters';
 import { realDeaths } from '@/lib/characters/abilities/deaths';
 import { phaseRank } from '@/lib/characters/abilities/effects';
 import { moduleFor } from '@/lib/characters/abilities/registry';
@@ -16,7 +16,9 @@ export type { WinReason, WinSuggestion };
 export async function winSuggestion(db: Db, gameId: string): Promise<{ win: WinSuggestion | null; mayorHint: boolean }> {
   const { rows: [game] } = await db.query<{ status: string; current_phase: string | null; script_id: string }>(
     'select status, current_phase, script_id from games where id = $1', [gameId]);
-  if (!game || game.status !== 'in_progress' || !game.current_phase) return { win: null, mayorHint: false };
+  if (!game || game.status !== 'in_progress' || !game.current_phase || getScript(game.script_id).storytellerRulings) {
+    return { win: null, mayorHint: false };
+  }
   const phase = game.current_phase;
   const extraDay = await extraDayOn(db, gameId, phase, game.script_id);
   const isDay = phase.startsWith('D');

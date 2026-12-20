@@ -103,7 +103,7 @@ async function roleChangesOf(tx: Db, gameId: string, phase: string, playerId: st
   }>(
     `select rc.id, rc.from_character_id, rc.from_alignment, rc.to_character_id, rc.to_alignment, a.character_id_used as acting
      from role_changes rc left join night_actions a on a.id = rc.step_action_id
-     where rc.game_id = $1 and rc.phase = $2 and rc.player_id = $3 order by rc.id`, [gameId, phase, playerId]);
+     where rc.game_id = $1 and rc.phase = $2 and rc.player_id = $3 order by rc.recorded_at nulls first, rc.id`, [gameId, phase, playerId]);
   return rows.sort((a, b) => stepOrder(phase, a.acting) - stepOrder(phase, b.acting)).map(r => ({
     id: r.id, from: { characterId: r.from_character_id, alignment: r.from_alignment }, to: { characterId: r.to_character_id, alignment: r.to_alignment },
   }));

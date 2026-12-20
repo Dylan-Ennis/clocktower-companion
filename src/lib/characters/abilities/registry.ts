@@ -49,6 +49,7 @@ import { zombuul } from './bmr/zombuul';
 import { pukka } from './bmr/pukka';
 import { shabaloth } from './bmr/shabaloth';
 import { po } from './bmr/po';
+import { sectsAndVioletsModules } from './snv';
 
 const MODULES: CharacterModule[] = [
   washerwoman,
@@ -98,6 +99,7 @@ const MODULES: CharacterModule[] = [
   pukka,
   shabaloth,
   po,
+  ...sectsAndVioletsModules,
 ];
 
 /** Indexes modules by id; two modules with one id is a mistake, not an override. */

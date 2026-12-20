@@ -366,7 +366,7 @@ async function savedResults(tx: Db, gameId: string, phase: string, actions: Load
     cause: Resolution['roleChangeCause']; step_action_id: string | null;
   }>(
     `select player_id, from_character_id, from_alignment, to_character_id, to_alignment, cause::text as cause, step_action_id
-     from role_changes where game_id = $1 and phase = $2`, [gameId, phase]);
+     from role_changes where game_id = $1 and phase = $2 order by recorded_at nulls first, id`, [gameId, phase]);
   // In night order, so the first change of a player says the side they were on at dusk (`settleRole` keeps it so).
   const actingOf = (stepActionId: string | null) => actions.find(a => a.id === stepActionId)?.actingAs ?? null;
   changes.sort((a, b) => stepOrder(phase, actingOf(a.step_action_id)) - stepOrder(phase, actingOf(b.step_action_id)));
