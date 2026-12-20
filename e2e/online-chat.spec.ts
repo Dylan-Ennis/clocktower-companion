@@ -16,8 +16,7 @@ test('the town square and a private chat', async ({ browser }) => {
   const joiner = await browser.newContext({ viewport: { width: 390, height: 844 } });
   const joinPage = await joiner.newPage();
   await joinPage.goto(`/join?code=${game.roomCode}`);
-  const go = joinPage.getByRole('button', { name: 'Continue' });
-  if (await go.isVisible()) await go.click();
+  await joinPage.getByRole('button', { name: 'Continue', exact: true }).click();
   await expect(joinPage.getByText(/Every message, private ones too, is saved/)).toBeVisible();
   await joiner.close();
 

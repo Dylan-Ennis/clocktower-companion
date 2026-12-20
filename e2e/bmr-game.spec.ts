@@ -197,3 +197,81 @@ test('a seven-player Bad Moon Rising game ends with good winning', async ({ brow
     await Promise.all(phoneContexts.map(context => context.close()));
   }
 });
+
+test('an open night question is covered again when a revival changes it', async ({ browser, page: stPage }) => {
+  const cast = [
+    { name: 'Ann', characterId: 'chambermaid' },
+    { name: 'Bea', characterId: 'professor' },
+    { name: 'Cy', characterId: 'gossip' },
+    { name: 'Di', characterId: 'exorcist' },
+    { name: 'Ed', characterId: 'innkeeper' },
+    { name: 'Flo', characterId: 'mastermind' },
+    { name: 'Gus', characterId: 'shabaloth' },
+  ];
+  const contexts = new Map<string, BrowserContext>();
+  try {
+    const group = await stPage.request.post('/api/groups', { data: { name: 'Revival browser check' } });
+    await expect(group).toBeOK();
+    const { groupCode } = await group.json();
+    const game = await stPage.request.post('/api/games', { data: {
+      groupCode, playerCount: cast.length, scriptId: 'bad-moon-rising',
+      storyteller: { newName: 'Storyteller' }, isPractice: false,
+    } });
+    await expect(game).toBeOK();
+    const { gameId, roomCode } = await game.json();
+    const api = '/api/games/' + gameId;
+    const stPath = api + '/st';
+    for (const { name } of cast) {
+      const context = await browser.newContext();
+      contexts.set(name, context);
+      await expect(await context.request.post('/api/join', { data: { roomCode, player: { newName: name } } })).toBeOK();
+    }
+    const view = await stPage.request.get(stPath);
+    await expect(view).toBeOK();
+    const { seats }: StView = await view.json();
+    const seatId = (name: string) => seats.find(seat => seat.displayName === name)!.id;
+    await expect(await stPage.request.post(stPath + '/setup', { data: {
+      assignments: cast.map(({ name, characterId }) => ({ seatId: seatId(name), characterId })),
+      bluffs: ['courtier', 'gambler', 'fool'], drunkShownCharacterId: null, redHerringSeatId: null,
+    } })).toBeOK();
+    await expect(await stPage.request.post(stPath + '/start', { data: {} })).toBeOK();
+    for (const context of contexts.values()) await expect(await context.request.post(api + '/reveal')).toBeOK();
+
+    await stPage.goto('/st/' + gameId);
+    await confirmAction(stPage, 'Dusk: send prompts', /^Dusk:/);
+    await confirmAction(stPage, 'Dawn', /^Dawn/);
+    await putOnBlock(stPage, 'Cy', 'Ann', 4);
+    await confirmAction(stPage, 'Execute Ann', 'Execute Ann?');
+
+    const chambermaid = await contexts.get('Ann')!.newPage();
+    await chambermaid.goto('/play/' + gameId);
+    await revealCard(chambermaid);
+    await confirmAction(stPage, 'Dusk: send prompts', /^Dusk:/);
+    await tap(chambermaid).click();
+    const decoy = chambermaid.getByRole('heading', { name: 'Pick the player you suspect most', exact: true });
+    const realPrompt = chambermaid.getByRole('heading', { name: 'Choose two players to check on', exact: true });
+    await expect(decoy).toBeVisible();
+
+    const professor = contexts.get('Bea')!.request;
+    const current = await professor.get(api + '/prompt');
+    await expect(current).toBeOK();
+    const { prompt } = await current.json();
+    await expect(await professor.post(api + '/prompt', { data: { promptId: prompt.promptId, targetSeatIds: [seatId('Ann')] } })).toBeOK();
+
+    const step = stPage.getByRole('listitem').filter({ hasText: 'Professor · Bea' });
+    await step.getByRole('button', { name: 'Confirm', exact: true }).click();
+    await expect(step.getByText('Confirmed', { exact: true })).toBeVisible();
+    await expect(tap(chambermaid)).toBeVisible();
+    await expect(realPrompt).toHaveCount(0);
+    await tap(chambermaid).click();
+    await expect(realPrompt).toBeVisible();
+
+    await step.getByRole('button', { name: 'Reopen', exact: true }).click();
+    await stPage.getByRole('alertdialog').getByRole('button', { name: 'Yes', exact: true }).click();
+    await expect(tap(chambermaid)).toBeVisible();
+    await tap(chambermaid).click();
+    await expect(decoy).toBeVisible();
+  } finally {
+    await Promise.all(Array.from(contexts.values(), context => context.close()));
+  }
+});

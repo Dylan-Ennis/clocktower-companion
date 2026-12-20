@@ -37,8 +37,8 @@ export function PlayerPhone() {
   const [view, setView] = useState<PhoneView | null>(null);
   const [card, setCard] = useState<RevealCard | InfoCardData | null>(null);
   const [prompt, setPrompt] = useState<PromptView | null>(null);
-  const promptOpen = useRef(false);
-  useEffect(() => { promptOpen.current = prompt !== null; }, [prompt]);
+  const openPromptId = useRef<string | null>(null);
+  useEffect(() => { openPromptId.current = prompt?.promptId ?? null; }, [prompt]);
   const [notSeated, setNotSeated] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -80,16 +80,18 @@ export function PlayerPhone() {
         setOffsetMs(inUse => steadyOffset(inUse, measured));
       }
       if (v.screen !== 'waiting') setSheet(open => open === 'storyteller' && 'storyteller' in v ? open : null);
+      const displayedId = openPromptId.current;
       if (v.screen === 'waiting' || v.screen === 'ended' || v.screen === 'lobby') setPrompt(null);
-      else if (promptOpen.current) {
-        // A card can arrive while the question is open. Refresh its header and keep the player's picks.
+      else if (displayedId) {
         const current = await api<{ prompt: PromptView | null }>(`/api/games/${gameId}/prompt`).catch(() => null);
         if (mine !== latest.current) return;
-        if (current) {
+        if (current) setPrompt(p => {
+          if (p?.promptId !== displayedId) return p;
           const updated = current.prompt;
-          if (!updated) setPrompt(null);
-          else setPrompt(p => p?.promptId === updated.promptId && p.header !== updated.header ? updated : p);
-        }
+          // Cover a replacement question until the player taps. Keep their picks on a header change.
+          if (updated?.promptId !== displayedId) return null;
+          return p.header !== updated.header ? updated : p;
+        });
       }
       setError('');
     } catch (err) {

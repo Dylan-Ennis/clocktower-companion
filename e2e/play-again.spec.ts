@@ -61,8 +61,7 @@ test('the Storyteller can create, and a player can join, the next game without r
 
 async function joinOnScreen(page: Page, roomCode: string, name: string) {
   await page.goto(`/join?code=${roomCode}`);
-  const go = page.getByRole('button', { name: 'Continue' });
-  if (await go.isVisible()) await go.click();
+  await page.getByRole('button', { name: 'Continue', exact: true }).click();
   await page.getByLabel('Your name').fill(name);
   await page.getByRole('button', { name: `Join as new player “${name}”` }).click();
   await page.waitForURL(/\/play\//);
