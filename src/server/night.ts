@@ -1,18 +1,18 @@
 import type { Db } from '@/server/db';
 import { appearsDead } from '@/lib/characters/abilities/effects';
 import { automaticEffects, buildNightState, drunkAt, judgedAt, standingAt } from '@/lib/characters/abilities/state';
-import type { EffectKind, PastChoice } from '@/lib/characters/abilities/types';
+import type { EffectKind } from '@/lib/characters/abilities/types';
 import { getCharacter } from '@/lib/characters';
 import { moduleFor } from '@/lib/characters/abilities/registry';
 import { actingCharacterFor, type NightSeat } from '@/lib/rules/nightChecklist';
-import { duskPromptFor, type PromptHistory } from '@/lib/rules/prompts';
+import { duskPromptFor } from '@/lib/rules/prompts';
 import { extraDayOn } from '@/server/day';
-import { appearsDeadSql, loadCarriedEffects, writeEffect } from '@/server/effects';
+import { appearsDeadSql, writeEffect } from '@/server/effects';
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
 import { autoSendInfoAtDawn, dropInfoForTheDeadAtDawn, recheckInfoAtDawn, tellChoicesAtDawn } from '@/server/nightInfo';
 import { loadNight, loadSnapshot, loadWakeFacts, lockNightGame, nightNumber, requireNight, type NightGame, type Rings } from '@/server/nightLoad';
-import { HIDDEN_PROMPT, writePrompt } from '@/server/nightPhone';
+import { HIDDEN_PROMPT, loadPromptHistory, writePrompt } from '@/server/nightPhone';
 import { genericStep, hasOutOfDateStep } from '@/server/steps';
 
 // The rest of the server reads these from here.
@@ -32,45 +32,6 @@ async function everyone(tx: Db, game: NightGame): Promise<string[]> {
   const { rows } = await tx.query<{ channel_key: string }>(
     'select channel_key from seats where game_id = $1 order by seat_number', [game.id]);
   return [...rows.map(r => r.channel_key), game.st_channel_key, game.table_channel_key];
-}
-
-/**
- * What each seat's prompt depends on from before tonight: the choice it made last night, the last
- * one it made at all, and whether its once-per-game ability is spent. A choice is one the player
- * made on a real prompt as the same character, on a night they were not exorcised.
- */
-async function loadPromptHistory(tx: Db, gameId: string, phase: string): Promise<(seat: NightSeat) => Pick<PromptHistory, 'lastNight' | 'lastActed' | 'used'>> {
-  const { rows: choices } = await tx.query<{
-    seat_id: string; phase: string; acting_character_id: string; t1: string | null; t2: string | null; t3: string | null; target_character_id: string | null;
-  }>(
-    `select np.seat_id, np.phase, np.acting_character_id, t1.id as t1, t2.id as t2, t3.id as t3, a.target_character_id
-     from night_prompts np
-     join seats s on s.id = np.seat_id
-     join night_actions a on a.game_id = np.game_id and a.phase = np.phase and a.player_id = s.player_id and a.character_id_used = np.acting_character_id
-     left join seats t1 on t1.game_id = np.game_id and t1.player_id = a.target_1_id
-     left join seats t2 on t2.game_id = np.game_id and t2.player_id = a.target_2_id
-     left join seats t3 on t3.game_id = np.game_id and t3.player_id = a.target_3_id
-     where np.game_id = $1 and np.kind = 'dusk' and np.record_as = 'night_action' and np.submitted_at is not null`, [gameId]);
-  const { rows: exorcisms } = await tx.query<{ seat_id: string; phase: string }>(
-    `select s.id as seat_id, e.phase from status_effects e join seats s on s.game_id = e.game_id and s.player_id = e.player_id
-     where e.game_id = $1 and e.effect = 'exorcised'`, [gameId]);
-  const carried = await loadCarriedEffects(tx, gameId, phase);
-
-  return seat => {
-    const acting = actingCharacterFor(seat).id;
-    const made = choices
-      .filter(c => c.seat_id === seat.seatId && c.acting_character_id === acting && !exorcisms.some(e => e.seat_id === seat.seatId && e.phase === c.phase))
-      .map((c): PastChoice & { night: number } => {
-        const targetSeatIds = [c.t1, c.t2, c.t3].filter((t): t is string => t !== null);
-        return { night: nightNumber(c.phase), targetSeatIds, characterId: c.target_character_id, choseNobody: targetSeatIds.length === 0 && c.target_character_id === null };
-      })
-      .sort((a, b) => a.night - b.night);
-    return {
-      lastNight: made.find(c => c.night === nightNumber(phase) - 1) ?? null,
-      lastActed: made.at(-1) ?? null,
-      used: carried.some(e => e.effect === 'used' && e.seatId === seat.seatId && e.sourceCharacterId === acting),
-    };
-  };
 }
 
 /** The ST's Dusk: every seat gets exactly one prompt, all at once. */
@@ -225,7 +186,7 @@ export async function dawn(db: Db, gameId: string): Promise<Rings> {
       [gameId, phase],
     );
     await dropInfoForTheDeadAtDawn(tx, gameId, phase, snapshot);
-    await autoSendInfoAtDawn(tx, gameId, phase, snapshot);
+    await autoSendInfoAtDawn(tx, gameId, phase, snapshot, night);
     await tellChoicesAtDawn(tx, gameId, phase, night, snapshot);
     await recheckInfoAtDawn(tx, gameId, phase);
     await releaseDawnCards(tx, gameId, phase);

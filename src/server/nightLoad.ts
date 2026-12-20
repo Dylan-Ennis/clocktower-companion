@@ -275,13 +275,27 @@ export async function loadNight(tx: Db, gameId: string, phase: string, snapshot:
   const { rows: [game] } = await tx.query<{ script_id: string }>('select script_id from games where id = $1', [gameId]);
   const carried = await loadCarriedEffects(tx, gameId, phase);
   const wakeFacts = { ...(await loadWakeFacts(tx, gameId, night)), carried };
+  const seatsById = new Map(snapshot.map(s => [s.seatId, s]));
+  const revivedBeforeTurn = new Set<string>();
+  for (const a of actions) {
+    const revivals = saved.ofAction.get(a.id)?.revivals;
+    if (!revivals?.length) continue;
+    const source = seatsById.get(a.seatId)!;
+    const at = nightOrderFor(source.characterId, getCharacter(a.actingAs), night);
+    for (const { seatId } of revivals) {
+      const target = seatsById.get(seatId)!;
+      const turn = nightOrderFor(target.characterId, getCharacter(target.actingAs), night);
+      if (at !== null && turn !== null && at < turn) revivedBeforeTurn.add(seatId);
+    }
+  }
   const checklist = buildNightChecklist({
-    scriptId: game.script_id, night, playerCount: snapshot.length, seats: snapshot, confirmed: actions.filter(a => a.outcome !== null), ...wakeFacts,
+    scriptId: game.script_id, night, playerCount: snapshot.length, seats: snapshot, revivedBeforeTurn,
+    confirmed: actions.filter(a => a.outcome !== null), ...wakeFacts,
   });
   const steps = checklist.flatMap((step): LoadedStep[] => {
     if (step.kind !== 'character') return [];
     const action = actions.find(a => a.seatId === step.seatId && a.actingAs === step.actingAs) ?? null;
-    const seat = snapshot.find(s => s.seatId === step.seatId);
+    const seat = seatsById.get(step.seatId);
     return [{
       seatId: step.seatId, actingAs: step.actingAs, order: nightOrderFor(step.characterId, getCharacter(step.actingAs), night) ?? Number.POSITIVE_INFINITY,
       action, confirmed: action ? (saved.ofAction.get(action.id) ?? null) : null,

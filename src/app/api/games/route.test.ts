@@ -45,8 +45,12 @@ describe('POST /api/games', () => {
     expect(res.status).toBe(400);
     expect(await res.json()).toMatchObject({ message: 'That script is not available yet' });
   });
-  it('takes a playable script', async () => {
-    expect((await create('trouble-brewing')).status).toBe(201);
+  it.each(['trouble-brewing', 'bad-moon-rising'])('starts %s as a regular game without the unreleased-script flag', async scriptId => {
+    const res = await create(scriptId);
+    expect(res.status).toBe(201);
+    const { gameId } = await res.json() as { gameId: string };
+    const { rows: [row] } = await db.query('select script_id, is_practice from games where id = $1', [gameId]);
+    expect(row).toEqual({ script_id: scriptId, is_practice: false });
   });
   it('takes an unreleased script when ALLOW_UNRELEASED_SCRIPTS is 1, saved as practice', async () => {
     process.env.ALLOW_UNRELEASED_SCRIPTS = '1';

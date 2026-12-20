@@ -3,7 +3,7 @@
     "id": "bad-moon-rising",
     "name": "Bad Moon Rising",
     "isOfficial": true,
-    "playable": false,
+    "playable": true,
     "characterIds": [
       "grandmother",
       "sailor",

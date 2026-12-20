@@ -12,6 +12,7 @@ import { loadActiveEffects, publiclyAliveSql, writeEffect } from '@/server/effec
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
 import { loadNight, loadSnapshot, lockNightGame, nightNumber, type NightGame, type Rings } from '@/server/nightLoad';
+import { syncRevivedPrompts } from '@/server/nightPhone';
 import { isUuid } from '@/server/sql';
 import { settleSeats } from '@/server/steps';
 
@@ -720,6 +721,7 @@ export async function markDeath(
     const cause = ownAbility ? 'ability' : opts.demonKill ? 'demon_kill' : 'other';
     await killSeat(tx, gameId, game.current_phase, seat, cause, killer?.playerId ?? null, killer?.characterId ?? null, state);
     if (opts.scarletWomanTakesOver) await scarletWomanTakeover(tx, gameId, game.current_phase, seats, seat, aliveBefore);
+    if (game.current_phase.startsWith('N')) await syncRevivedPrompts(tx, gameId, game.current_phase);
     await logEvent(tx, { gameId, phase: game.current_phase, actor: 'st', type: 'death', payload: { seatId, ...(opts.demonKill ? { demonKill: true } : {}), ...(ownAbility ? { byAbility: true } : {}) } });
     return { ring: everyone(game, seats) };
   });
@@ -793,6 +795,7 @@ export async function undoDeath(db: Db, gameId: string, deathId: string): Promis
     const d = found[0];
     if (!d) throw new AppError('INVALID_STATE', 'Only a death from this phase can be undone here');
     await revertDeath(tx, gameId, phase, d);
+    if (phase.startsWith('N')) await syncRevivedPrompts(tx, gameId, phase);
     await logEvent(tx, { gameId, phase, actor: 'st', type: 'death_undone', payload: { deathId } });
     const seats = await daySeats(tx, gameId, nightNumber(phase));
     return { ring: everyone(game, seats) };

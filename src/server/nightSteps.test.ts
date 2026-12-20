@@ -864,6 +864,7 @@ describe('the Demons, night after night', () => {
       expect((await errOf(bring('courtier', 'gossip')))?.code).toBe('INVALID_INPUT');
       await bring('courtier');
       expect([await alive('courtier'), await alive('gossip'), await alive('chambermaid')]).toEqual([true, false, false]);
+      expect(await openPrompt(db, g.seatOf('courtier'))).toMatchObject({ title: 'Pick the player you suspect most' });
       await undo('shabaloth');
       expect([await alive('courtier'), await alive('chambermaid')]).toEqual([false, true]);
       await bring('courtier');
@@ -871,6 +872,80 @@ describe('the Demons, night after night', () => {
       expect((await openPrompt(db, g.seatOf('courtier')))!.chooseCharacter).toBe(true); // asked again: the use is theirs once more
       await submit('shabaloth', 'professor', 'exorcist');
       expect((await row('shabaloth')).step!.choices).toEqual([{ kind: 'may_revive', seatIds: [id('chambermaid'), id('innkeeper')], atMost: 1 }]);
+    });
+
+    it.each(['shabaloth', 'professor'])('wakes a Chambermaid revived by the %s before her turn', async source => {
+      await submit('shabaloth', 'chambermaid', 'courtier');
+      await confirm('shabaloth');
+      await nextNight();
+      const playerSeat = g.seatOf('chambermaid');
+      const decoy = (await openPrompt(db, playerSeat))!;
+      expect(decoy.title).toBe('Pick the player you suspect most');
+      await submit('chambermaid', 'gossip');
+
+      const revive = source === 'shabaloth'
+        ? async () => bring('chambermaid')
+        : async () => confirm('professor');
+      if (source === 'shabaloth') await submit(source, 'exorcist', 'innkeeper');
+      else await submit(source, 'chambermaid');
+
+      await revive();
+      const prompt = await openPrompt(db, playerSeat);
+      expect(prompt).toMatchObject({ count: 2, targets: 'alive', allowSelf: false });
+      expect(prompt!.promptId).not.toBe(decoy.promptId);
+      expect(await row('chambermaid')).toMatchObject({ realPrompt: true, submission: null });
+      expect((await nightView(db, g.gameId)).progress.waitingOnSeatIds).toContain(id('chambermaid'));
+      expect((await openPrompt(db, g.seatOf('gossip')))!.players.find(p => p.seatId === id('chambermaid'))?.alive).toBe(false);
+
+      await undo(source);
+      expect(await openPrompt(db, playerSeat)).toBeNull(); // the decoy was already answered
+      expect(await errOf(submitPrompt(db, playerSeat, {
+        promptId: prompt!.promptId, targetSeatIds: [id('gossip'), id('assassin')],
+      }))).toMatchObject({ code: 'PROMPT_CLOSED' });
+
+      await revive();
+      await submit('chambermaid', 'gossip', 'assassin');
+      expect(await row('chambermaid')).toMatchObject({ realPrompt: true, submission: { targetSeatIds: [id('gossip'), id('assassin')] } });
+      await dawn(db, g.gameId);
+      expect(await action('chambermaid', 'N3')).toMatchObject({ ability_worked: true });
+      expect(await revealNext(db, playerSeat)).toEqual({ kind: 'info', text: '1 of the 2 players you chose woke tonight because of their own ability.' });
+    });
+
+    it('withdraws the revived player’s answer and unreleased info when the revival choice is reopened', async () => {
+      const chambermaid = g.seatOf('chambermaid');
+      await submit('shabaloth', 'chambermaid', 'courtier');
+      await confirm('shabaloth');
+      await nextNight();
+      await submit('professor', 'chambermaid');
+      expect((await confirm('professor')).ring).toContain(chambermaid.channelKey);
+      await submit('chambermaid', 'gossip', 'assassin');
+      await sendInfo(db, g.gameId, id('chambermaid'), { draft: { type: 'number', number: 1 } });
+
+      expect((await reopenPrompt(db, g.gameId, id('professor'), 'dusk')).ring).toContain(chambermaid.channelKey);
+      expect(await openPrompt(db, chambermaid)).toMatchObject({ title: 'Pick the player you suspect most' });
+      expect(await action('chambermaid', 'N3')).toBeUndefined();
+      expect((await sentInfoFor(db, g.gameId, 'N3')).has(id('chambermaid'))).toBe(false);
+    });
+
+    it('gives a player their question and answer if they die and come back again before their turn', async () => {
+      await submit('shabaloth', 'chambermaid', 'courtier');
+      await confirm('shabaloth');
+      await nextNight();
+      await submit('shabaloth', 'gossip', 'innkeeper');
+      await bring('chambermaid');
+      await submit('assassin', 'chambermaid');
+      await confirm('assassin');
+      const chambermaid = g.seatOf('chambermaid');
+      expect(await openPrompt(db, chambermaid)).toMatchObject({ title: 'Pick the player you suspect most' });
+
+      await submit('professor', 'chambermaid');
+      await confirm('professor');
+      await submit('chambermaid', 'assassin', 'professor');
+      const answer = { type: 'number', number: 2 } as const;
+      expect(await row('chambermaid')).toMatchObject({ info: { suggestion: answer } });
+      await sendInfo(db, g.gameId, id('chambermaid'), { draft: answer });
+      await dawn(db, g.gameId);
+      expect(await revealNext(db, chambermaid)).toEqual({ kind: 'info', text: '2 of the 2 players you chose woke tonight because of their own ability.' });
     });
 
     it('undoing an earlier death makes the Shabaloth’s saved revival out of date', async () => {
@@ -925,6 +1000,33 @@ describe('the Demons, night after night', () => {
       await submit('shabaloth', 'professor', 'innkeeper');
       expect((await row('shabaloth')).step!.choices).toEqual([]);
     });
+  });
+
+  it('lets a revived Tea Lady protect both neighbors before the Shabaloth attacks', async () => {
+    const cast = ['innkeeper', 'tealady', 'chambermaid', 'exorcist', 'courtier', 'gossip', 'professor', 'mastermind', 'assassin', 'shabaloth'];
+    await nightTwo(cast, 'bad-moon-rising');
+    await submit('shabaloth', 'tealady', 'gossip');
+    await confirm('shabaloth');
+    expect(await deathsIn('N2')).toEqual([player('tealady'), player('gossip')]);
+    await nextNight();
+    await submit('shabaloth', 'chambermaid', 'innkeeper');
+    const noRevival = await prefill('shabaloth');
+    expect(noRevival.deaths).toEqual([
+      { seatId: id('chambermaid'), cause: 'demon_kill' }, { seatId: id('innkeeper'), cause: 'demon_kill' },
+    ]);
+
+    const withRevival = { ...noRevival, outcome: 'blocked', blockedBy: 'tealady', deaths: [], revivals: [id('tealady')] };
+    expect(await row('shabaloth')).toMatchObject({ step: { revivalPreviews: { [id('tealady')]: { result: withRevival } } } });
+    await confirm('shabaloth', withRevival);
+    expect(await deathsIn('N3')).toEqual([]);
+    expect(await row('shabaloth')).toMatchObject({ step: { confirmed: withRevival, outOfDate: false } });
+    expect([await alive('tealady'), await alive('chambermaid'), await alive('innkeeper')]).toEqual([true, true, true]);
+    expect(await errOf(confirm('shabaloth', { ...noRevival, revivals: [id('tealady')] }))).toMatchObject({ code: 'INVALID_INPUT' });
+
+    await setPoisonOverride(db, g.gameId, id('tealady'), true);
+    expect(await row('shabaloth')).toMatchObject({ step: { outOfDate: true } });
+    await confirm('shabaloth', { ...noRevival, revivals: [id('tealady')] });
+    expect(await deathsIn('N3')).toEqual([player('chambermaid'), player('innkeeper')]);
   });
 
   it('the Po: nobody one night, three the next', async () => {

@@ -14,10 +14,10 @@ import { logEvent } from '@/server/events';
 import {
   loadFacts, loadNight, loadSnapshot, lockNightGame, nightNumber, requireNight, usesKillBox, type LoadedAction, type Rings, type SnapshotSeat,
 } from '@/server/nightLoad';
-import { releaseWaiting, writePrompt } from '@/server/nightPhone';
-import { answersOnTrigger, loadInfoGrimoire, sentInfoFor, untoldChoices, type SentInfo } from '@/server/nightInfo';
+import { releaseWaiting, syncRevivedPrompts, writePrompt } from '@/server/nightPhone';
+import { answersOnTrigger, hasInfoTurn, loadInfoGrimoire, sentInfoFor, untoldChoices, type SentInfo } from '@/server/nightInfo';
 import { isUuid } from '@/server/sql';
-import { applyResolution, genericStep, stepResults, undoStep } from '@/server/steps';
+import { applyResolution, genericStep, stepResults, toStepResult, undoStep } from '@/server/steps';
 
 export type TriggerState = 'not_triggered' | 'ready' | 'sent' | 'submitted';
 export interface Submission {
@@ -57,6 +57,7 @@ export interface NightRowCharacter {
     outOfDate: boolean;
     /** Who the suggestion leaves alive though they were to die, and why. */
     survivors: NonNullable<Resolution['survivors']>;
+    revivalPreviews?: Record<string, { result: StepResult; survivors: NonNullable<Resolution['survivors']> }>;
   } | null;
   trigger: { state: TriggerState; submission: Submission | null } | null;
   /** Really died during this night (the Demon's kill, or marked dead by hand), not only for the table. */
@@ -151,10 +152,11 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
   const prompts = await promptStates(db, gameId, phase);
   const tonight = await loadNight(db, gameId, phase, snapshot);
   const { facts, actions, overrides } = tonight;
-  const { rows: died } = await db.query<{ seat_id: string }>(
-    `select s.id as seat_id from deaths d join seats s on s.game_id = d.game_id and s.player_id = d.player_id
+  const { rows: died } = await db.query<{ seat_id: string; is_alive: boolean }>(
+    `select s.id as seat_id, s.is_alive from deaths d join seats s on s.game_id = d.game_id and s.player_id = d.player_id
      where d.game_id = $1 and d.phase = $2 and not ${appearsDeadSql('s')}`, [gameId, phase]);
   const diedTonight = new Set(died.map(d => d.seat_id));
+  const stillDead = new Set(died.filter(d => !d.is_alive).map(d => d.seat_id));
   const locked = prompts.some(p => p.kind === 'triggered');
   const impAction = killActionOf(actions);
   const confirmed = await confirmedKill(db, gameId, phase, impAction, snapshot);
@@ -236,15 +238,21 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
       step: generic && {
         prefill: generic.prefill, choices: generic.suggestion.choices, confirmed: generic.confirmed, outOfDate: generic.outOfDate,
         survivors: generic.suggestion.survivors ?? [],
+        ...(generic.suggestion.revivalResults && {
+          revivalPreviews: Object.fromEntries(Object.entries(generic.suggestion.revivalResults).map(([id, r]) => [id, {
+            result: toStepResult(r), survivors: r.survivors ?? [],
+          }])),
+        }),
       },
       trigger,
       toldAtDawn: untold.filter(u => u.bySeatId === step.seatId).map(u => u.toSeatId),
       diedTonight: diedTonight.has(step.seatId),
       // The dead learn nothing: no box to fill in (dawn drops any answer saved before they died).
       // Nothing for a character with no info tonight (the Godfather after the first night).
-      info: diedTonight.has(step.seatId) ? null
+      info: stillDead.has(step.seatId) ? null
         : startInfoKind ? toldPanel(step.seatId, startInfoKind)
-          : infoKind && !answersOnTrigger(infoKind) && infoGivenOnNight(infoKind, night) ? infoPanel(step.seatId, infoKind) : null,
+          : infoKind && !answersOnTrigger(infoKind) && infoGivenOnNight(infoKind, night) && hasInfoTurn(tonight, seatIn(snapshot, step.seatId))
+            ? infoPanel(step.seatId, infoKind) : null,
       raven: answersOnTrigger(infoKind)
         ? (() => {
             const answer = (sentInfo.get(step.seatId) ?? []).find(i => i.infoType === 'character');
@@ -344,8 +352,9 @@ export async function reopenPrompt(db: Db, gameId: string, seatId: string, kind:
     // The Demon's open question says whom the Lunatic chose: it follows when either chooses again.
     const refreshed = kind === 'dusk'
       ? await releaseWaiting(tx, gameId, phase, p.waits_for_seat_id ? seatIn(snapshot, p.waits_for_seat_id) : seat, snapshot, 'st', false) : [];
+    const revived = await syncRevivedPrompts(tx, gameId, phase);
     await logEvent(tx, { gameId, phase, actor: 'st', type: 'prompt_reopened', payload: { seatId, kind } });
-    return { ring: [...new Set([seat.channelKey, game.st_channel_key, ...refreshed])] };
+    return { ring: [...new Set([seat.channelKey, game.st_channel_key, ...refreshed, ...revived])] };
   });
 }
 

@@ -1,6 +1,6 @@
 import { beforeTurn, demonAttack } from '../deaths';
-import { isHealthy } from '../health';
-import type { CharacterModule, StepChoice } from '../types';
+import { isHealthy, reviveSeat } from '../health';
+import type { CharacterModule } from '../types';
 
 export const shabaloth: CharacterModule = {
   id: 'shabaloth',
@@ -16,7 +16,13 @@ export const shabaloth: CharacterModule = {
     if (!me || !isHealthy(me, beforeTurn(state).effects)) return result;
     const chosen = state.lastNight?.find(c => c.seatId === me.seatId && c.actingAs === action.actingAs)?.targetSeatIds ?? [];
     const seatIds = chosen.filter(id => !action.targetSeatIds.includes(id) && state.seats.some(s => s.seatId === id && !s.alive));
-    const choices: StepChoice[] = seatIds.length ? [{ kind: 'may_revive', seatIds, atMost: 1 }] : [];
-    return { ...result, choices };
+    if (!seatIds.length) return result;
+    return {
+      ...result,
+      choices: [{ kind: 'may_revive', seatIds, atMost: 1 }],
+      revivalResults: Object.fromEntries(seatIds.map(seatId => [seatId, {
+        ...demonAttack(action, reviveSeat(state, seatId)), revivals: [{ seatId }],
+      }])),
+    };
   },
 };

@@ -70,8 +70,8 @@ describe('many scripts', () => {
     expect(getScript('trouble-brewing').playable).toBe(true);
     expect(scriptsList().map(s => s.id)).toContain('trouble-brewing');
   });
-  it('playableScriptIds hides unreleased scripts unless asked', () => {
-    expect(playableScriptIds(false)).toEqual(['trouble-brewing']);
+  it('lists the released scripts in the standard selector', () => {
+    expect(playableScriptIds(false)).toEqual(['trouble-brewing', 'bad-moon-rising']);
   });
   it('editionOf maps a character to its edition', () => {
     expect(editionOf('imp')).toBe('tb');
@@ -99,7 +99,7 @@ describe('registerScriptFile', () => {
     expect(charactersForScript('test-reg').map(c => c.id)).toEqual(['test-reg-a']);
     expect(editionOf('test-reg-a')).toBe('tb');
     expect(scriptsList().map(s => s.id)).toContain('test-reg');
-    expect(playableScriptIds(false)).toEqual(['trouble-brewing']);
+    expect(playableScriptIds(false)).not.toContain('test-reg');
     expect(playableScriptIds(true)).toContain('test-reg');
   });
   it('throws on a duplicate script id or character id', () => {

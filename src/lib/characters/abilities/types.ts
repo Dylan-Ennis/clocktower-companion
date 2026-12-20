@@ -104,6 +104,8 @@ export interface Resolution {
   /** `sourceCharacterId`: whose ability it was, when not the step's own character's (the Goon's, in the step of whoever chose it). */
   roleChanges: (RoleChange & { sourceCharacterId?: string })[];
   revivals: { seatId: string }[];
+  /** How this same step resolves when one of its optional revivals is selected. */
+  revivalResults?: Record<string, Resolution>;
   /** What the ST may change before confirming. */
   choices: StepChoice[];
   /** Info this step sends other players at dawn. */

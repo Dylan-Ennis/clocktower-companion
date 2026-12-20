@@ -105,16 +105,18 @@ function withPicks(prefill: StepResult, choices: StepChoice[], picks: Picks): St
 export function StepBox({ row, actor, names, act, post }: { row: NightRowCharacter; actor: string; names: Names; act: Act; post: Post }) {
   const step = row.step!;
   if (step.confirmed && !step.outOfDate) {
+    const revived = step.confirmed.revivals[0];
+    const survivors = step.revivalPreviews?.[revived]?.survivors ?? step.survivors;
     return (
       <div className="mt-3 rounded-lg border border-gold/30 bg-ink/50 p-3">
         <p className="font-display text-xs uppercase tracking-[0.2em] text-gold">Confirmed</p>
-        <Lines lines={sentences(step.confirmed, actor, names, step.survivors, row.worked)} />
+        <Lines lines={sentences(step.confirmed, actor, names, survivors, row.worked)} />
         <ChangeButton seatId={row.seatId} act={act} post={post} />
       </div>
     );
   }
   // A new suggestion starts the form over, so old picks never carry into it.
-  return <StepForm key={JSON.stringify([step.prefill, step.choices])} row={row} actor={actor} names={names} act={act} post={post} />;
+  return <StepForm key={JSON.stringify([step.prefill, step.choices, step.revivalPreviews])} row={row} actor={actor} names={names} act={act} post={post} />;
 }
 
 /** Takes the confirmed result back. */
@@ -128,9 +130,11 @@ function ChangeButton({ seatId, act, post }: { seatId: string; act: Act; post: P
 }
 
 function StepForm({ row, actor, names, act, post }: { row: NightRowCharacter; actor: string; names: Names; act: Act; post: Post }) {
-  const { prefill, choices, confirmed, outOfDate, survivors } = row.step!;
+  const { prefill, choices, confirmed, outOfDate, survivors, revivalPreviews } = row.step!;
   const [picks, setPicks] = useState<Picks>({});
-  const result = withPicks(prefill, choices, picks);
+  const revived = picks.revived?.[0];
+  const preview = revived === undefined ? undefined : revivalPreviews?.[revived];
+  const result = withPicks(preview?.result ?? prefill, choices, picks);
   const toPick = choices.some(c => c.kind === 'pick_victim') && picks.victim === undefined;
   const pick = (p: Picks) => setPicks({ ...picks, ...p });
   return (
@@ -142,7 +146,7 @@ function StepForm({ row, actor, names, act, post }: { row: NightRowCharacter; ac
       {outOfDate && confirmed && (
         <p className="mt-1 text-sm text-mist">Something has changed since. You confirmed: {sentences(confirmed, actor, names).join(' ')}</p>
       )}
-      <Lines lines={toPick ? [`The ${actor}’s ability kills someone tonight: you say who.`] : sentences(result, actor, names, survivors, row.worked)} />
+      <Lines lines={toPick ? [`The ${actor}’s ability kills someone tonight: you say who.`] : sentences(result, actor, names, preview?.survivors ?? survivors, row.worked)} />
       {choices.map(c => <Choice key={c.kind} choice={c} result={result} victim={picks.victim} nameOf={names.nameOf} group={`${row.seatId}-${c.kind}`} onPick={pick} />)}
       <div className="mt-3 flex flex-wrap items-center gap-x-4">
         <Button block={false} disabled={toPick} onClick={() => act(() => post('step', { seatId: row.seatId, result }))}>

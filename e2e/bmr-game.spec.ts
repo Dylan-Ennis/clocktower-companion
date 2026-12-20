@@ -59,12 +59,12 @@ test('a seven-player Bad Moon Rising game ends with good winning', async ({ brow
   const phoneContexts: BrowserContext[] = [];
   try {
     await stPage.goto('/st');
-    await stPage.getByLabel('Group name').fill('Bad Moon Rising practice');
+    await stPage.getByLabel('Group name').fill('Bad Moon Rising release test');
     await stPage.getByRole('button', { name: 'Create group', exact: true }).click();
     const script = stPage.getByLabel('Script', { exact: true });
     await expect(script.locator('option[value="bad-moon-rising"]')).toHaveCount(1);
     await script.selectOption({ label: 'Bad Moon Rising' });
-    await expect(stPage.getByLabel('Practice game (left out of stats)')).toBeChecked();
+    await expect(stPage.getByLabel('Practice game (left out of stats)')).not.toBeChecked();
     await stPage.getByLabel('Your name (Storyteller)').fill('Storyteller');
     await stPage.getByRole('button', { name: 'Create game', exact: true }).click();
     await stPage.waitForURL(/\/st\/[0-9a-f-]{36}$/);
@@ -76,7 +76,7 @@ test('a seven-player Bad Moon Rising game ends with good winning', async ({ brow
       return r.json();
     };
     const { game } = await stView();
-    expect(game).toMatchObject({ playerCount: 7, scriptId: 'bad-moon-rising', isPractice: true });
+    expect(game).toMatchObject({ playerCount: 7, scriptId: 'bad-moon-rising', isPractice: false });
 
     const phones: Record<string, Page> = {};
     for (const { name } of CAST) {

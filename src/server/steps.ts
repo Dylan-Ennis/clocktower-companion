@@ -19,6 +19,7 @@ import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
 import { loadNight, loadSnapshot, lockNightGame, placeWithoutStep, requireNight, usesKillBox, type LoadedNight, type LoadedStep, type Rings } from '@/server/nightLoad';
 import { writeStepInfo } from '@/server/nightInfo';
+import { syncRevivedPrompts } from '@/server/nightPhone';
 
 /**
  * Rows the code before steps wrote for a confirmed kill: no `step_action_id`. A night that was
@@ -49,8 +50,8 @@ function hasOldRows(action: { character_id_used: string } | null): boolean {
 /**
  * Sets each player's seat to what their death and revival rows say: dead if the last of them is a
  * death. Steps are saved and taken back in any order, so the seat can't follow from the change just
- * made. The order is the phases', then the night order of each step's character. Within a step the
- * deaths come first, as `applyResolution` writes them. A death with no step stands where
+ * made. The order is the phases', then the night order of each step's character. Within a step a
+ * revival comes before the attack. A death with no step stands where
  * `placeWithoutStep` says, as it does in the state builder. A death that only seemed to happen
  * (an `appears_dead` row with the same phase and step, `realDeaths`) leaves the seat alive, so
  * write or remove the effects before calling this.
@@ -83,7 +84,7 @@ export async function settleSeats(tx: Db, gameId: string, playerIds: string[]): 
     [gameId, [...new Set(rows.filter(r => r.acting === null).map(r => r.phase))]]);
   const placeOf = (r: (typeof rows)[number]) => (r.acting !== null ? stepOrder(r.phase, r.acting) : placeWithoutStep(
     r.phase, r.source, atDusk.filter(s => s.phase === r.phase).map(s => ({ characterId: s.character_id, actingAs: s.acting_character_id }))));
-  rows.sort((a, b) => phaseRank(a.phase) - phaseRank(b.phase) || placeOf(a) - placeOf(b) || Number(a.cause === null) - Number(b.cause === null));
+  rows.sort((a, b) => phaseRank(a.phase) - phaseRank(b.phase) || placeOf(a) - placeOf(b) || Number(a.cause !== null) - Number(b.cause !== null));
   for (const playerId of new Set(playerIds)) {
     const last = rows.findLast(r => r.player_id === playerId);
     const death = last && last.cause !== null ? last : null;
@@ -150,6 +151,11 @@ export async function applyResolution(tx: Db, gameId: string, phase: string, ste
   const blockedBy = r.blockedBy !== undefined && moduleOrNull(r.blockedBy) ? r.blockedBy : null;
   await tx.query('update night_actions set outcome = $2, ability_worked = $3, blocked_by_character_id = $4 where id = $1',
     [stepActionId, r.outcome, r.abilityWorked, blockedBy]);
+  for (const v of r.revivals) {
+    await tx.query(
+      'insert into revivals (game_id, phase, player_id, source_character_id, step_action_id) values ($1, $2, $3, $4, $5)',
+      [gameId, phase, playerOf(v.seatId), source, stepActionId]);
+  }
   for (const d of r.deaths) {
     await tx.query(
       `insert into deaths (game_id, phase, player_id, cause, caused_by_player_id, source_character_id, step_action_id)
@@ -172,11 +178,6 @@ export async function applyResolution(tx: Db, gameId: string, phase: string, ste
       gameId, phase, playerId: playerOf(e.seatId), effect: e.effect, endsPhase: e.endsPhase ?? null,
       sourcePlayerId: e.sourceSeatId ? playerOf(e.sourceSeatId) : null, sourceCharacterId: sourceCharacterOf(e, source), stepActionId,
     });
-  }
-  for (const v of r.revivals) {
-    await tx.query(
-      'insert into revivals (game_id, phase, player_id, source_character_id, step_action_id) values ($1, $2, $3, $4, $5)',
-      [gameId, phase, playerOf(v.seatId), source, stepActionId]);
   }
   await settleSeats(tx, gameId, [...r.deaths, ...r.revivals].map(x => playerOf(x.seatId)));
   await writeStepInfo(tx, { gameId, phase, stepActionId, sourceCharacterId: source }, r.infoFor);
@@ -234,7 +235,7 @@ export async function stepResults(
 // ---------------------------------------------------------------- the generic step: any character with a `resolve`, the kill box apart
 
 /** What the Storyteller sees of a resolution: the parts, without where they come from. */
-function toStepResult(r: Resolution): StepResult {
+export function toStepResult(r: Resolution): StepResult {
   return {
     outcome: r.outcome,
     deaths: r.deaths.map(({ seatId, cause, unstoppable }) => ({ seatId, cause, ...(unstoppable ? { unstoppable } : {}) })),
@@ -271,7 +272,9 @@ export function prefillKey(r: StepResult): string {
  * A suggestion as the text saved with its confirmation (`prefill_key`). Whether someone is to be
  * picked to die is part of it: the suggestion itself names nobody then.
  */
-function suggestionKey(s: Resolution): string {
+function suggestionKey(suggestion: Resolution, result: StepResult | null): string {
+  const revived = result?.revivals[0];
+  const s = (revived !== undefined ? suggestion.revivalResults?.[revived] : undefined) ?? suggestion;
   return prefillKey(toStepResult(s)) + (s.choices.some(c => c.kind === 'pick_victim') ? ' pick_victim' : '');
 }
 
@@ -334,10 +337,15 @@ function suggestionFor(action: ActionInput, state: NightState, resolve: (action:
 function turnedSuggestion(action: ActionInput, state: NightState, turn: Turn, resolve: CharacterModule['resolve']): Resolution {
   const asTurned = moduleOrNull(action.actingAs)?.worksDespiteTurn ? state
     : { ...state, effects: [...state.effects, ...turn.effects], turn: { seatId: turn.seatId, effects: turn.effects } };
-  const r = suggestionFor(action, asTurned, resolve ?? (() => resolution('poisoned_no_effect', { abilityWorked: false })));
-  return {
+  const suggestion = suggestionFor(action, asTurned, resolve ?? (() => resolution('poisoned_no_effect', { abilityWorked: false })));
+  const withTurn = (r: Resolution): Resolution => ({
     ...r, effects: [...r.effects, ...turn.effects],
     roleChanges: [...r.roleChanges, ...turn.roleChanges.map(c => ({ ...c, sourceCharacterId: turn.sourceCharacterId }))],
+  });
+  const { revivalResults } = suggestion;
+  return {
+    ...withTurn(suggestion),
+    ...(revivalResults && { revivalResults: Object.fromEntries(Object.entries(revivalResults).map(([id, r]) => [id, withTurn(r)])) }),
   };
 }
 
@@ -365,10 +373,11 @@ export function genericStep(night: LoadedNight, index: number): GenericStep | nu
   if (waiting && !confirmed && !prefill.blockedBy && !prefill.deaths.length && !prefill.effects.length && !prefill.revivals.length) return null;
   if (!action && suggestion.outcome === 'no_action') return null;
   const key = action?.prefillKey ?? null;
+  const confirmedResult = confirmed && toStepResult(confirmed);
   return {
-    step, suggestion, prefill, confirmed: confirmed && toStepResult(confirmed),
+    step, suggestion, prefill, confirmed: confirmedResult,
     outOfDate: confirmed !== null && key !== null && (
-      key !== suggestionKey(suggestion) || victimChanged(suggestion, confirmed) || revivalChanged(suggestion, confirmed)
+      key !== suggestionKey(suggestion, confirmedResult) || victimChanged(suggestion, confirmed) || revivalChanged(suggestion, confirmed)
     ),
     turned: turn !== null && !suggestion.abilityWorked,
   };
@@ -437,9 +446,9 @@ export async function confirmStep(db: Db, gameId: string, input: { seatId: strin
     }
 
     await applyResolution(tx, gameId, phase, actionId, chosen);
-    await tx.query('update night_actions set prefill_key = $2 where id = $1', [actionId, suggestionKey(found.suggestion)]);
+    await tx.query('update night_actions set prefill_key = $2 where id = $1', [actionId, suggestionKey(found.suggestion, input.result)]);
     await logEvent(tx, { gameId, phase, actor: 'st', type: 'step_confirmed', payload: { seatId: input.seatId, result: toStepResult(chosen) } });
-    return { ring };
+    return { ring: [...ring, ...await syncRevivedPrompts(tx, gameId, phase)] };
   });
 }
 
@@ -453,6 +462,6 @@ export async function undoGenericStep(db: Db, gameId: string, seatId: string): P
     // Confirming made this action, not the player: it goes too.
     if (!chose) await tx.query('delete from night_actions where id = $1', [action.id]);
     await logEvent(tx, { gameId, phase, actor: 'st', type: 'step_undone', payload: { seatId } });
-    return { ring };
+    return { ring: [...ring, ...await syncRevivedPrompts(tx, gameId, phase)] };
   });
 }

@@ -24,6 +24,8 @@ export interface NightContext extends WakeFacts {
   night: number;
   playerCount: number;
   seats: NightSeat[];
+  /** Players who came back in time for their regular place in the night order. */
+  revivedBeforeTurn?: ReadonlySet<string>;
   /** Steps the Storyteller has confirmed tonight. They stay on the list even if what woke them is taken back, so they can be too. */
   confirmed?: { seatId: string; actingAs: string }[];
 }
@@ -105,10 +107,13 @@ export function buildNightChecklist(ctx: NightContext): ChecklistStep[] {
   const takesOver = firstNight ? [] : script.characterIds.map(getCharacter).filter(c => moduleFor(c.id).onDemonDeath);
 
   ctx.seats.forEach((seat, index) => {
-    if (!seat.aliveAtDusk && !moduleFor(seat.characterId).actsWhenDead) return;
+    const alive = seat.aliveAtDusk || !!ctx.revivedBeforeTurn?.has(seat.seatId);
+    const canAct = alive || !!moduleFor(seat.characterId).actsWhenDead;
+    const confirmed = ctx.confirmed?.filter(s => s.seatId === seat.seatId) ?? [];
+    if (!canAct && !confirmed.length) return;
     const acting = actingCharacterFor(seat);
-    const wakes = (c: Character) => wakesTonight(c, asSeat(seat, index), ctx.night, ctx)
-      || !!ctx.confirmed?.some(s => s.seatId === seat.seatId && s.actingAs === c.id && orderOf(c) !== null);
+    const wakes = (c: Character) => (canAct && wakesTonight(c, { ...asSeat(seat, index), alive }, ctx.night, ctx))
+      || confirmed.some(s => s.actingAs === c.id && orderOf(c) !== null);
     if (seat.seatId === ctx.becameDemonTodaySeatId) {
       for (const c of takesOver) if (c.id !== acting.id && wakes(c)) entries.push({ order: orderOf(c)!, step: characterStep(seat, c) });
     }

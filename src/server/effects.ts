@@ -1,6 +1,7 @@
 import { getCharacter } from '@/lib/characters';
 import { effectActiveIn, phaseRank } from '@/lib/characters/abilities/effects';
-import { endedByRevival, sourceNeeds } from '@/lib/characters/abilities/state';
+import { endedByRevival } from '@/lib/characters/abilities/health';
+import { sourceNeeds } from '@/lib/characters/abilities/state';
 import type { ActiveEffect, EffectKind } from '@/lib/characters/abilities/types';
 import type { Db } from '@/server/db';
 

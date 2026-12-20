@@ -80,3 +80,17 @@ export function liveEffects(effects: ActiveEffect[], seats: Pick<SeatState, 'sea
     return !!source && source.alive && (e.sourceCharacterId === null || source.characterId === e.sourceCharacterId);
   });
 }
+
+/** Effects from a previous life end, including the mark that a once-per-game ability was used. */
+export function endedByRevival(e: ActiveEffect, seatId: string): boolean {
+  return (e.needsLiveSource && e.sourceSeatId === seatId) || (e.effect === 'used' && e.seatId === seatId);
+}
+
+export function reviveSeat<T extends { seats: SeatState[]; effects: ActiveEffect[] }>(state: T, seatId: string): T {
+  if (!state.seats.some(s => s.seatId === seatId && !s.alive)) return state;
+  return {
+    ...state,
+    seats: state.seats.map(s => s.seatId === seatId ? { ...s, alive: true } : s),
+    effects: state.effects.filter(e => !endedByRevival(e, seatId)),
+  };
+}

@@ -12,9 +12,8 @@ import { moduleOrNull } from '@/lib/characters/abilities/registry';
 import { writeEffect } from '@/server/effects';
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
-import { buildNightChecklist } from '@/lib/rules/nightChecklist';
 import {
-  draftOf, loadNight, loadSnapshot, loadWakeFacts, lockNightGame, nightNumber, requireNight, SHOWN_LISTS_SQL,
+  draftOf, loadNight, loadSnapshot, lockNightGame, nightNumber, requireNight, SHOWN_LISTS_SQL,
   type LoadedNight, type Rings, type ShownRow, type SnapshotSeat,
 } from '@/server/nightLoad';
 
@@ -343,29 +342,21 @@ async function removeInfoEffects(tx: Db, gameId: string, phase: string, playerId
 /**
  * At dawn, before the recheck and release: every info row the ST didn't answer gets the app's
  * suggestion (the true answer, or the Spy's grimoire). A Fortune Teller who never chose has none,
- * so gets "Nothing new", and so does anyone killed tonight.
+ * so gets "Nothing new", and so does anyone killed tonight who stays dead.
  */
-export async function autoSendInfoAtDawn(tx: Db, gameId: string, phase: string, snapshot: SnapshotSeat[]): Promise<void> {
-  const night = nightNumber(phase);
-  const { rows: [game] } = await tx.query<{ script_id: string }>('select script_id from games where id = $1', [gameId]);
-  const checklist = buildNightChecklist({
-    scriptId: game.script_id, night, playerCount: snapshot.length,
-    seats: snapshot.map(s => ({ seatId: s.seatId, characterId: s.characterId, drunkShownCharacterId: s.drunkShownCharacterId, aliveAtDusk: s.aliveAtDusk })),
-    ...(await loadWakeFacts(tx, gameId, night)),
-  });
+export async function autoSendInfoAtDawn(tx: Db, gameId: string, phase: string, snapshot: SnapshotSeat[], night: LoadedNight): Promise<void> {
   const { rows: answered } = await tx.query<{ player_id: string }>(
     `select distinct player_id from info_given where game_id = $1 and phase = $2 and step_action_id is null
        and info_type in (${OWN_TYPES})`,
     [gameId, phase]);
   const done = new Set(answered.map(r => r.player_id));
-  // Killed tonight: they never woke, so they get nothing.
-  for (const playerId of await diedTonight(tx, gameId, phase)) done.add(playerId);
-  const contextFor = await loadInfoGrimoire(tx, gameId, phase);
-  for (const step of checklist) {
+  for (const playerId of await diedWithoutComingBack(tx, gameId, phase)) done.add(playerId);
+  const contextFor = await loadInfoGrimoire(tx, gameId, phase, night);
+  for (const step of night.checklist) {
     if (step.kind !== 'character') continue;
     const kind = infoKindFor(step.actingAs);
     const seat = snapshot.find(s => s.seatId === step.seatId);
-    if (!kind || answersOnTrigger(kind) || !seat || done.has(seat.playerId)) continue;
+    if (!kind || answersOnTrigger(kind) || !seat || done.has(seat.playerId) || !hasInfoTurn(night, seat)) continue;
     const ctx = contextFor(seat.seatId);
     const draft = suggestInfo(kind, ctx);
     if (!draft) continue;
@@ -375,29 +366,44 @@ export async function autoSendInfoAtDawn(tx: Db, gameId: string, phase: string, 
   }
 }
 
-/** The players who died during this night, by any cause (the Demon's kill or the ST's own "Mark dead"). */
-async function diedTonight(tx: Db, gameId: string, phase: string): Promise<Set<string>> {
-  const { rows } = await tx.query<{ player_id: string }>('select player_id from deaths where game_id = $1 and phase = $2', [gameId, phase]);
+/** Discard an answer and its effects when the player no longer gets to use their ability tonight. */
+export async function dropOwnNightInfo(tx: Db, gameId: string, phase: string, seat: SnapshotSeat, reason: string): Promise<void> {
+  const kind = infoKindFor(seat.actingAs);
+  const { rows } = await tx.query(
+    `delete from info_given where game_id = $1 and phase = $2 and player_id = $3 and released_at is null
+       and info_type in (${OWN_TYPES}) returning id`,
+    [gameId, phase, seat.playerId]);
+  if (kind) await removeInfoEffects(tx, gameId, phase, seat.playerId, kind);
+  if (rows.length) await logEvent(tx, { gameId, phase, actor: 'system', type: 'info_dropped', payload: { seatId: seat.seatId, reason } });
+}
+
+/** A death stops tonight's answer unless the player is alive again. */
+async function diedWithoutComingBack(tx: Db, gameId: string, phase: string): Promise<Set<string>> {
+  const { rows } = await tx.query<{ player_id: string }>(
+    `select d.player_id from deaths d join seats s on s.game_id = d.game_id and s.player_id = d.player_id
+     where d.game_id = $1 and d.phase = $2 and not (s.is_alive and exists (
+       select 1 from revivals r where r.game_id = d.game_id and r.phase = d.phase and r.player_id = d.player_id
+     ))`, [gameId, phase]);
   return new Set(rows.map(r => r.player_id));
 }
 
+/** The checklist can retain a confirmed step after its revival is undone. Use the state at its turn. */
+export function hasInfoTurn(night: LoadedNight, seat: SnapshotSeat): boolean {
+  const index = night.steps.findIndex(s => s.seatId === seat.seatId && s.actingAs === seat.actingAs);
+  return index >= 0 && (seat.aliveAtDusk || buildNightState(night, index).seats.some(s => s.seatId === seat.seatId && s.alive));
+}
+
 /**
- * At dawn, before anything is released: a player who died tonight gets no info, even if the ST
+ * At dawn, before anything is released: a player who died tonight and stays dead gets no info, even if the ST
  * saved an answer for them (before the kill was confirmed, say). They still chose on their phone
  * like everyone else, so nothing gave the death away; they just learn nothing. The Ravenkeeper is
  * the exception: dying is what gives them their answer.
  */
 export async function dropInfoForTheDeadAtDawn(tx: Db, gameId: string, phase: string, snapshot: SnapshotSeat[]): Promise<void> {
-  const dead = await diedTonight(tx, gameId, phase);
+  const dead = await diedWithoutComingBack(tx, gameId, phase);
   for (const seat of snapshot) {
     if (!dead.has(seat.playerId) || answersOnTrigger(infoKindFor(seat.actingAs))) continue;
-    const kind = infoKindFor(seat.actingAs);
-    const { rows } = await tx.query(
-      `delete from info_given where game_id = $1 and phase = $2 and player_id = $3 and released_at is null
-         and info_type in (${OWN_TYPES}) returning id`,
-      [gameId, phase, seat.playerId]);
-    if (kind) await removeInfoEffects(tx, gameId, phase, seat.playerId, kind);
-    if (rows.length) await logEvent(tx, { gameId, phase, actor: 'system', type: 'info_dropped', payload: { seatId: seat.seatId, reason: 'died_tonight' } });
+    await dropOwnNightInfo(tx, gameId, phase, seat, 'died_tonight');
   }
 }
 
@@ -411,10 +417,11 @@ export async function sendInfo(db: Db, gameId: string, seatId: string, input: Se
     if (!seat) throw new AppError(snapshot.length ? 'NOT_FOUND' : 'INVALID_STATE', snapshot.length ? 'Seat not found' : 'Send the night prompts (Dusk) first');
     const kind = infoKindFor(seat.actingAs);
     if (!kind || answersOnTrigger(kind)) throw new AppError('INVALID_STATE', 'This player gets no info from you tonight');
-    if (!(await wakesTonight(tx, gameId, phase, snapshot, seatId))) throw new AppError('INVALID_STATE', 'This player does not wake tonight');
-    if ((await diedTonight(tx, gameId, phase)).has(seat.playerId)) throw new AppError('INVALID_STATE', 'This player died tonight, so they get no info.');
+    const night = await loadNight(tx, gameId, phase, snapshot);
+    if (!hasInfoTurn(night, seat)) throw new AppError('INVALID_STATE', 'This player does not wake tonight');
+    if ((await diedWithoutComingBack(tx, gameId, phase)).has(seat.playerId)) throw new AppError('INVALID_STATE', 'This player died tonight, so they get no info.');
 
-    const ctx = await loadInfoContext(tx, gameId, phase, seatId);
+    const ctx = (await loadInfoGrimoire(tx, gameId, phase, night))(seatId);
     const draft = input.draft;
     if (!draft || typeof draft !== 'object' || !validDraft(kind, draft, ctx)) throw new AppError('BAD_REQUEST', 'That info does not fit this character');
     const counted = await writeAnswer(tx, { gameId, phase, snapshot, seat, kind, draft, countsAsTrue: !!input.countsAsTrue, ctx });
@@ -514,18 +521,6 @@ export async function sendTeamInfo(db: Db, gameId: string, step: 'minion_info' |
     await logEvent(tx, { gameId, phase, actor: 'st', type: 'info_sent', payload: { step } });
     return { ring: [game.st_channel_key] };
   });
-}
-
-/** Whether this seat has a row on tonight's checklist (a Washerwoman on night 3 doesn't). */
-async function wakesTonight(tx: Db, gameId: string, phase: string, snapshot: SnapshotSeat[], seatId: string): Promise<boolean> {
-  const night = nightNumber(phase);
-  const { rows: [game] } = await tx.query<{ script_id: string }>('select script_id from games where id = $1', [gameId]);
-  const rows = buildNightChecklist({
-    scriptId: game.script_id, night, playerCount: snapshot.length,
-    seats: snapshot.map(s => ({ seatId: s.seatId, characterId: s.characterId, drunkShownCharacterId: s.drunkShownCharacterId, aliveAtDusk: s.aliveAtDusk })),
-    ...(await loadWakeFacts(tx, gameId, night)),
-  });
-  return rows.some(r => r.kind === 'character' && r.seatId === seatId);
 }
 
 /**

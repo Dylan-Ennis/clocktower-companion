@@ -17,10 +17,9 @@ describe('Bad Moon Rising data', () => {
       expect(c.defaultAlignment).toBe(['minion', 'demon'].includes(c.team) ? 'evil' : 'good');
     });
   });
-  it('is hidden: not playable unless the ALLOW flag is set', () => {
-    expect(script.playable).toBe(false);
-    expect(playableScriptIds(false)).not.toContain('bad-moon-rising');
-    expect(playableScriptIds(true)).toContain('bad-moon-rising');
+  it('is playable without the unreleased-script flag', () => {
+    expect(script.playable).toBe(true);
+    expect(playableScriptIds(false)).toContain('bad-moon-rising');
   });
   it('first night order matches the official night sheet', () => {
     expect(byOrder('firstNightOrder')).toEqual(['lunatic', 'sailor', 'courtier', 'godfather', 'devilsadvocate',

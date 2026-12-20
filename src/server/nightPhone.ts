@@ -3,10 +3,14 @@ import { AppError } from '@/server/errors';
 import { logEvent, type EventActor } from '@/server/events';
 import type { SeatRow } from '@/server/games';
 import { charactersForScript, getCharacter, type PromptTargets } from '@/lib/characters';
+import { buildNightState } from '@/lib/characters/abilities/state';
+import type { PastChoice } from '@/lib/characters/abilities/types';
 import { infoKindFor } from '@/lib/rules/info';
-import { mayChoose, type PlayerPrompt } from '@/lib/rules/prompts';
-import { loadSnapshot, lockNightGame, type Rings, type SnapshotSeat } from '@/server/nightLoad';
-import { answerRavenkeeper, answersOnTrigger, choiceLine } from '@/server/nightInfo';
+import { actingCharacterFor, type NightSeat } from '@/lib/rules/nightChecklist';
+import { DECOY_PROMPT, duskPromptFor, mayChoose, type PlayerPrompt, type PromptHistory } from '@/lib/rules/prompts';
+import { loadCarriedEffects } from '@/server/effects';
+import { loadNight, loadSnapshot, loadWakeFacts, lockNightGame, nightNumber, type Rings, type SnapshotSeat } from '@/server/nightLoad';
+import { answerRavenkeeper, answersOnTrigger, choiceLine, dropOwnNightInfo } from '@/server/nightInfo';
 import { isUuid } from '@/server/sql';
 
 /**
@@ -71,6 +75,45 @@ const OPEN_PROMPT = `
   from night_prompts np join games g on g.id = np.game_id
   where np.game_id = $1 and np.seat_id = $2 and np.phase = g.current_phase and ${IS_OPEN}`;
 
+/**
+ * What each seat's prompt depends on from before tonight: the choice it made last night, the last
+ * one it made at all, and whether its once-per-game ability is spent. A choice is one the player
+ * made on a real prompt as the same character, on a night they were not exorcised.
+ */
+export async function loadPromptHistory(tx: Db, gameId: string, phase: string): Promise<(seat: NightSeat) => Pick<PromptHistory, 'lastNight' | 'lastActed' | 'used'>> {
+  const { rows: choices } = await tx.query<{
+    seat_id: string; phase: string; acting_character_id: string; t1: string | null; t2: string | null; t3: string | null; target_character_id: string | null;
+  }>(
+    `select np.seat_id, np.phase, np.acting_character_id, t1.id as t1, t2.id as t2, t3.id as t3, a.target_character_id
+     from night_prompts np
+     join seats s on s.id = np.seat_id
+     join night_actions a on a.game_id = np.game_id and a.phase = np.phase and a.player_id = s.player_id and a.character_id_used = np.acting_character_id
+     left join seats t1 on t1.game_id = np.game_id and t1.player_id = a.target_1_id
+     left join seats t2 on t2.game_id = np.game_id and t2.player_id = a.target_2_id
+     left join seats t3 on t3.game_id = np.game_id and t3.player_id = a.target_3_id
+     where np.game_id = $1 and np.phase <> $2 and np.kind = 'dusk' and np.record_as = 'night_action' and np.submitted_at is not null`, [gameId, phase]);
+  const { rows: exorcisms } = await tx.query<{ seat_id: string; phase: string }>(
+    `select s.id as seat_id, e.phase from status_effects e join seats s on s.game_id = e.game_id and s.player_id = e.player_id
+     where e.game_id = $1 and e.effect = 'exorcised'`, [gameId]);
+  const carried = await loadCarriedEffects(tx, gameId, phase);
+
+  return seat => {
+    const acting = actingCharacterFor(seat).id;
+    const made = choices
+      .filter(c => c.seat_id === seat.seatId && c.acting_character_id === acting && !exorcisms.some(e => e.seat_id === seat.seatId && e.phase === c.phase))
+      .map((c): PastChoice & { night: number } => {
+        const targetSeatIds = [c.t1, c.t2, c.t3].filter((t): t is string => t !== null);
+        return { night: nightNumber(c.phase), targetSeatIds, characterId: c.target_character_id, choseNobody: targetSeatIds.length === 0 && c.target_character_id === null };
+      })
+      .sort((a, b) => a.night - b.night);
+    return {
+      lastNight: made.find(c => c.night === nightNumber(phase) - 1) ?? null,
+      lastActed: made.at(-1) ?? null,
+      used: carried.some(e => e.effect === 'used' && e.seatId === seat.seatId && e.sourceCharacterId === acting),
+    };
+  };
+}
+
 /** Sends a seat its prompt. With `waitsForSeatId` it stays hidden until that seat has chosen (see `releaseWaiting`). */
 export async function writePrompt(tx: Db, p: {
   gameId: string; phase: string; seatId: string; kind: 'dusk' | 'triggered'; characterId: string; actingCharacterId: string; aliveAtDusk: boolean;
@@ -83,6 +126,54 @@ export async function writePrompt(tx: Db, p: {
      values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::uuid[], $17)`,
     [p.gameId, p.phase, p.seatId, p.kind, p.characterId, p.actingCharacterId, p.aliveAtDusk, prompt.title, prompt.header, prompt.count,
       prompt.allowSelf, prompt.recordAs, prompt.optional, prompt.chooseCharacter, prompt.targets, prompt.notSeatIds, p.waitsForSeatId ?? null]);
+}
+
+/** Replace a dead seat's decoy when a revival gives them a turn, and restore it if that turn is undone. */
+export async function syncRevivedPrompts(tx: Db, gameId: string, phase: string): Promise<string[]> {
+  const { rows: [{ needed }] } = await tx.query<{ needed: boolean }>(
+    `select exists (select 1 from revivals where game_id = $1 and phase = $2)
+         or exists (select 1 from night_prompts where game_id = $1 and phase = $2 and kind = 'dusk'
+                    and not alive_at_dusk and record_as = 'night_action') as needed`, [gameId, phase]);
+  if (!needed) return [];
+
+  const snapshot = await loadSnapshot(tx, gameId, phase);
+  const deadAtDusk = snapshot.filter(s => !s.aliveAtDusk);
+  if (!deadAtDusk.length) return [];
+  const night = await loadNight(tx, gameId, phase, snapshot);
+  const wakeFacts = await loadWakeFacts(tx, gameId, night.night);
+  const historyOf = await loadPromptHistory(tx, gameId, phase);
+  const ring: string[] = [];
+  for (const seat of deadAtDusk) {
+    const index = night.steps.findIndex(s => s.seatId === seat.seatId && s.actingAs === seat.actingAs);
+    const atTurn = index < 0 ? null : buildNightState(night, index);
+    const alive = atTurn?.seats.some(s => s.seatId === seat.seatId && s.alive);
+    const prompt = atTurn && alive ? duskPromptFor({ ...seat, aliveAtDusk: true }, night.night, wakeFacts.becameDemonTodaySeatId, {
+      ...wakeFacts, ...historyOf(seat), seats: snapshot,
+      used: atTurn.effects.some(e => e.seatId === seat.seatId && e.effect === 'used' && e.sourceCharacterId === seat.actingAs),
+    }) : DECOY_PROMPT;
+    const real = prompt.recordAs === 'night_action';
+    if (real === seat.realPrompt) continue;
+
+    if (!real) {
+      // A confirmed later step remains available to undo. A choice without a confirmation no longer has a turn to act in.
+      await tx.query('delete from night_actions where game_id = $1 and phase = $2 and player_id = $3 and outcome is null',
+        [gameId, phase, seat.playerId]);
+      await dropOwnNightInfo(tx, gameId, phase, seat, 'revival_reversed');
+    }
+    // Keep the original dusk snapshot and rotate the question ID so an old tap cannot answer the replacement.
+    await tx.query(
+      `update night_prompts set id = gen_random_uuid(), title = $4, header = $5, choose_count = $6, allow_self = $7,
+                                record_as = $8, optional = $9, choose_character = $10, targets_must_be = $11,
+                                not_seat_ids = $12::uuid[], sent_at = now(),
+                                submitted_at = case when $8 = 'suspicion' and exists (
+                                  select 1 from suspicion_picks where game_id = $1 and phase = $2 and player_id = $13
+                                ) then now() end
+       where game_id = $1 and phase = $2 and seat_id = $3 and kind = 'dusk'`,
+      [gameId, phase, seat.seatId, prompt.title, prompt.header, prompt.count, prompt.allowSelf, prompt.recordAs,
+        prompt.optional, prompt.chooseCharacter, prompt.targets, prompt.notSeatIds, seat.playerId]);
+    ring.push(seat.channelKey);
+  }
+  return ring;
 }
 
 /**

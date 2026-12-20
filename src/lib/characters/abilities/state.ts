@@ -6,7 +6,7 @@
 import { getCharacter } from '@/lib/characters';
 import { realDeaths } from './deaths';
 import { storytellerPoison } from './effects';
-import { effectCounts, isHealthy, liveEffects } from './health';
+import { effectCounts, isHealthy, liveEffects, reviveSeat } from './health';
 import { moduleOrNull } from './registry';
 import type { ActionInput, ActiveEffect, EffectKind, NightState, PlannedDeath, Resolution, RoleChange, SeatState } from './types';
 
@@ -125,18 +125,15 @@ function walkNight(input: NightInput, beforeIndex: number): { state: NightState;
     }
     if (confirmed) {
       effects = effects.filter(e => !endsWithStep(e, seatId, actingAs));
+      for (const r of confirmed.revivals) {
+        ({ seats, effects } = reviveSeat({ seats, effects }, r.seatId));
+      }
       add(confirmed.effects.map(e => withSourceNeeds({ ...e, sourceCharacterId: sourceCharacterOf(e, actingAs) })));
       for (const d of realDeaths(confirmed.deaths, confirmed.effects)) {
         change(d.seatId, { alive: false });
         deaths.push(d);
       }
       for (const c of confirmed.roleChanges) change(c.seatId, { characterId: c.toCharacterId, alignment: c.toAlignment });
-      for (const r of confirmed.revivals) {
-        // What they did before they died has ended. Coming back does not bring it back.
-        const wasDead = seats.some(s => s.seatId === r.seatId && !s.alive);
-        if (wasDead) effects = effects.filter(e => !endedByRevival(e, r.seatId));
-        change(r.seatId, { alive: true });
-      }
     }
   }
   return { state: now(), automatic };
@@ -145,14 +142,6 @@ function walkNight(input: NightInput, beforeIndex: number): { state: NightState;
 /** The character a step's effect comes from: the one it names, or else the step's own. The saved row uses the same rule. */
 export function sourceCharacterOf(e: Pick<ActiveEffect, 'sourceCharacterId'>, actingAs: string): string {
   return e.sourceCharacterId ?? actingAs;
-}
-
-/**
- * Whether an effect from before this seat came back to life is over: what they did to others ended
- * when they died, and their own once-per-game ability is theirs to use again (wiki, Professor).
- */
-export function endedByRevival(e: ActiveEffect, revivedSeatId: string): boolean {
-  return (e.needsLiveSource && e.sourceSeatId === revivedSeatId) || (e.effect === 'used' && e.seatId === revivedSeatId);
 }
 
 /** Whether an effect made before is over once this step of its source is done (the Pukka's poison of last night). */
