@@ -9,7 +9,7 @@ import { getCharacter, type Alignment } from '@/lib/characters';
 import { moduleOrNull } from '@/lib/characters/abilities/registry';
 import { resolution } from '@/lib/characters/abilities/resolution';
 import { sourceNeeds, type NightInput, type NightStep } from '@/lib/characters/abilities/state';
-import type { DayEvents, DeathCause, EffectKind, NightState, Resolution, WakeContext } from '@/lib/characters/abilities/types';
+import type { ActiveEffect, DayEvents, DeathCause, EffectKind, NightState, Resolution, WakeContext } from '@/lib/characters/abilities/types';
 import type { InfoDraft } from '@/lib/rules/info';
 import { buildNightChecklist, nightOrderFor, type ChecklistStep, type WakeFacts } from '@/lib/rules/nightChecklist';
 import { nightFacts, type FactAction, type FactSeat, type NightFacts } from '@/lib/rules/nightFacts';
@@ -299,6 +299,7 @@ export async function loadNight(tx: Db, gameId: string, phase: string, snapshot:
     return [{
       seatId: step.seatId, actingAs: step.actingAs, order: nightOrderFor(step.characterId, getCharacter(step.actingAs), night) ?? Number.POSITIVE_INFINITY,
       action, confirmed: action ? (saved.ofAction.get(action.id) ?? null) : null,
+      ...(action && saved.revivalEffects.has(action.id) ? { revivalEffects: saved.revivalEffects.get(action.id)! } : {}),
       waiting: !!seat?.realPrompt && !seat.answered,
     }];
   });
@@ -336,10 +337,12 @@ function addDeathsByHand(steps: LoadedStep[], saved: Resolution, phase: string, 
 /** What tonight's confirmed steps saved, read back from their rows, and what has no step: deaths marked by hand, with what they left. */
 async function savedResults(tx: Db, gameId: string, phase: string, actions: LoadedAction[], snapshot: SnapshotSeat[]): Promise<{
   ofAction: Map<string, Resolution>; byHand: Resolution | null; alignmentAtDusk: Map<string, Alignment>;
+  revivalEffects: Map<string, ActiveEffect[]>;
 }> {
   const seatOfPlayer = new Map(snapshot.map(s => [s.playerId, s.seatId]));
   const seatOf = (playerId: string | null) => (playerId ? (seatOfPlayer.get(playerId) ?? null) : null);
   const ofAction = new Map<string, Resolution>();
+  const revivalEffects = new Map<string, ActiveEffect[]>();
   for (const a of actions) {
     if (a.outcome !== null) ofAction.set(a.id, resolution(a.outcome, { abilityWorked: a.abilityWorked ?? true, blockedBy: a.blockedBy ?? undefined }));
   }
@@ -391,10 +394,18 @@ async function savedResults(tx: Db, gameId: string, phase: string, actions: Load
       `select player_id, effect::text as effect, ends_phase, source_player_id, source_character_id, step_action_id
        from status_effects where game_id = $1 and phase = $2 and (step_action_id is not null or effect in ('appears_dead', 'used'))`, [gameId, phase]);
     for (const e of effects) {
-      resultOf(e.step_action_id)?.effects.push({
+      const effect = {
         seatId: seatOf(e.player_id)!, effect: e.effect, sourceSeatId: seatOf(e.source_player_id), sourceCharacterId: e.source_character_id,
         endsPhase: e.ends_phase, ...sourceNeeds(e.source_character_id, e.effect),
-      });
+      };
+      // This mark came from the revived player's own reading, outside the result the Storyteller confirmed.
+      if (e.effect === 'grandchild' && e.step_action_id !== null) {
+        const linked = revivalEffects.get(e.step_action_id) ?? [];
+        linked.push(effect);
+        revivalEffects.set(e.step_action_id, linked);
+      } else {
+        resultOf(e.step_action_id)?.effects.push(effect);
+      }
     }
   }
   if (ofAction.size > 0) {
@@ -403,7 +414,7 @@ async function savedResults(tx: Db, gameId: string, phase: string, actions: Load
     for (const v of revivals) ofAction.get(v.step_action_id)?.revivals.push({ seatId: seatOf(v.player_id)! });
     for (const i of await stepInfoFor(tx, gameId, phase)) ofAction.get(i.stepActionId)?.infoFor.push({ seatId: i.seatId, draft: i.draft });
   }
-  return { ofAction, byHand: byHand.deaths.length || byHand.roleChanges.length ? byHand : null, alignmentAtDusk };
+  return { ofAction, byHand: byHand.deaths.length || byHand.roleChanges.length ? byHand : null, alignmentAtDusk, revivalEffects };
 }
 
 /** The columns of an info row that say what it shows. */
@@ -418,6 +429,12 @@ export const SHOWN_LISTS_SQL = `
   (select array_agg(s.id order by u.ord) from unnest(i.shown_player_ids) with ordinality as u(pid, ord)
      join seats s on s.game_id = i.game_id and s.player_id = u.pid) as seat_ids,
   i.shown_character_ids as character_ids`;
+
+/** A player's own answer, including starting information linked to their revival for undo. The info row is aliased as i. */
+export const OWN_NIGHT_INFO_SQL = `(i.step_action_id is null or exists (
+  select 1 from revivals r where r.game_id = i.game_id and r.phase = i.phase
+    and r.player_id = i.player_id and r.step_action_id = i.step_action_id
+))`;
 
 /** The answer an info row holds (`shownIn` in nightInfo.ts the other way round). */
 export function draftOf(r: ShownRow): InfoDraft {
@@ -442,7 +459,7 @@ async function stepInfoFor(tx: Db, gameId: string, phase: string): Promise<{ ste
      join seats s on s.game_id = i.game_id and s.player_id = i.player_id
      left join seats s1 on s1.game_id = i.game_id and s1.player_id = i.shown_player_1_id
      left join seats s2 on s2.game_id = i.game_id and s2.player_id = i.shown_player_2_id
-     where i.game_id = $1 and i.phase = $2 and i.step_action_id is not null
+     where i.game_id = $1 and i.phase = $2 and not ${OWN_NIGHT_INFO_SQL}
      order by i.sent_at`,
     [gameId, phase]);
   return rows.map(r => ({ stepActionId: r.step_action_id, seatId: r.seat_id, draft: draftOf(r) }));

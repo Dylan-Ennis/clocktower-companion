@@ -1,6 +1,7 @@
 import { createTestDb } from '@/server/testDb';
 import { suggestInfo, type RavenPreset } from '@/lib/rules/info';
 import { markDeath } from '@/server/day';
+import { loadActiveEffects } from '@/server/effects';
 import { dawn, openNight } from '@/server/night';
 import { loadInfoContext, sendInfo, sendTeamInfo, sentInfoFor, setRavenPreset, writeStepInfo } from '@/server/nightInfo';
 import { draftOf, SHOWN_LISTS_SQL } from '@/server/nightLoad';
@@ -9,7 +10,7 @@ import { openPrompt, submitPrompt } from '@/server/nightPhone';
 import { confirmKill, reopenPrompt, sendTrigger } from '@/server/nightSt';
 import { phoneView, revealNext } from '@/server/phone';
 import { resendRole } from '@/server/setup';
-import { confirmStep } from '@/server/steps';
+import { confirmStep, undoGenericStep } from '@/server/steps';
 import { resolution } from '@/lib/characters/abilities/resolution';
 import { moduleFor } from '@/lib/characters/abilities/registry';
 import { startedGame, type StartedGame } from '@/server/nightTestKit';
@@ -425,6 +426,101 @@ describe('Bad Moon Rising info', () => {
       await setPoisonOverride(db, g.gameId, id('grandmother'), true);
       await dawn(db, g.gameId);
       expect(await effectRows()).toEqual([]);
+    });
+  });
+
+  describe('the revived Grandmother', () => {
+    const cast = ['grandmother', 'professor', 'chambermaid', 'courtier', 'gossip', 'mastermind', 'shabaloth'];
+    const grandmotherRow = async () => (await nightView(db, g.gameId)).rows.find(
+      (r): r is NightRowCharacter => r.kind === 'character' && r.seatId === id('grandmother'));
+    const draft = () => ({ type: 'character' as const, playerSeatId: id('gossip'), characterId: 'gossip' });
+
+    beforeEach(async () => {
+      g = await startedGame(db, cast, { scriptId: BMR });
+      await openNight(db, g.gameId);
+      await sendInfo(db, g.gameId, id('grandmother'), {
+        draft: { type: 'character', playerSeatId: id('courtier'), characterId: 'courtier' },
+      });
+      await dawn(db, g.gameId);
+      for (const seat of g.seats) await revealNext(db, seat);
+      await markDeath(db, g.gameId, id('grandmother'));
+      await openNight(db, g.gameId);
+    });
+
+    async function confirm(who: string) {
+      const row = (await nightView(db, g.gameId)).rows.find(
+        (r): r is NightRowCharacter => r.kind === 'character' && r.seatId === id(who));
+      await confirmStep(db, g.gameId, { seatId: id(who), result: row!.step!.prefill });
+    }
+
+    async function revive() {
+      await choose('professor', 'grandmother');
+      await confirm('professor');
+    }
+
+    it('offers a private fresh reading after the Professor revives her and replaces the old grandchild', async () => {
+      await choose('shabaloth', 'courtier', 'mastermind');
+      await confirm('shabaloth');
+      await revive();
+      expect(await grandmotherRow()).toMatchObject({ step: null, info: { kind: 'grandmother', suggestion: { type: 'character' } } });
+
+      await sendInfo(db, g.gameId, id('grandmother'), { draft: draft() });
+      await confirm('professor');
+      expect(await revealNext(db, g.seatOf('grandmother'))).toBeNull();
+      await dawn(db, g.gameId);
+      expect(await revealNext(db, g.seatOf('grandmother'))).toEqual({ kind: 'info', text: 'Your grandchild is P5, the Gossip.' });
+      expect(await revealNext(db, g.seatOf('professor'))).toMatchObject({ kind: 'nothing' });
+      expect((await loadActiveEffects(db, g.gameId, 'D2')).filter(e => e.effect === 'grandchild').map(e => e.seatId))
+        .toEqual([id('gossip')]);
+    });
+
+    it('offers a dawn fallback and counts the renewed reading for the Chambermaid', async () => {
+      await revive();
+      expect((await chambermaidSays()).woke).toEqual(expect.arrayContaining([id('grandmother'), id('professor')]));
+      await dawn(db, g.gameId);
+      expect(await revealNext(db, g.seatOf('grandmother'))).toMatchObject({
+        kind: 'info', text: expect.stringMatching(/^Your grandchild is P\d+, the /),
+      });
+    });
+
+    it('removes the fresh reading and its mark when the Professor revival is undone', async () => {
+      await revive();
+      await sendInfo(db, g.gameId, id('grandmother'), { draft: draft() });
+      await undoGenericStep(db, g.gameId, id('professor'));
+
+      expect((await sentInfoFor(db, g.gameId, 'N2')).has(id('grandmother'))).toBe(false);
+      expect((await effectRows()).map(e => e.player_id)).toEqual([g.seatOf('courtier').playerId]);
+      expect((await errOf(sendInfo(db, g.gameId, id('grandmother'), { draft: draft() })))?.code).toBe('INVALID_STATE');
+      await dawn(db, g.gameId);
+      expect(await revealNext(db, g.seatOf('grandmother'))).toMatchObject({ kind: 'nothing' });
+    });
+
+    it('does not apply the new grandchild mark to a death before the revival', async () => {
+      await choose('shabaloth', 'courtier', 'mastermind');
+      await confirm('shabaloth');
+      await revive();
+      await sendInfo(db, g.gameId, id('grandmother'), {
+        draft: { type: 'character', playerSeatId: id('courtier'), characterId: 'courtier' },
+      });
+      expect(await grandmotherRow()).toMatchObject({ step: null });
+    });
+
+    it('applies the fresh grandchild mark before the Shabaloth attacks after a regurgitation', async () => {
+      await choose('shabaloth', 'grandmother', 'courtier');
+      await confirm('shabaloth');
+      await dawn(db, g.gameId);
+      await openNight(db, g.gameId);
+      await choose('shabaloth', 'gossip', 'mastermind');
+      const shabaloth = (await nightView(db, g.gameId)).rows.find(
+        (r): r is NightRowCharacter => r.kind === 'character' && r.seatId === id('shabaloth'));
+      await confirmStep(db, g.gameId, {
+        seatId: id('shabaloth'), result: shabaloth!.step!.revivalPreviews![id('grandmother')].result,
+      });
+
+      await sendInfo(db, g.gameId, id('grandmother'), { draft: draft() });
+      expect(await grandmotherRow()).toMatchObject({
+        step: { prefill: { deaths: [{ seatId: id('grandmother'), cause: 'ability' }] } },
+      });
     });
   });
 

@@ -20,6 +20,8 @@ export interface NightStep {
   action: ActionInput | null;
   /** What the Storyteller confirmed for this step, or null. */
   confirmed: Resolution | null;
+  /** Effects of the revived player's starting information, applied after revival and before any deaths in this step. */
+  revivalEffects?: ActiveEffect[];
 }
 
 /** A whole night, as the builder reads it. */
@@ -83,6 +85,7 @@ function walkNight(input: NightInput, beforeIndex: number): { state: NightState;
   const poisonClearedSeatIds = new Set(Object.keys(overrides).filter(seatId => overrides[seatId] === false));
   let seats = input.seats;
   const deaths: PlannedDeath[] = [];
+  const deathsBeforeRevival = new Map<string, number>();
   let effects: ActiveEffect[] = [];
   const automatic: { effect: ActiveEffect; index: number }[] = [];
 
@@ -110,12 +113,13 @@ function walkNight(input: NightInput, beforeIndex: number): { state: NightState;
     night, seats, effects: liveEffects(effects, seats), seed,
     ...(poisonClearedSeatIds.size ? { poisonClearedSeatIds } : {}),
     ...(lastNight ? { lastNight } : {}), ...(deaths.length ? { deaths: [...deaths] } : {}), ...(today ? { today } : {}),
+    ...(deathsBeforeRevival.size ? { deathsBeforeRevival } : {}),
   });
 
   add(input.carried);
   add(Object.keys(overrides).filter(seatId => overrides[seatId] === true).map(storytellerPoison));
 
-  for (const [index, { seatId, actingAs, action, confirmed }] of input.steps.slice(0, beforeIndex).entries()) {
+  for (const [index, { seatId, actingAs, action, confirmed, revivalEffects }] of input.steps.slice(0, beforeIndex).entries()) {
     const resolveAuto = moduleOrNull(actingAs)?.resolveAuto;
     if (action && resolveAuto) {
       const state = now();
@@ -126,8 +130,10 @@ function walkNight(input: NightInput, beforeIndex: number): { state: NightState;
     if (confirmed) {
       effects = effects.filter(e => !endsWithStep(e, seatId, actingAs));
       for (const r of confirmed.revivals) {
+        if (seats.some(s => s.seatId === r.seatId && !s.alive)) deathsBeforeRevival.set(r.seatId, deaths.length);
         ({ seats, effects } = reviveSeat({ seats, effects }, r.seatId));
       }
+      if (revivalEffects) add(revivalEffects);
       add(confirmed.effects.map(e => withSourceNeeds({ ...e, sourceCharacterId: sourceCharacterOf(e, actingAs) })));
       for (const d of realDeaths(confirmed.deaths, confirmed.effects)) {
         change(d.seatId, { alive: false });

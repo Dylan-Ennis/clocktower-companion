@@ -38,6 +38,8 @@ export interface InfoContext {
   masterSeatId?: string | null;
   /** The night number (1 for 'N1'): some info is given on the first night only. */
   night: number;
+  /** The receiver regained their starting information in a confirmed revival this night. */
+  startsKnowingAgain?: boolean;
   /** Game id and phase. Add the seat id and pass it to `seededPick` for a suggestion that never changes on reload. */
   seed: string;
   /**

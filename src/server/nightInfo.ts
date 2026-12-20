@@ -13,7 +13,7 @@ import { writeEffect } from '@/server/effects';
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
 import {
-  draftOf, loadNight, loadSnapshot, lockNightGame, nightNumber, requireNight, SHOWN_LISTS_SQL,
+  draftOf, loadNight, loadSnapshot, lockNightGame, nightNumber, OWN_NIGHT_INFO_SQL, requireNight, SHOWN_LISTS_SQL,
   type LoadedNight, type Rings, type ShownRow, type SnapshotSeat,
 } from '@/server/nightLoad';
 
@@ -25,6 +25,8 @@ export interface SentInfo {
   draft: InfoDraft;
   /** The ST counted it as true for a Spy or Recluse registration. */
   counted: boolean;
+  /** This answer is starting information from a specific confirmed revival. */
+  revivalActionId?: string;
 }
 
 export type SendInput = { draft: InfoDraft; countsAsTrue?: boolean };
@@ -37,6 +39,13 @@ const REGISTRATION_NOTE = 'Spy/Recluse registration';
  */
 export function answersOnTrigger(kind: InfoKind | null): boolean {
   return kind !== null && getCharacter(kind).wake === 'triggered';
+}
+
+/** The revival that restored this seat's starting information before its place in the checklist. */
+export function startingInfoRevival(night: LoadedNight, seatId: string): string | null {
+  const turn = night.steps.findIndex(s => s.seatId === seatId && moduleOrNull(s.actingAs)?.info?.repeatOnRevival);
+  if (turn < 0) return null;
+  return night.steps.slice(0, turn).findLast(s => s.confirmed?.revivals.some(r => r.seatId === seatId))?.action?.id ?? null;
 }
 
 /** Everything the info rules need for one receiver tonight, built from the live grimoire. */
@@ -118,6 +127,13 @@ export async function loadInfoGrimoire(tx: Db, gameId: string, phase: string, lo
     seed: `${gameId}:${phase}`,
     effects,
   };
+  const contextFor = (receiverSeatId: string): InfoContext => ({
+    ...shared,
+    receiverSeatId,
+    picks: picksOf.get(receiverSeatId) ?? [],
+    wokeTonightSeatIds: [],
+    startsKnowingAgain: tonight !== null && startingInfoRevival(tonight, receiverSeatId) !== null,
+  });
   const exorcised = seatsWith('exorcised');
   /**
    * Who woke before this receiver's step: a real prompt (answered or not) or info of their own
@@ -132,17 +148,14 @@ export async function loadInfoGrimoire(tx: Db, gameId: string, phase: string, lo
       if (triggeredSeats.has(s.seatId)) return [{ seatId: s.seatId, woke: true }];
       // Info told at Start belongs to who they really are (the Lunatic acts as a Demon).
       const kind = infoKindFor(s.actingAs) ?? startInfoKindFor(tonight.seats.find(x => x.seatId === s.seatId)?.characterId ?? s.actingAs);
-      // Their own info counts only when there is some tonight (the Grandmother gets none after the first night).
       const ownInfo = !!kind && !answersOnTrigger(kind)
-        && suggestInfo(kind, { ...shared, receiverSeatId: s.seatId, picks: picksOf.get(s.seatId) ?? [], wokeTonightSeatIds: [] }) !== null;
+        && suggestInfo(kind, contextFor(s.seatId)) !== null;
       const awake = !!moduleOrNull(s.actingAs)?.actsWhenDead || buildNightState(tonight, i).seats.some(x => x.seatId === s.seatId && x.alive);
       return [{ seatId: s.seatId, woke: (realPromptSeats.has(s.seatId) || ownInfo) && awake }];
     }), exorcised);
   };
   return receiverSeatId => ({
-    ...shared,
-    receiverSeatId,
-    picks: seats.some(s => s.seatId === receiverSeatId) ? (picksOf.get(receiverSeatId) ?? []) : [],
+    ...contextFor(receiverSeatId),
     wokeTonightSeatIds: wokeBefore(receiverSeatId),
   });
 }
@@ -289,16 +302,17 @@ export async function tellChoicesAtDawn(tx: Db, gameId: string, phase: string, n
  */
 async function writeAnswer(
   tx: Db,
-  a: { gameId: string; phase: string; snapshot: SnapshotSeat[]; seat: SnapshotSeat; kind: InfoKind; draft: InfoDraft; countsAsTrue: boolean; ctx: InfoContext },
+  a: { gameId: string; phase: string; snapshot: SnapshotSeat[]; seat: SnapshotSeat; kind: InfoKind; draft: InfoDraft; countsAsTrue: boolean;
+    ctx: InfoContext; revivalActionId: string | null },
 ): Promise<boolean> {
-  const { gameId, phase, snapshot, seat, kind, draft, ctx } = a;
+  const { gameId, phase, snapshot, seat, kind, draft, ctx, revivalActionId } = a;
   const check = checkInfo(kind, draft, ctx);
   const counted = a.countsAsTrue && check.involvesRegistration;
   // One answer per player: a Librarian switched from "no Outsiders" to a pair keeps only the pair.
   // (Minion and Demon info are separate messages and stay.)
   await tx.query(
-    `delete from info_given where game_id = $1 and phase = $2 and player_id = $3 and released_at is null
-       and step_action_id is null and info_type in (${OWN_TYPES})`,
+    `delete from info_given i where i.game_id = $1 and i.phase = $2 and i.player_id = $3 and i.released_at is null
+       and ${OWN_NIGHT_INFO_SQL} and i.info_type in (${OWN_TYPES})`,
     [gameId, phase, seat.playerId]);
   await writeInfo(tx, {
     gameId, phase, playerId: seat.playerId, infoType: draft.type,
@@ -307,36 +321,40 @@ async function writeAnswer(
     note: counted ? REGISTRATION_NOTE : null,
     ...shownIn(draft, snapshot),
     release: false,
+    stepActionId: revivalActionId ?? undefined,
   });
-  await syncInfoEffects(tx, { gameId, phase, snapshot, seat, kind, draft, ctx });
+  await syncInfoEffects(tx, a);
   return counted;
 }
 
 /**
  * Saves the effects an answer brings with it (the Grandmother's grandchild), in place of the
- * earlier send's. They are tied to the answer by who gave them: the same player and character in
- * the same phase, written by no step.
+ * earlier send's. A revived player's reading and its effects are linked to the revival for undo.
  */
 async function syncInfoEffects(
-  tx: Db, a: { gameId: string; phase: string; snapshot: SnapshotSeat[]; seat: SnapshotSeat; kind: InfoKind; draft: InfoDraft; ctx: InfoContext },
+  tx: Db, a: { gameId: string; phase: string; snapshot: SnapshotSeat[]; seat: SnapshotSeat; kind: InfoKind; draft: InfoDraft;
+    ctx: InfoContext; revivalActionId: string | null },
 ): Promise<void> {
   if (!infoHasEffects(a.kind)) return;
-  await removeInfoEffects(tx, a.gameId, a.phase, a.seat.playerId, a.kind);
+  await removeInfoEffects(tx, a.gameId, a.phase, a.seat.playerId, a.kind, a.revivalActionId);
   for (const e of infoSentEffects(a.kind, a.draft, a.ctx)) {
     const target = a.snapshot.find(s => s.seatId === e.seatId);
     if (!target) continue;
     await writeEffect(tx, {
       gameId: a.gameId, phase: a.phase, playerId: target.playerId, effect: e.effect, endsPhase: e.endsPhase ?? null,
-      sourcePlayerId: a.seat.playerId, sourceCharacterId: e.sourceCharacterId, stepActionId: null,
+      sourcePlayerId: a.seat.playerId, sourceCharacterId: e.sourceCharacterId, stepActionId: a.revivalActionId,
     });
   }
 }
 
 /** Removes the effects the player's info for this night brought with it. */
-async function removeInfoEffects(tx: Db, gameId: string, phase: string, playerId: string, kind: InfoKind): Promise<void> {
+async function removeInfoEffects(
+  tx: Db, gameId: string, phase: string, playerId: string, kind: InfoKind, revivalActionId: string | null,
+): Promise<void> {
   await tx.query(
-    `delete from status_effects where game_id = $1 and phase = $2 and source_player_id = $3 and source_character_id = $4 and step_action_id is null`,
-    [gameId, phase, playerId, kind]);
+    `delete from status_effects where game_id = $1 and phase = $2 and source_player_id = $3 and source_character_id = $4
+       and step_action_id is not distinct from $5`,
+    [gameId, phase, playerId, kind, revivalActionId]);
 }
 
 /**
@@ -345,22 +363,23 @@ async function removeInfoEffects(tx: Db, gameId: string, phase: string, playerId
  * so gets "Nothing new", and so does anyone killed tonight who stays dead.
  */
 export async function autoSendInfoAtDawn(tx: Db, gameId: string, phase: string, snapshot: SnapshotSeat[], night: LoadedNight): Promise<void> {
-  const { rows: answered } = await tx.query<{ player_id: string }>(
-    `select distinct player_id from info_given where game_id = $1 and phase = $2 and step_action_id is null
-       and info_type in (${OWN_TYPES})`,
+  const { rows: answered } = await tx.query<{ player_id: string; step_action_id: string | null }>(
+    `select distinct i.player_id, i.step_action_id from info_given i where i.game_id = $1 and i.phase = $2
+       and ${OWN_NIGHT_INFO_SQL} and i.info_type in (${OWN_TYPES})`,
     [gameId, phase]);
-  const done = new Set(answered.map(r => r.player_id));
-  for (const playerId of await diedWithoutComingBack(tx, gameId, phase)) done.add(playerId);
+  const done = await diedWithoutComingBack(tx, gameId, phase);
   const contextFor = await loadInfoGrimoire(tx, gameId, phase, night);
   for (const step of night.checklist) {
     if (step.kind !== 'character') continue;
     const kind = infoKindFor(step.actingAs);
     const seat = snapshot.find(s => s.seatId === step.seatId);
     if (!kind || answersOnTrigger(kind) || !seat || done.has(seat.playerId) || !hasInfoTurn(night, seat)) continue;
+    const revivalActionId = startingInfoRevival(night, seat.seatId);
+    if (answered.some(r => r.player_id === seat.playerId && r.step_action_id === revivalActionId)) continue;
     const ctx = contextFor(seat.seatId);
     const draft = suggestInfo(kind, ctx);
     if (!draft) continue;
-    await writeAnswer(tx, { gameId, phase, snapshot, seat, kind, draft, countsAsTrue: false, ctx });
+    await writeAnswer(tx, { gameId, phase, snapshot, seat, kind, draft, countsAsTrue: false, ctx, revivalActionId });
     done.add(seat.playerId);
     await logEvent(tx, { gameId, phase, actor: 'system', type: 'info_sent', payload: { seatId: seat.seatId, draft, auto: true } });
   }
@@ -369,11 +388,15 @@ export async function autoSendInfoAtDawn(tx: Db, gameId: string, phase: string, 
 /** Discard an answer and its effects when the player no longer gets to use their ability tonight. */
 export async function dropOwnNightInfo(tx: Db, gameId: string, phase: string, seat: SnapshotSeat, reason: string): Promise<void> {
   const kind = infoKindFor(seat.actingAs);
-  const { rows } = await tx.query(
+  const { rows } = await tx.query<{ step_action_id: string | null }>(
     `delete from info_given where game_id = $1 and phase = $2 and player_id = $3 and released_at is null
-       and info_type in (${OWN_TYPES}) returning id`,
+       and info_type in (${OWN_TYPES}) returning step_action_id`,
     [gameId, phase, seat.playerId]);
-  if (kind) await removeInfoEffects(tx, gameId, phase, seat.playerId, kind);
+  if (kind) {
+    for (const stepId of new Set([null, ...rows.map(r => r.step_action_id)])) {
+      await removeInfoEffects(tx, gameId, phase, seat.playerId, kind, stepId);
+    }
+  }
   if (rows.length) await logEvent(tx, { gameId, phase, actor: 'system', type: 'info_dropped', payload: { seatId: seat.seatId, reason } });
 }
 
@@ -424,7 +447,10 @@ export async function sendInfo(db: Db, gameId: string, seatId: string, input: Se
     const ctx = (await loadInfoGrimoire(tx, gameId, phase, night))(seatId);
     const draft = input.draft;
     if (!draft || typeof draft !== 'object' || !validDraft(kind, draft, ctx)) throw new AppError('BAD_REQUEST', 'That info does not fit this character');
-    const counted = await writeAnswer(tx, { gameId, phase, snapshot, seat, kind, draft, countsAsTrue: !!input.countsAsTrue, ctx });
+    const revivalActionId = startingInfoRevival(night, seatId);
+    const counted = await writeAnswer(tx, {
+      gameId, phase, snapshot, seat, kind, draft, countsAsTrue: !!input.countsAsTrue, ctx, revivalActionId,
+    });
     await logEvent(tx, { gameId, phase, actor: 'st', type: 'info_sent', payload: { seatId, draft, countsAsTrue: counted } });
     return { ring: [game.st_channel_key] };
   });
@@ -529,8 +555,10 @@ export async function sendTeamInfo(db: Db, gameId: string, step: 'minion_info' |
  * An answer the ST counted as true for a Spy or Recluse is left alone.
  */
 export async function recheckInfoAtDawn(tx: Db, gameId: string, phase: string): Promise<void> {
-  const { rows } = await tx.query<ShownRow & { id: string; seat_id: string; acting: string | null; truth: string }>(
-    `select i.id, i.info_type, s.id as seat_id, np.acting_character_id as acting, s1.id as p1, s2.id as p2,
+  const { rows } = await tx.query<ShownRow & {
+    id: string; seat_id: string; acting: string | null; truth: string; step_action_id: string | null;
+  }>(
+    `select i.id, i.info_type, i.step_action_id, s.id as seat_id, np.acting_character_id as acting, s1.id as p1, s2.id as p2,
             i.shown_character_id, i.shown_number, i.info_is_true::text as truth, ${SHOWN_LISTS_SQL}
      from info_given i
      join seats s on s.game_id = i.game_id and s.player_id = i.player_id
@@ -538,7 +566,7 @@ export async function recheckInfoAtDawn(tx: Db, gameId: string, phase: string): 
      left join seats s1 on s1.game_id = i.game_id and s1.player_id = i.shown_player_1_id
      left join seats s2 on s2.game_id = i.game_id and s2.player_id = i.shown_player_2_id
      where i.game_id = $1 and i.phase = $2 and i.released_at is null and i.registered_as_note is null
-       and i.step_action_id is null
+       and ${OWN_NIGHT_INFO_SQL}
        and i.info_type in ('two_players_one_character', 'number', 'character', 'characters')`,
     [gameId, phase]);
   const contextFor = rows.length ? await loadInfoGrimoire(tx, gameId, phase) : null;
@@ -551,7 +579,7 @@ export async function recheckInfoAtDawn(tx: Db, gameId: string, phase: string): 
     if (infoHasEffects(kind)) {
       const snapshot = await loadSnapshot(tx, gameId, phase);
       const seat = snapshot.find(x => x.seatId === r.seat_id);
-      if (seat) await syncInfoEffects(tx, { gameId, phase, snapshot, seat, kind, draft, ctx });
+      if (seat) await syncInfoEffects(tx, { gameId, phase, snapshot, seat, kind, draft, ctx, revivalActionId: r.step_action_id });
     }
     const check = checkInfo(kind, draft, ctx);
     // A Spy or Recluse in the answer is the ST's call ("counts as true"); don't overrule it here.
@@ -567,22 +595,26 @@ const HIDDEN_TYPES = `('role', 'role_reminder', 'nothing')`;
 export async function sentInfoFor(db: Db, gameId: string, phase: string): Promise<Map<string, SentInfo[]>> {
   const { rows } = await db.query<ShownRow & {
     seat_id: string; info_text: string; info_is_true: 'true' | 'false' | 'n_a'; released: boolean; counted: boolean;
+    step_action_id: string | null;
   }>(
-    `select s.id as seat_id, i.info_type, i.info_text, i.info_is_true, i.released_at is not null as released,
+    `select s.id as seat_id, i.info_type, i.info_text, i.info_is_true, i.step_action_id, i.released_at is not null as released,
             i.registered_as_note is not null as counted, s1.id as p1, s2.id as p2, i.shown_character_id, i.shown_number,
             ${SHOWN_LISTS_SQL}
      from info_given i
      join seats s on s.game_id = i.game_id and s.player_id = i.player_id
      left join seats s1 on s1.game_id = i.game_id and s1.player_id = i.shown_player_1_id
      left join seats s2 on s2.game_id = i.game_id and s2.player_id = i.shown_player_2_id
-     where i.game_id = $1 and i.phase = $2 and i.info_type not in ${HIDDEN_TYPES} and i.step_action_id is null
+     where i.game_id = $1 and i.phase = $2 and i.info_type not in ${HIDDEN_TYPES} and ${OWN_NIGHT_INFO_SQL}
      order by i.sent_at`,
     [gameId, phase],
   );
   const out = new Map<string, SentInfo[]>();
   for (const r of rows) {
     const list = out.get(r.seat_id) ?? [];
-    list.push({ infoType: r.info_type, text: r.info_text, truth: r.info_is_true, released: r.released, draft: draftOf(r), counted: r.counted });
+    list.push({
+      infoType: r.info_type, text: r.info_text, truth: r.info_is_true, released: r.released, draft: draftOf(r), counted: r.counted,
+      ...(r.step_action_id ? { revivalActionId: r.step_action_id } : {}),
+    });
     out.set(r.seat_id, list);
   }
   return out;

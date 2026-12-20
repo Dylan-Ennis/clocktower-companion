@@ -70,7 +70,7 @@ describe('the Grandmother', () => {
     const draft: InfoDraft = { type: 'character', characterId: 'sailor', playerSeatId: 's3' };
     const onSent = moduleFor('grandmother').info!.onSent!;
     expect(onSent(draft, ctx(1))).toEqual([{
-      seatId: 's3', effect: 'grandchild', sourceSeatId: 's1', sourceCharacterId: 'grandmother', needsLiveSource: false, endsPhase: null,
+      seatId: 's3', effect: 'grandchild', sourceSeatId: 's1', sourceCharacterId: 'grandmother', needsLiveSource: true, endsPhase: null,
     }]);
     expect(onSent(draft, ctx(1, { effects: [drunkOn('s1')] }))).toEqual([]);
     expect(onSent(draft, ctx(1, { effects: [{ ...drunkOn('s1'), effect: 'poisoned' }] }))).toEqual([]);

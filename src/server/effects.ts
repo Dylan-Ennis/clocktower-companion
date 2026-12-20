@@ -80,11 +80,13 @@ export function stepOrder(phase: string, actingCharacterId: string | null): numb
 async function activeRows(tx: Db, gameId: string, phase: string, revivedBy: number): Promise<{ phase: string; effect: ActiveEffect }[]> {
   const { rows } = await tx.query<{
     phase: string; effect: EffectKind; ends_phase: string | null; seat_id: string; source_seat_id: string | null; source_character_id: string | null;
-    acting: string | null; revivals: { phase: string; seat_id: string; acting: string | null }[];
+    acting: string | null; step_action_id: string | null;
+    revivals: { phase: string; seat_id: string; acting: string | null; step_action_id: string | null }[];
   }>(
     `select e.phase, e.effect::text as effect, e.ends_phase, s.id as seat_id, src.id as source_seat_id,
-            coalesce(e.source_character_id, np.character_id) as source_character_id, a.character_id_used as acting,
-            (select coalesce(json_agg(json_build_object('phase', r.phase, 'seat_id', rs.id, 'acting', ra.character_id_used)), '[]'::json)
+            coalesce(e.source_character_id, np.character_id) as source_character_id, a.character_id_used as acting, e.step_action_id,
+            (select coalesce(json_agg(json_build_object('phase', r.phase, 'seat_id', rs.id, 'acting', ra.character_id_used,
+                                                       'step_action_id', r.step_action_id)), '[]'::json)
              from revivals r join seats rs on rs.game_id = r.game_id and rs.player_id = r.player_id
              left join night_actions ra on ra.id = r.step_action_id
              where r.game_id = e.game_id and r.player_id in (e.player_id, e.source_player_id)) as revivals
@@ -96,8 +98,12 @@ async function activeRows(tx: Db, gameId: string, phase: string, revivedBy: numb
      where e.game_id = $1
      order by substring(e.phase from 2)::int, e.phase like 'D%', e.id`,
     [gameId]);
-  const madeBefore = (made: { phase: string; acting: string | null }, revival: { phase: string; acting: string | null }) =>
-    (phaseRank(made.phase) - phaseRank(revival.phase) || stepOrder(made.phase, made.acting) - stepOrder(revival.phase, revival.acting)) <= 0;
+  type Position = { phase: string; acting: string | null; step_action_id: string | null };
+  const madeBefore = (made: Position, revival: Position) => {
+    // A confirmed step revives its targets before it creates any new effects.
+    if (made.step_action_id !== null && made.step_action_id === revival.step_action_id) return false;
+    return (phaseRank(made.phase) - phaseRank(revival.phase) || stepOrder(made.phase, made.acting) - stepOrder(revival.phase, revival.acting)) <= 0;
+  };
   return rows
     .filter(r => effectActiveIn({ phase: r.phase, effect: r.effect, endsPhase: r.ends_phase }, phase))
     .map(r => ({

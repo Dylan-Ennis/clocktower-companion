@@ -37,6 +37,8 @@ export interface NightState {
   lastNight?: { seatId: string; actingAs: string; targetSeatIds: string[] }[];
   /** The real deaths of this night so far, in the order of its steps (whose the Demon's were: the Grandmother). */
   deaths?: PlannedDeath[];
+  /** For each revived seat, how many of tonight's deaths preceded its latest revival. */
+  deathsBeforeRevival?: ReadonlyMap<string, number>;
   /** The day before this night. */
   today?: DayEvents;
   /**
@@ -162,6 +164,8 @@ export interface InfoHooks {
   atStart?: true;
   /** Given on the first night only: later nights have nothing to suggest, send or show. */
   firstNightOnly?: true;
+  /** Give this starting information again when the player returns to life. */
+  repeatOnRevival?: true;
   suggest(ctx: InfoContext): InfoDraft | null;
   check(draft: InfoDraft, ctx: InfoContext): { truth: 'true' | 'false' | 'n_a'; involvesRegistration: boolean };
   valid(draft: InfoDraft, ctx: InfoContext): boolean;
