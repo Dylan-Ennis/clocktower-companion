@@ -46,14 +46,12 @@ function SeatRow({ seat, choices, saving, onMove, onRelease, onRemove }: {
         </Select>
       </div>
       <span className="min-w-20 flex-1 truncate text-lg">{seat.displayName}</span>
-      {seat.released ? (
-        <span className="ml-auto text-sm text-ember">released</span>
-      ) : (
-        <div className="ml-auto flex shrink-0 items-center">
+      <div className="ml-auto flex shrink-0 items-center">
+        {seat.released ? <span className="px-2 text-sm text-ember">Ready to claim</span> : (
           <button disabled={saving} onClick={() => onRelease(seat)} className="min-h-12 rounded-lg px-2 text-sm text-mist hover:text-parchment disabled:opacity-50">Release</button>
-          <button disabled={saving} onClick={() => onRemove(seat)} className="min-h-12 rounded-lg px-2 text-sm text-mist hover:text-blood-bright disabled:opacity-50">Remove</button>
-        </div>
-      )}
+        )}
+        <button disabled={saving} onClick={() => onRemove(seat)} className="min-h-12 rounded-lg px-2 text-sm text-mist hover:text-blood-bright disabled:opacity-50">Remove</button>
+      </div>
     </li>
   );
 }
@@ -65,7 +63,7 @@ export function SeatOrder({ seats, playerCount, onMove, onReorder, onRelease, on
   onMove: (seatId: string, seatNumber: number) => Promise<void>;
   onReorder: (seatIds: string[]) => Promise<void>;
   onRelease: (seat: StSeat) => void;
-  /** Takes a mistaken join out of the lobby altogether. */
+  /** Takes a player out of the lobby. */
   onRemove: (seat: StSeat) => void;
 }) {
   const [saving, setSaving] = useState(false);

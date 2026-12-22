@@ -35,7 +35,8 @@ export function NightPanel({ view, act }: { view: StView; act: Act }) {
   const confirm = useConfirm();
   const night = view.night as NightView;
   const gameId = view.game.id;
-  const nameOf = (seatId: string | null) => view.seats.find(s => s.id === seatId)?.displayName ?? '—';
+  const nameOf = (seatId: string | null) => view.seats.find(s => s.id === seatId)?.displayName
+    ?? view.departedSeats?.find(s => s.id === seatId)?.displayName ?? '—';
   const charName = (id: string) => view.characters.find(c => c.id === id)?.name ?? id;
   const post = (path: string, body?: unknown) => api(`/api/games/${gameId}/st/${path}`, { method: 'POST', body });
 

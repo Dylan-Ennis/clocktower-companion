@@ -11,7 +11,7 @@ import { appearsDeadSql, writeEffect } from '@/server/effects';
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
 import { autoSendInfoAtDawn, dropInfoForTheDeadAtDawn, recheckInfoAtDawn, tellChoicesAtDawn } from '@/server/nightInfo';
-import { loadNight, loadSnapshot, loadWakeFacts, lockNightGame, nightNumber, requireNight, type NightGame, type Rings } from '@/server/nightLoad';
+import { duskWasSent, loadNight, loadSnapshot, loadWakeFacts, lockNightGame, nightNumber, requireNight, type NightGame, type Rings } from '@/server/nightLoad';
 import { HIDDEN_PROMPT, loadPromptHistory, writePrompt } from '@/server/nightPhone';
 import { genericStep, hasOutOfDateStep } from '@/server/steps';
 
@@ -42,8 +42,7 @@ export async function openNight(db: Db, gameId: string): Promise<Rings> {
 
     let phase: string;
     if (game.current_phase === 'N1') {
-      const { rows } = await tx.query(`select 1 from night_prompts where game_id = $1 and phase = 'N1' limit 1`, [gameId]);
-      if (rows.length) throw new AppError('INVALID_STATE', 'The night has already begun');
+      if (await duskWasSent(tx, gameId, 'N1')) throw new AppError('INVALID_STATE', 'The night has already begun');
       phase = 'N1';
     } else if (game.current_phase.startsWith('D')) {
       const extraDay = await extraDayOn(tx, gameId, game.current_phase, game.script_id);
@@ -134,8 +133,14 @@ export async function dawn(db: Db, gameId: string): Promise<Rings> {
     const game = await lockNightGame(tx, gameId);
     const phase = requireNight(game);
     const snapshot = await loadSnapshot(tx, gameId, phase);
-    if (snapshot.length === 0) throw new AppError('INVALID_STATE', 'Send the night prompts (Dusk) first');
-    const { rows: held } = await tx.query(`select 1 from night_prompts np where np.game_id = $1 and np.phase = $2 and ${HIDDEN_PROMPT} limit 1`, [gameId, phase]);
+    if (snapshot.length === 0 && !await duskWasSent(tx, gameId, phase)) {
+      throw new AppError('INVALID_STATE', 'Send the night prompts (Dusk) first');
+    }
+    const { rows: held } = await tx.query(
+      `select 1 from night_prompts np join seats s on s.id = np.seat_id
+       where np.game_id = $1 and np.phase = $2 and np.closed_at is null and s.traveller_departed_at is null and ${HIDDEN_PROMPT} limit 1`,
+      [gameId, phase],
+    );
     if (held.length) throw new AppError('INVALID_STATE', 'The Demon’s prompt is still hidden. Release it first.');
     const night = await loadNight(tx, gameId, phase, snapshot);
     if (hasOutOfDateStep(night)) throw new AppError('INVALID_STATE', 'Check the steps marked out of date');

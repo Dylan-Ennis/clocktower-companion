@@ -63,7 +63,7 @@ export interface DayView {
 
 /** `alive` is the truth, for the rules of the game. What players see and may do goes by `publiclyAlive`. */
 export interface DaySeatRow extends DaySeat {
-  /** Retained for vote history after this Traveller leaves the circle. */
+  /** The seat stays in vote history after the player leaves the circle. */
   departedAt: Date | string | null;
   /** Alive as far as the table knows: false too for a player who only looks dead (the Zombuul). */
   publiclyAlive: boolean;
@@ -124,13 +124,17 @@ export interface NomRow {
   on_the_block: boolean; executed: boolean;
   /** A phone vote (online games): when it started and closed, and who votes in order (seat ids). */
   voting_started_at: Date | string | null; voting_closed_at: Date | string | null; voting_order: string[] | null;
+  voting_departures: Record<string, string>;
+  nominee_departed: boolean;
 }
 
 export async function nominationsOn(tx: Db, gameId: string, phase: string): Promise<NomRow[]> {
   const { rows } = await tx.query<NomRow>(
-    `select id, nominator_id, nominee_id, vote_count, alive_count, threshold_needed, on_the_block, executed,
-            voting_started_at, voting_closed_at, voting_order
-     from nominations where game_id = $1 and phase = $2 order by created_at, id`,
+    `select n.id, n.nominator_id, n.nominee_id, n.vote_count, n.alive_count, n.threshold_needed, n.on_the_block, n.executed,
+            n.voting_started_at, n.voting_closed_at, n.voting_order, n.voting_departures,
+            s.traveller_departed_at is not null as nominee_departed
+     from nominations n join seats s on s.game_id = n.game_id and s.player_id = n.nominee_id
+     where n.game_id = $1 and n.phase = $2 order by n.created_at, n.id`,
     [gameId, phase]);
   return rows;
 }
@@ -140,7 +144,7 @@ export async function recomputeBlock(tx: Db, gameId: string, phase: string): Pro
   // After the day's execution the block is history: later nominations don't move it.
   if (await executionDoneOn(tx, gameId, phase)) return;
   const noms = await nominationsOn(tx, gameId, phase);
-  const winner = onTheBlock(noms.map(n => ({ id: n.id, voteCount: n.vote_count, threshold: n.threshold_needed })));
+  const winner = onTheBlock(noms.filter(n => !n.nominee_departed).map(n => ({ id: n.id, voteCount: n.vote_count, threshold: n.threshold_needed })));
   await tx.query('update nominations set on_the_block = (id = $3) where game_id = $1 and phase = $2', [gameId, phase, winner ?? '00000000-0000-0000-0000-000000000000']);
 }
 
@@ -197,7 +201,7 @@ async function loadDayAbilities(tx: Db, gameId: string): Promise<DayAbilityRow[]
 
 /** A Moonchild can make one choice after each death and correct it on the day it was recorded. */
 function moonchildCanPick(seat: DaySeatRow, phase: string, abilities: DayAbilityRow[]): boolean {
-  if (seat.alive || !seat.diedInPhase || !moduleFor(seat.characterId).picksWhenDead) return false;
+  if (seat.departedAt || seat.alive || !seat.diedInPhase || !moduleFor(seat.characterId).picksWhenDead) return false;
   const died = phaseRank(seat.diedInPhase);
   return !abilities.some(a => a.player_id === seat.playerId && a.character_id === seat.characterId
     && a.result === 'moonchild_pick' && a.phase !== phase && phaseRank(a.phase) >= died);

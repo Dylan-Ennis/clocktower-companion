@@ -15,7 +15,7 @@ export async function POST(req: Request, ctx: Context) {
       const o = obj(value);
       return {
         playerName: str(o, 'playerName', 24),
-        roleName: str(o, 'roleName', 80),
+        roleName: optStr(o, 'roleName', 80),
         ability: optStr(o, 'ability', 500),
         alignment: oneOf(o, 'alignment', ['good', 'evil'] as const),
       };

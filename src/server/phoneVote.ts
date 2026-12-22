@@ -30,7 +30,10 @@ async function clockOf(tx: Db, n: NomRow, seats: DaySeatRow[], now: Date): Promi
     'select voter_id, voted_yes, voted_at from votes where nomination_id = $1 and voted_at is not null', [n.id]);
   const seatOfPlayer = new Map(seats.map(s => [s.playerId, s.seatId]));
   const taps = rows.map(r => ({ seatId: seatOfPlayer.get(r.voter_id)!, yes: r.voted_yes, at: ms(r.voted_at) }));
-  const departed = new Map(seats.flatMap(s => s.departedAt ? [[s.seatId, ms(s.departedAt)] as const] : []));
+  const departed = new Map(Object.entries(n.voting_departures).map(([seatId, at]) => [seatId, ms(at)]));
+  for (const seat of seats) {
+    if (seat.departedAt && !departed.has(seat.seatId)) departed.set(seat.seatId, ms(seat.departedAt));
+  }
   return voteClock(n.voting_order ?? [], ms(n.voting_started_at!), taps, now.getTime(), departed);
 }
 
@@ -61,6 +64,7 @@ export async function startVote(db: Db, gameId: string, nominationId: string, cl
     const n = await nominationToday(tx, gameId, phase, nominationId);
     if (n.voting_started_at) throw new AppError('INVALID_STATE', 'This vote has already happened');
     if (n.executed) throw new AppError('INVALID_STATE', 'This nomination has already been executed');
+    if (n.nominee_departed) throw new AppError('INVALID_STATE', 'The nominated player has left the game');
     if (openVote(await nominationsOn(tx, gameId, phase))) throw new AppError('INVALID_STATE', 'Another vote is still going');
     const nominee = seats.find(s => s.playerId === n.nominee_id)!;
     const order = voteOrder(seats.map(s => ({

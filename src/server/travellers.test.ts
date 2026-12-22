@@ -64,7 +64,7 @@ it('includes an active Traveller in regular votes and removes them without erasi
     aliveCount: 5, nominations: [{ id: nominationId, nominatorSeatId: added.seatId, voteCount: 2 }],
   });
   expect(await stView(db, game.gameId)).toMatchObject({
-    game: { travellerCount: 0 }, departedTravellers: [{ id: added.seatId, displayName: guest.playerName }],
+    game: { travellerCount: 0 }, departedSeats: [{ id: added.seatId, displayName: guest.playerName }],
   });
 });
 

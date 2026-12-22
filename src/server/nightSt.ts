@@ -12,7 +12,7 @@ import { appearsDeadSql } from '@/server/effects';
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
 import {
-  loadFacts, loadNight, loadSnapshot, lockNightGame, nightNumber, requireNight, usesKillBox, type LoadedAction, type Rings, type SnapshotSeat,
+  duskWasSent, loadFacts, loadNight, loadSnapshot, lockNightGame, nightNumber, requireNight, usesKillBox, type LoadedAction, type Rings, type SnapshotSeat,
 } from '@/server/nightLoad';
 import { releaseWaiting, syncRevivedPrompts, writePrompt } from '@/server/nightPhone';
 import { answersOnTrigger, hasInfoTurn, loadInfoGrimoire, sentInfoFor, startingInfoRevival, untoldChoices, type SentInfo } from '@/server/nightInfo';
@@ -109,9 +109,10 @@ interface PromptState {
 
 async function promptStates(db: Db, gameId: string, phase: string): Promise<PromptState[]> {
   const { rows } = await db.query<PromptState>(
-    `select seat_id, kind, record_as, submitted_at::text as submitted_at, closed_at::text as closed_at, preset,
-            waits_for_seat_id, released_at::text as released_at
-     from night_prompts where game_id = $1 and phase = $2`,
+    `select np.seat_id, np.kind, np.record_as, np.submitted_at::text as submitted_at, np.closed_at::text as closed_at, np.preset,
+            np.waits_for_seat_id, np.released_at::text as released_at
+     from night_prompts np join seats s on s.id = np.seat_id
+     where np.game_id = $1 and np.phase = $2 and s.traveller_departed_at is null`,
     [gameId, phase],
   );
   return rows;
@@ -144,7 +145,7 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
     return { phase, isNight: false, promptsOpen: false, canDusk: extraDay?.endsOnPhase !== phase, canDawn: false, progress: empty, held: [], rows: [] };
   }
   const snapshot = await loadSnapshot(db, gameId, phase);
-  if (snapshot.length === 0) {
+  if (snapshot.length === 0 && !await duskWasSent(db, gameId, phase)) {
     return { phase, isNight: true, promptsOpen: false, canDusk: true, canDawn: false, progress: empty, held: [], rows: [] };
   }
 
@@ -274,7 +275,7 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
   }));
 
   const duskPrompts = snapshot.map(s => prompts.find(p => p.seat_id === s.seatId && p.kind === 'dusk'));
-  const held = prompts.flatMap(p => (p.waits_for_seat_id && !p.released_at ? [{ seatId: p.seat_id, waitsForSeatId: p.waits_for_seat_id }] : []));
+  const held = prompts.flatMap(p => (p.waits_for_seat_id && !p.released_at && !p.closed_at ? [{ seatId: p.seat_id, waitsForSeatId: p.waits_for_seat_id }] : []));
   return {
     phase,
     isNight: true,

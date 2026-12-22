@@ -184,7 +184,8 @@ export async function syncRevivedPrompts(tx: Db, gameId: string, phase: string):
  * the rest at dawn). Returns the doorbell channels of the phones that have something new.
  */
 export async function releaseWaiting(
-  tx: Db, gameId: string, phase: string, waitsFor: SnapshotSeat, snapshot: SnapshotSeat[], actor: EventActor, release = true,
+  tx: Db, gameId: string, phase: string, waitsFor: Pick<SnapshotSeat, 'seatId' | 'playerId' | 'characterId'>,
+  snapshot: SnapshotSeat[], actor: EventActor, release = true,
 ): Promise<string[]> {
   const { rows } = await tx.query<{ id: string; seat_id: string; header: string | null; released: boolean; channel_key: string }>(
     `select np.id, np.seat_id, np.header, np.released_at is not null as released, s.channel_key

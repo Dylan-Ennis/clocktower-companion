@@ -42,7 +42,7 @@ export async function DELETE(req: NextRequest, ctx: { params: Promise<{ gameId: 
     await requireStoryteller(db, req, gameId);
     const seatId = req.nextUrl.searchParams.get('seatId');
     if (!seatId) throw new AppError('BAD_REQUEST', 'seatId is required');
-    if (req.nextUrl.searchParams.get('remove') === '1') await removeLobbySeat(db, gameId, seatId);
+    if (req.nextUrl.searchParams.get('remove') === '1') await ring((await removeLobbySeat(db, gameId, seatId)).ring);
     else await releaseSeat(db, gameId, seatId);
     return json({ ok: true });
   });

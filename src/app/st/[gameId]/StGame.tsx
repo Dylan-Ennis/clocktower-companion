@@ -22,11 +22,11 @@ import { ChatPanel, useChatFeed } from '@/components/chat/ChatPanel';
 import { DrawPool, useDrawPool } from './DrawPool';
 import { EndGamePanel } from './EndGamePanel';
 import { showsWhoSawRole } from './grimoire';
+import { LobbyPlayers } from './LobbyPlayers';
 import { NightPanel } from './NightPanel';
+import { PlayingPlayers } from './PlayingPlayers';
 import { RulingsPanel } from './RulingsPanel';
 import { swFor, takeoverLabel } from './scarlet';
-import { SeatOrder } from './SeatOrder';
-import { TravellersPanel } from './TravellersPanel';
 import type { StCharacter, StSeat, StView } from './types';
 
 const POLL_MS = 3000;
@@ -35,7 +35,6 @@ const TEAMS = ['townsfolk', 'outsider', 'minion', 'demon'] as const;
 const SCRIPT_IDS = playableScriptIds(process.env.NEXT_PUBLIC_ALLOW_UNRELEASED_SCRIPTS === '1');
 
 export function StGame() {
-  const confirm = useConfirm();
   const { gameId } = useParams<{ gameId: string }>();
   const [view, setView] = useState<StView | null>(null);
   const [forbidden, setForbidden] = useState(false);
@@ -137,32 +136,8 @@ export function StGame() {
       {preGame && <LobbyScriptPicker key={game.scriptId} game={game} act={act} />}
       {preGame ? (
         <div className="grid gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-          <Card>
-            <h2 className="text-lg">Seating</h2>
-            {seats.length === 0 ? <p className="text-mist">No one has joined yet.</p> : (
-              <>
-                <p className="mb-3 text-mist">Choose a seat number to move a player or swap with its occupant. Drag to reorder.</p>
-                <SeatOrder
-                  seats={seats}
-                  playerCount={game.playerCount}
-                  onMove={(seatId, seatNumber) => act(() => api(`/api/games/${gameId}/st/seats`, { method: 'PATCH', body: { seatId, seatNumber } }))}
-                  onReorder={seatIds => act(() => api(`/api/games/${gameId}/st/seats`, { method: 'POST', body: { seatIds } }))}
-                  onRelease={async seat => {
-                    if (await confirm(`Release ${seat.displayName}'s seat? They can rejoin from any phone.`)) {
-                      act(() => api(`/api/games/${gameId}/st/seats?seatId=${seat.id}`, { method: 'DELETE' }));
-                    }
-                  }}
-                  onRemove={async seat => {
-                    const setupNote = game.status === 'setup' ? ' The setup will need adjusting before you start.' : '';
-                    if (await confirm(`Remove ${seat.displayName} from this game? Use this for a mistaken join.${setupNote}`)) {
-                      act(() => api(`/api/games/${gameId}/st/seats?seatId=${seat.id}&remove=1`, { method: 'DELETE' }));
-                    }
-                  }}
-                />
-              </>
-            )}
-          </Card>
-          <SetupPanel key={game.scriptId} view={view} act={act} />
+          <LobbyPlayers view={view} act={act} />
+          <SetupPanel key={`${game.scriptId}:${game.playerCount}`} view={view} act={act} />
         </div>
       ) : (
         <>
@@ -170,7 +145,7 @@ export function StGame() {
           {view.night && <NightPanel view={view} act={act} />}
           {view.day && <DayPanel view={view} act={act} offsetMs={offsetMs ?? 0} />}
           {view.storytellerRulings && <RulingsPanel view={view} act={act} />}
-          {game.status === 'in_progress' && <TravellersPanel view={view} act={act} />}
+          {game.status === 'in_progress' && <PlayingPlayers view={view} act={act} />}
           {game.playMode === 'online' && game.status === 'in_progress' && (
             <Card>
               <h2 className="text-lg">Town square</h2>

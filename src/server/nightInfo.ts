@@ -1,5 +1,5 @@
 import type { Db } from '@/server/db';
-import { getCharacter, regularPlayerCount } from '@/lib/characters';
+import { getCharacter } from '@/lib/characters';
 import { effectCounts } from '@/lib/characters/abilities/health';
 import { buildNightState } from '@/lib/characters/abilities/state';
 import type { EffectKind } from '@/lib/characters/abilities/types';
@@ -526,7 +526,7 @@ export async function sendTeamInfo(db: Db, gameId: string, step: 'minion_info' |
     const game = await lockNightGame(tx, gameId);
     const phase = requireNight(game);
     const snapshot = await loadSnapshot(tx, gameId, phase);
-    if (phase !== 'N1' || regularPlayerCount(snapshot) < TEAM_INFO_MIN_PLAYERS) {
+    if (snapshot.length === 0 || phase !== 'N1' || game.player_count < TEAM_INFO_MIN_PLAYERS) {
       throw new AppError('INVALID_STATE', 'Minion and Demon info is only for the first night with 7 or more players');
     }
     const team = step === 'minion_info' ? 'minion' : 'demon';

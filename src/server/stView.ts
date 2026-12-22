@@ -40,7 +40,7 @@ export interface StView {
     travellerCount?: number;
   };
   seats: StSeat[];
-  departedTravellers?: { id: string; displayName: string }[];
+  departedSeats?: { id: string; displayName: string }[];
   /** The live night (or day) controls; null until the game starts. */
   night: NightView | null;
   /** The day log; null outside the day. */
@@ -91,7 +91,7 @@ export async function stView(db: Db, gameId: string): Promise<StView> {
     red_herring_player_id: string | null; drunk_shown_character_id: string | null; baron_in_play: boolean;
   }>('select * from game_setup where game_id = $1', [gameId]);
   const s = setupRows[0];
-  const departedTravellers = seatRows.filter(seat => seat.departed).map(seat => ({ id: seat.id, displayName: seat.display_name }));
+  const departedSeats = seatRows.filter(seat => seat.departed).map(seat => ({ id: seat.id, displayName: seat.display_name }));
   const storytellerRulings = g.status === 'in_progress' && g.current_phase && getScript(g.script_id).storytellerRulings
     ? await storytellerRulingsView(db, g.id, g.current_phase)
     : null;
@@ -119,7 +119,7 @@ export async function stView(db: Db, gameId: string): Promise<StView> {
       undoableDeathId: r.undoable_death_id, diesAnytime: r.current_character_id !== null && !!moduleFor(r.current_character_id).diesAnytime,
       ...(r.traveller_role ? { travellerRole: r.traveller_role } : {}),
     })),
-    ...(departedTravellers.length ? { departedTravellers } : {}),
+    ...(departedSeats.length ? { departedSeats } : {}),
     ...(storytellerRulings ? { storytellerRulings } : {}),
     ...(g.setup_draft ? { setupDraft: g.setup_draft } : {}),
     setup: s

@@ -47,7 +47,7 @@ export interface StView {
     travellerCount?: number;
   };
   seats: StSeat[];
-  departedTravellers?: { id: string; displayName: string }[];
+  departedSeats?: { id: string; displayName: string }[];
   night: NightView | null;
   day: DayView | null;
   end: { suggestion: WinSuggestion | null; mayorHint: boolean; result: { team: 'good' | 'evil'; reason: WinReason; notes: string | null } | null };

@@ -91,12 +91,12 @@ points to `D3`. Match that phase and `game_id` in `phases.csv` for the day's tim
 | `current_character_id`, `current_alignment` | Role when the game ended |
 | `final_character_id`, `final_alignment` | Role at the end, set when the game is ended |
 | `drunk_shown_character_id` | The Townsfolk shown to the Drunk or the Demon shown to the Lunatic |
-| `is_alive`, `survived` | Actual life state, even if the table thought they were dead. For a departed Traveller, `is_alive` is their last recorded life state and `survived` is empty |
+| `is_alive`, `survived` | Actual life state, even if the table thought they were dead. For a player who left and never returned, `is_alive` is their last recorded life state and `survived` is empty |
 | `died_in_phase`, `death_cause` | When and how they died if they ended the game dead. See `deaths.csv` for the death history |
 | `ghost_vote_used` | True if they spent their one vote while dead |
 | `experience_note` | **Never filled in today** |
-| `is_traveller` | True for a Traveller seat. The `traveller_joined` event records its role name, and `traveller_departed` records any departure |
-| `released_at` | Set if the Storyteller freed the seat for another phone |
+| `is_traveller` | True for a Traveller seat. The `traveller_joined` event records its role name |
+| `released_at` | Set when the Storyteller reserves a seat, releases it for another phone, or removes its player during play. Claiming the seat clears this timestamp |
 
 ### `phases.csv`: one row per night or day
 
@@ -272,6 +272,8 @@ To see whether the Gossip or Moonchild caused a death, look in `deaths.csv` the 
 for their `source_character_id` and `caused_by_player_id`.
 
 ### `events.csv`: the audit log
+
+`seat_departed` and `traveller_departed` record removals during play. `seat_returned` records when the Storyteller restores a seat for the same player to claim again.
 
 One row for everything that happened, in order: `at`, `phase`, `actor` (`st` or `seat:<id>`),
 `type`, and `payload` (details as JSON). Use it when the other files don't answer a question,
