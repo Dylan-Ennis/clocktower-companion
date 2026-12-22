@@ -43,9 +43,9 @@ export function RoleCard({ card, onDone }: { card: RevealCard; onDone: () => voi
       <p className="sky-ink font-display text-sm uppercase tracking-[0.25em] text-mist">
         {card.kind === 'role' ? 'You are' : 'A reminder: you are'}
       </p>
-      <div className="mb-[5dvh] flex flex-col items-center">
-        <div className={`flex h-44 w-44 items-center justify-center rounded-full border-2 ${evil ? 'border-blood-bright/80 shadow-[0_0_50px_-8px_rgb(179_38_30/0.9)]' : 'border-azure/80 shadow-[0_0_50px_-8px_rgb(74_127_181/0.8)]'} bg-gradient-to-b from-parchment/95 to-parchment/80`}>
-          <span className="px-4 font-display text-2xl font-bold leading-tight text-ink">{card.characterName}</span>
+      <div className="mb-[5dvh] flex w-full flex-col items-center">
+        <div className={`flex min-h-44 w-max min-w-[min(11rem,100%)] max-w-full items-center justify-center rounded-[5.5rem] border-2 px-6 py-8 ${evil ? 'border-blood-bright/80 shadow-[0_0_50px_-8px_rgb(179_38_30/0.9)]' : 'border-azure/80 shadow-[0_0_50px_-8px_rgb(74_127_181/0.8)]'} bg-gradient-to-b from-parchment/95 to-parchment/80`}>
+          <span className="min-w-0 font-display text-2xl font-bold leading-tight text-ink [overflow-wrap:anywhere]">{card.characterName}</span>
         </div>
         <p className={`sky-pill mt-4 font-display text-sm uppercase tracking-[0.25em] ${teamStyle[card.team]}`}>{teamLabel[card.team]}</p>
         <p className="mt-4 max-w-xs text-lg text-parchment/90">{card.abilityText}</p>
