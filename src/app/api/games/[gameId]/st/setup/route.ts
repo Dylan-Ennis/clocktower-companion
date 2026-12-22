@@ -1,15 +1,15 @@
 import { requireStoryteller } from '@/server/auth';
 import { getDb } from '@/server/db';
 import { AppError } from '@/server/errors';
-import { handle, json, obj, optStr, readJson, str, strArray } from '@/server/http';
+import { handle, json, obj, optStr, readJson, setupDraft, str, strArray } from '@/server/http';
 import { saveSetup } from '@/server/setup';
-import type { SetupInput } from '@/lib/rules/validateSetup';
 
 /** The setup, and the characters the ST ticked for the draw when the request names them. */
-function parseSetup(v: unknown): SetupInput & { pool?: string[] } {
+function parseSetup(v: unknown): Parameters<typeof saveSetup>[2] {
   const o = obj(v);
-  if (!Array.isArray(o.assignments) || o.assignments.length > 20) throw new AppError('BAD_REQUEST', 'assignments must be a list');
   const pool = o.pool === undefined || o.pool === null ? undefined : strArray(o, 'pool', 100);
+  if (o.draft !== undefined) return { draft: setupDraft(o.draft), ...(pool ? { pool } : {}) };
+  if (!Array.isArray(o.assignments) || o.assignments.length > 20) throw new AppError('BAD_REQUEST', 'assignments must be a list');
   return {
     assignments: o.assignments.map(a => {
       const x = obj(a);

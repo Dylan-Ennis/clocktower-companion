@@ -215,6 +215,7 @@ export async function listSeats(db: Db, gameId: string): Promise<SeatRow[]> {
 
 export async function reorderSeats(db: Db, gameId: string, seatIdsInOrder: string[]): Promise<void> {
   await db.transaction(async tx => {
+    await tx.query('select id from games where id = $1 for update', [gameId]);
     const current = await listSeats(tx, gameId);
     const same =
       seatIdsInOrder.length === current.length &&

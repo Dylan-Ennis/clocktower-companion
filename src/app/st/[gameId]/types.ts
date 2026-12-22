@@ -1,4 +1,5 @@
 import type { DayView } from '@/server/day';
+import type { SetupDraft } from '@/lib/rules/validateSetup';
 import type { WinReason, WinSuggestion } from '@/server/endGame';
 import type { NightView } from '@/server/nightSt';
 import type { RulingsView } from '@/server/storytellerRulings';
@@ -48,6 +49,7 @@ export interface StView {
   day: DayView | null;
   end: { suggestion: WinSuggestion | null; mayorHint: boolean; result: { team: 'good' | 'evil'; reason: WinReason; notes: string | null } | null };
   setup: { bluffs: (string | null)[]; redHerringSeatId: string | null; drunkShownCharacterId: string | null; baronInPlay: boolean } | null;
+  setupDraft?: SetupDraft;
   characters: StCharacter[];
   storytellerRulings?: RulingsView;
 }

@@ -1,6 +1,7 @@
 import type { Db } from '@/server/db';
 import { charactersForScript, getScript, type Character } from '@/lib/characters';
 import { moduleFor } from '@/lib/characters/abilities/registry';
+import type { SetupDraft } from '@/lib/rules/validateSetup';
 import { AppError } from '@/server/errors';
 import { appearsDeadSql } from '@/server/effects';
 import { dayView, UNDOABLE_DEATH_SQL, type DayView } from '@/server/day';
@@ -44,6 +45,7 @@ export interface StView {
   /** The win suggestion while the game runs, and the result once it has ended. */
   end: { suggestion: WinSuggestion | null; mayorHint: boolean; result: { team: 'good' | 'evil'; reason: WinReason; notes: string | null } | null };
   setup: { bluffs: (string | null)[]; redHerringSeatId: string | null; drunkShownCharacterId: string | null; baronInPlay: boolean } | null;
+  setupDraft?: SetupDraft;
   characters: Pick<Character, 'id' | 'name' | 'team' | 'defaultAlignment' | 'abilityText'>[];
   storytellerRulings?: RulingsView;
 }
@@ -55,9 +57,11 @@ export async function stView(db: Db, gameId: string): Promise<StView> {
     id: string; room_code: string; status: string; player_count: number; current_phase: string | null; is_practice: boolean; script_id: string;
     st_channel_key: string; winning_team: 'good' | 'evil' | null; win_reason: WinReason | null; notes: string | null;
     day_timer_ends_at: Date | string | null; now: Date | string; play_mode: 'in_person' | 'online';
+    setup_draft: SetupDraft | null;
   }>(
     `select id, room_code, status, player_count, current_phase, is_practice, script_id, st_channel_key, winning_team, win_reason::text as win_reason, notes,
-            day_timer_ends_at, now() as now, play_mode::text as play_mode
+            day_timer_ends_at, now() as now, play_mode::text as play_mode,
+            (select draft from game_setup_drafts where game_id = games.id) as setup_draft
      from games where id = $1`, [gameId]);
   if (!g) throw new AppError('NOT_FOUND', 'Game not found');
 
@@ -108,6 +112,7 @@ export async function stView(db: Db, gameId: string): Promise<StView> {
       undoableDeathId: r.undoable_death_id, diesAnytime: r.current_character_id !== null && !!moduleFor(r.current_character_id).diesAnytime,
     })),
     ...(storytellerRulings ? { storytellerRulings } : {}),
+    ...(g.setup_draft ? { setupDraft: g.setup_draft } : {}),
     setup: s
       ? {
           bluffs: [s.demon_bluff_1, s.demon_bluff_2, s.demon_bluff_3],

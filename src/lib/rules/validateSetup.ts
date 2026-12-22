@@ -9,6 +9,15 @@ export interface SetupInput {
   redHerringSeatId: string | null;
 }
 
+/** Character choices in seat-number order. An empty string leaves the seat unassigned. */
+export interface SetupDraft {
+  scriptId: string;
+  characterIds: string[];
+  drunkShownCharacterId: string | null;
+  bluffs: string[];
+  redHerringSeatNumber: number | null;
+}
+
 const TEAM_WORD: Record<Team, string> = { townsfolk: 'Townsfolk', outsider: 'Outsider', minion: 'Minion', demon: 'Demon', traveller: 'Traveller' };
 
 /** The character a player believes they are when theirs shows as another, else null. */

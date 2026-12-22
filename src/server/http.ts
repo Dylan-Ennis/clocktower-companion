@@ -1,5 +1,7 @@
 import { AppError, httpStatus } from '@/server/errors';
 import type { InfoDraft, RavenPreset } from '@/lib/rules/info';
+import { MAX_PLAYERS } from '@/lib/rules/setup';
+import type { SetupDraft } from '@/lib/rules/validateSetup';
 import type { TimerAction } from '@/server/timer';
 
 const THIRTY_DAYS = 60 * 60 * 24 * 30;
@@ -96,6 +98,18 @@ export function strArray(o: Obj, key: string, maxItems = 30): string[] {
   }
   return v as string[];
 }
+
+export function setupDraft(value: unknown): SetupDraft {
+  const o = obj(value);
+  return {
+    scriptId: str(o, 'scriptId', 40),
+    characterIds: strArray(o, 'characterIds', MAX_PLAYERS),
+    drunkShownCharacterId: optStr(o, 'drunkShownCharacterId', 40),
+    bluffs: strArray(o, 'bluffs', 3),
+    redHerringSeatNumber: o.redHerringSeatNumber == null ? null : int(o, 'redHerringSeatNumber'),
+  };
+}
+
 /** true, false or null; the key must be present. */
 export function nullableBool(o: Obj, key: string): boolean | null {
   const v = o[key];

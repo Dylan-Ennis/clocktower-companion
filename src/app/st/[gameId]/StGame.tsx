@@ -10,11 +10,13 @@ import { suggestLunaticMinions } from '@/lib/characters/abilities/bmr/lunatic';
 import { moduleOrNull } from '@/lib/characters/abilities/registry';
 import { api, ApiError, storage } from '@/lib/client/api';
 import { clockOffset, steadyOffset } from '@/lib/client/countdown';
+import { createSaveQueue, flushSaves } from '@/lib/client/saveQueue';
 import { useDoorbell } from '@/lib/client/useDoorbell';
 import { startInfoKindFor, type InfoDraft } from '@/lib/rules/info';
 import { TEAM_INFO_MIN_PLAYERS } from '@/lib/rules/infoHelpers';
 import { poolShortfall } from '@/lib/rules/pool';
 import { canBeShown, shownTeamOf } from '@/lib/rules/setup';
+import type { SetupDraft } from '@/lib/rules/validateSetup';
 import { DayPanel } from './DayPanel';
 import { ChatPanel, useChatFeed } from '@/components/chat/ChatPanel';
 import { DrawPool, useDrawPool } from './DrawPool';
@@ -104,7 +106,6 @@ export function StGame() {
 
   const { game, seats } = view;
   const preGame = game.status === 'lobby' || game.status === 'setup';
-  const full = seats.length === game.playerCount;
 
   return (
     <div className="rise flex flex-col gap-5">
@@ -156,12 +157,7 @@ export function StGame() {
               />
             )}
           </Card>
-          {full ? <SetupPanel key={game.scriptId} view={view} act={act} /> : (
-            <Card>
-              <h2 className="text-lg">Setup</h2>
-              <p className="text-mist">Waiting for {game.playerCount - seats.length} more {game.playerCount - seats.length === 1 ? 'player' : 'players'} to join.</p>
-            </Card>
-          )}
+          <SetupPanel key={game.scriptId} view={view} act={act} />
         </div>
       ) : (
         <>
@@ -193,7 +189,10 @@ function LobbyScriptPicker({ game, act }: { game: StView['game']; act: (fn: () =
   async function changeScript() {
     setSaving(true);
     try {
-      await act(() => api(`/api/games/${game.id}/st/script`, { method: 'POST', body: { scriptId } }));
+      await act(async () => {
+        await flushSaves();
+        await api(`/api/games/${game.id}/st/script`, { method: 'POST', body: { scriptId } });
+      });
     } finally {
       setSaving(false);
     }
@@ -291,25 +290,57 @@ type LunaticChoices = { seatId: string; minionSeatIds?: string[]; bluffOverrides
 function SetupPanel({ view, act }: { view: StView; act: (fn: () => Promise<unknown>) => Promise<void> }) {
   const confirm = useConfirm();
   const { game, seats, characters } = view;
+  const missingPlayers = game.playerCount - seats.length;
   const byId = useMemo(() => new Map(characters.map(c => [c.id, c])), [characters]);
-  const [assign, setAssign] = useState<Record<string, string>>(() =>
-    Object.fromEntries(seats.map(s => [s.id, s.currentCharacterId ?? ''])));
-  const [shownCharacter, setShownCharacter] = useState(view.setup?.drunkShownCharacterId ?? '');
-  const [bluffs, setBluffs] = useState<string[]>(() => (view.setup?.bluffs ?? [null, null, null]).map(b => b ?? ''));
-  const [redHerring, setRedHerring] = useState(view.setup?.redHerringSeatId ?? '');
+  const [draft, setDraft] = useState<SetupDraft>(() => view.setupDraft ?? {
+    scriptId: game.scriptId,
+    characterIds: Array.from({ length: game.playerCount }, (_, index) =>
+      seats.find(seat => seat.seatNumber === index + 1)?.currentCharacterId ?? ''),
+    drunkShownCharacterId: view.setup?.drunkShownCharacterId ?? null,
+    bluffs: (view.setup?.bluffs ?? [null, null, null]).map(id => id ?? ''),
+    redHerringSeatNumber: seats.find(seat => seat.id === view.setup?.redHerringSeatId)?.seatNumber ?? null,
+  });
+  const draftBody = JSON.stringify(draft);
+  const [savedDraft, setSavedDraft] = useState<string | null>(draftBody);
+  const [edited, setEdited] = useState(false);
+  const [draftError, setDraftError] = useState('');
+  const [draftQueue] = useState(() => createSaveQueue(async body => {
+    setSavedDraft(null);
+    try {
+      await api(`/api/games/${game.id}/st/setup-draft`, { method: 'POST', body: JSON.parse(body) });
+      setSavedDraft(body);
+      setDraftError('');
+    } catch (error) {
+      setDraftError(error instanceof ApiError ? error.message : 'Could not save the character setup.');
+      throw error;
+    }
+  }));
+  useEffect(() => {
+    if (edited) draftQueue.want(draftBody);
+  }, [draftBody, draftQueue, edited]);
+
+  function editDraft(change: (current: SetupDraft) => SetupDraft) {
+    setDraft(change);
+    setEdited(true);
+  }
+
   const [lunaticChoices, setLunaticChoices] = useState<LunaticChoices | null>(null);
-  const assignments = seats.map(s => ({ seatId: s.id, characterId: assign[s.id] ?? '' }));
-  const inPlay = new Set(assignments.map(a => a.characterId).filter(Boolean));
-  const shownAssignment = assignments.find(a => shownTeamOf(a.characterId));
+  const seatsByNumber = new Map(seats.map(seat => [seat.seatNumber, seat]));
+  const slots = draft.characterIds.map((characterId, index) => ({
+    seatNumber: index + 1, seat: seatsByNumber.get(index + 1), characterId,
+  }));
+  const bluffs = [0, 1, 2].map(index => draft.bluffs[index] ?? '');
+  const inPlay = new Set(draft.characterIds.filter(Boolean));
+  const shownAssignment = slots.find(slot => shownTeamOf(slot.characterId));
   const shownTeam = shownAssignment && shownTeamOf(shownAssignment.characterId);
   const shownLabel = shownTeam && `Shown ${teamLabel[shownTeam]}`;
-  const lunaticSeatId = shownAssignment && shownTeam === 'demon' && game.playerCount >= TEAM_INFO_MIN_PLAYERS
-    && startInfoKindFor(shownAssignment.characterId) ? shownAssignment.seatId : undefined;
+  const lunaticSeatId = !missingPlayers && shownAssignment && shownTeam === 'demon' && game.playerCount >= TEAM_INFO_MIN_PLAYERS
+    && startInfoKindFor(shownAssignment.characterId) ? shownAssignment.seat?.id : undefined;
   const fakeInfoName = shownAssignment && byId.get(shownAssignment.characterId)?.name;
   const choices = lunaticSeatId && lunaticChoices?.seatId === lunaticSeatId ? lunaticChoices : null;
-  const assignedTeams = assignments.flatMap(a => {
-    const team = byId.get(a.characterId)?.team;
-    return team ? [{ seatId: a.seatId, team }] : [];
+  const assignedTeams = slots.flatMap(slot => {
+    const team = byId.get(slot.characterId)?.team;
+    return team && slot.seat ? [{ seatId: slot.seat.id, team }] : [];
   });
   const suggestedMinions = lunaticSeatId ? suggestLunaticMinions(assignedTeams, lunaticSeatId, `${game.id}:N1`) : [];
   const editedMinions = choices?.minionSeatIds?.length === suggestedMinions.length ? choices.minionSeatIds : undefined;
@@ -321,19 +352,17 @@ function SetupPanel({ view, act }: { view: StView; act: (fn: () => Promise<unkno
   const unusedBluffs = [...new Set(bluffs)].filter(id => id && !bluffSlots.includes(id));
   const fakeBluffs = bluffSlots.map(id => id ?? unusedBluffs.shift() ?? '');
   const hasEditedFakeInfo = editedMinions !== undefined || fakeBluffs.some((id, i) => id !== bluffs[i]);
-  const change = (fn: () => void) => fn();
   // "Draw from the bag" deals from the characters the Storyteller ticked (all of them, at first).
   const pool = useDrawPool(characters);
   const [choosing, setChoosing] = useState(false);
   const short = poolShortfall(characters, game.playerCount, pool.ticked);
 
   async function draw() {
-    const r = await api<{ assignments: typeof assignments; drunkShownCharacterId: string | null }>(`/api/games/${game.id}/st/draw`, {
+    const r = await api<{ characterIds: string[]; drunkShownCharacterId: string | null }>(`/api/games/${game.id}/st/draw`, {
       method: 'POST',
       body: pool.narrowed ? { pool: pool.ticked } : undefined,
     });
-    change(() => setAssign(Object.fromEntries(r.assignments.map(a => [a.seatId, a.characterId]))));
-    setShownCharacter(r.drunkShownCharacterId ?? '');
+    editDraft(current => ({ ...current, characterIds: r.characterIds, drunkShownCharacterId: r.drunkShownCharacterId }));
     setLunaticChoices(null);
   }
 
@@ -343,13 +372,12 @@ function SetupPanel({ view, act }: { view: StView; act: (fn: () => Promise<unkno
    */
   async function start() {
     await act(async () => {
+      if (edited) draftQueue.want(draftBody);
+      await flushSaves();
       await api(`/api/games/${game.id}/st/setup`, {
         method: 'POST',
         body: {
-          assignments,
-          drunkShownCharacterId: shownTeam ? shownCharacter || null : null,
-          bluffs: bluffs.filter(Boolean),
-          redHerringSeatId: redHerring || null,
+          draft,
           // The ticked characters, as the draw used them; none while the whole script is ticked.
           pool: pool.narrowed ? pool.ticked : null,
         },
@@ -363,7 +391,7 @@ function SetupPanel({ view, act }: { view: StView; act: (fn: () => Promise<unkno
   }
 
   const redHerringCharacter = characters.find(c => moduleOrNull(c.id)?.needsRedHerring
-    && (inPlay.has(c.id) || (shownTeam && c.id === shownCharacter)));
+    && (inPlay.has(c.id) || (shownTeam && c.id === draft.drunkShownCharacterId)));
   const counts = TEAMS.map(t => [t, [...inPlay].filter(id => byId.get(id)?.team === t).length] as const);
 
   return (
@@ -375,6 +403,9 @@ function SetupPanel({ view, act }: { view: StView; act: (fn: () => Promise<unkno
           <Button variant="ghost" block={false} disabled={short.length > 0} onClick={() => act(draw)}>Draw from the bag</Button>
         </div>
       </div>
+      {missingPlayers > 0 && (
+        <p className="mt-2 text-sm text-mist">Waiting for {missingPlayers} more {missingPlayers === 1 ? 'player' : 'players'} to join.</p>
+      )}
       {pool.narrowed && <p className="mt-1 text-sm text-mist">Drawing from {pool.ticked.length} of {pool.total} characters</p>}
       {short.length > 0 && (
         <ul className="mt-1 text-sm text-ember">
@@ -386,12 +417,14 @@ function SetupPanel({ view, act }: { view: StView; act: (fn: () => Promise<unkno
         {counts.map(([t, n]) => <span key={t} className={`mr-3 ${teamStyle[t]}`}>{teamLabel[t]} {n}</span>)}
       </p>
       <ul className="mt-3 flex flex-col gap-2">
-        {seats.map(s => (
-          <li key={s.id} className="grid grid-cols-[2rem_minmax(0,1fr)_minmax(0,1.3fr)] items-center gap-2">
-            <span className="text-center font-display text-gold">{s.seatNumber}</span>
-            <span className="truncate">{s.displayName}</span>
-            <CharacterSelect label={`Character for ${s.displayName}`} characters={characters} value={assign[s.id] ?? ''}
-              onChange={id => change(() => setAssign(a => ({ ...a, [s.id]: id })))} />
+        {slots.map(({ seatNumber, seat, characterId }) => (
+          <li key={seatNumber} className="grid grid-cols-[2rem_minmax(0,1fr)_minmax(0,1.3fr)] items-center gap-2">
+            <span className="text-center font-display text-gold">{seatNumber}</span>
+            {seat ? <span className="truncate">{seat.displayName}</span> : <span className="text-mist">Open seat</span>}
+            <CharacterSelect label={`Character for ${seat?.displayName ?? `seat ${seatNumber}`}`} characters={characters} value={characterId}
+              onChange={id => editDraft(current => ({ ...current,
+                characterIds: current.characterIds.map((choice, index) => (index + 1 === seatNumber ? id : choice)),
+              }))} />
           </li>
         ))}
       </ul>
@@ -400,16 +433,23 @@ function SetupPanel({ view, act }: { view: StView; act: (fn: () => Promise<unkno
         {shownTeam && shownLabel && (
           <div>
             <p className="mb-1 font-display text-xs uppercase tracking-[0.2em] text-gold">{shownLabel}</p>
-            <CharacterSelect label={shownLabel} characters={characters} value={shownCharacter}
-              filter={c => canBeShown(shownTeam, c, inPlay)} onChange={setShownCharacter} />
+            <CharacterSelect label={shownLabel} characters={characters} value={draft.drunkShownCharacterId ?? ''}
+              filter={c => canBeShown(shownTeam, c, inPlay)}
+              onChange={id => editDraft(current => ({ ...current, drunkShownCharacterId: id || null }))} />
           </div>
         )}
         {redHerringCharacter && (
           <div>
             <p className="mb-1 font-display text-xs uppercase tracking-[0.2em] text-gold">{redHerringCharacter.name} red herring</p>
-            <Select aria-label="Red herring" value={redHerring} onChange={e => change(() => setRedHerring(e.target.value))}>
+            <Select aria-label="Red herring" value={draft.redHerringSeatNumber ?? ''}
+              onChange={event => {
+                const redHerringSeatNumber = Number(event.target.value) || null;
+                editDraft(current => ({ ...current, redHerringSeatNumber }));
+              }}>
               <option value="">—</option>
-              {seats.filter(s => byId.get(assign[s.id])?.defaultAlignment === 'good').map(s => <option key={s.id} value={s.id}>{s.displayName}</option>)}
+              {slots.filter(slot => byId.get(slot.characterId)?.defaultAlignment === 'good').map(({ seatNumber, seat }) => (
+                <option key={seatNumber} value={seatNumber}>{seat?.displayName ?? `Seat ${seatNumber}`}</option>
+              ))}
             </Select>
           </div>
         )}
@@ -420,7 +460,9 @@ function SetupPanel({ view, act }: { view: StView; act: (fn: () => Promise<unkno
               {[0, 1, 2].map(i => (
                 <CharacterSelect key={i} label={`Bluff ${i + 1}`} characters={characters} value={bluffs[i] ?? ''}
                   filter={c => c.defaultAlignment === 'good' && !inPlay.has(c.id)}
-                  onChange={id => change(() => setBluffs(b => b.map((x, j) => (j === i ? id : x))))} />
+                  onChange={id => editDraft(current => ({ ...current,
+                    bluffs: [0, 1, 2].map(index => index === i ? id : current.bluffs[index] ?? ''),
+                  }))} />
               ))}
             </div>
           </div>
@@ -455,7 +497,19 @@ function SetupPanel({ view, act }: { view: StView; act: (fn: () => Promise<unkno
         )}
       </div>
 
-      <Button className="mt-6" onClick={start}>Start the game</Button>
+      {edited && !draftError && (
+        <p className="mt-4 text-sm text-mist" role="status">{draftBody === savedDraft ? 'Character setup saved' : 'Saving character setup…'}</p>
+      )}
+      {draftError && (
+        <>
+          <ErrorText>{draftError}</ErrorText>
+          <Button variant="ghost" block={false} className="mt-2" onClick={() => {
+            draftQueue.forget();
+            draftQueue.want(draftBody);
+          }}>Retry save</Button>
+        </>
+      )}
+      <Button className="mt-6" disabled={missingPlayers > 0} onClick={start}>Start the game</Button>
     </Card>
   );
 }
