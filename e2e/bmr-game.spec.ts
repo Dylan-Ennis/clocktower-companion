@@ -1,5 +1,6 @@
 import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import type { StView } from '../src/server/stView';
+import { expectCharacterPdf } from './characterPdf';
 
 // At seven players the Godfather adds the Lunatic. Ed sees Shabaloth and Gus is the real Demon.
 const CAST = [
@@ -103,10 +104,10 @@ test('a seven-player Bad Moon Rising game ends with good winning', async ({ brow
     } })).toBeOK();
     for (const { name, shown } of CAST) await revealCard(phones[name], shown);
 
-    await phones.Ann.getByRole('button', { name: 'Characters', exact: true }).click();
-    await expect(phones.Ann.getByRole('link', { name: 'Open script PDF for Bad Moon Rising (opens in a new tab)' }))
-      .toHaveAttribute('href', 'https://img1.wsimg.com/blobby/go/6e24f0b1-27e8-4247-8677-8dc20ee179f9/Bad%20Moon%20Rising%20script%20only.pdf');
-    await phones.Ann.getByRole('button', { name: 'Back', exact: true }).click();
+    await expectCharacterPdf(phones.Ann, 'Bad Moon Rising',
+      'https://img1.wsimg.com/blobby/go/6e24f0b1-27e8-4247-8677-8dc20ee179f9/Bad%20Moon%20Rising%20script%20only.pdf', {
+        name: "Devil's Advocate", rulesUrl: "https://wiki.bloodontheclocktower.com/Devil's_Advocate#Summary", scriptSize: 25,
+      });
 
     const row = (who: string) => stPage.getByRole('listitem').filter({ hasText: who });
     const sailor = row('Sailor · Ann');

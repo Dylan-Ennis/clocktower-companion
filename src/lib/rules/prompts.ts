@@ -12,7 +12,7 @@ export interface PlayerPrompt {
   chooseCharacter: boolean;
   /** Who may be chosen, going by who the table knew as alive at dusk. */
   targets: PromptTargets;
-  /** Seats that can't be chosen (the Exorcist's choice of last night). */
+  /** Seats that can't be chosen, including any the character's ability excludes. */
   notSeatIds: string[];
   title: string;
   header: string | null;
@@ -74,6 +74,15 @@ export function mayChoose(
     && (prompt.allowSelf || target.seatId !== askedSeatId);
 }
 
+/** Apply restrictions involving public seat categories to the current list of players. */
+export function excludedPromptSeats(
+  character: Character, fixed: string[], seats: readonly Pick<NightSeat, 'seatId' | 'characterId'>[],
+): string[] {
+  if (!character.promptExcludesTravellers) return fixed;
+  const travellers = seats.filter(seat => getCharacter(seat.characterId).team === 'traveller').map(seat => seat.seatId);
+  return [...new Set([...fixed, ...travellers])];
+}
+
 /**
  * The single prompt a seat gets at dusk: its real form, or the decoy. Without a `history` it is
  * the form of a first choice, whoever is at the table.
@@ -82,9 +91,10 @@ export function duskPromptFor(seat: NightSeat, night: number, becameDemonTodaySe
   if (!Number.isInteger(night) || night < 1) throw new RangeError(`Night numbers start at 1 (got ${night})`);
   if (!seat.aliveAtDusk) return DECOY_PROMPT;
   const acting = actingCharacterFor(seat);
+  if (acting.promptOnce && history?.used) return DECOY_PROMPT;
   const at = history?.seats.findIndex(s => s.seatId === seat.seatId) ?? 0;
   const me = asSeat(seat, at);
-  if (!choosesByPrompt(acting) || !wakesTonight(acting, me, night, { executedToday: false, ...history, becameDemonTodaySeatId })) return DECOY_PROMPT;
+  if (!choosesByPrompt(acting) || !wakesTonight(acting, me, night, { executedToday: false, ...history, becameDemonTodaySeatId }, history?.seats)) return DECOY_PROMPT;
 
   const base = basePrompt(acting);
   const ask = moduleFor(acting.id).prompt;
@@ -92,9 +102,10 @@ export function duskPromptFor(seat: NightSeat, night: number, becameDemonTodaySe
     night, seat: me, lastNight: history?.lastNight ?? null, lastActed: history?.lastActed ?? null, used: history?.used ?? false,
   }) : base;
   if (!prompt) return DECOY_PROMPT;
+  const rules = { ...prompt, notSeatIds: excludedPromptSeats(acting, prompt.notSeatIds, history?.seats ?? []) };
   // Nobody can answer a prompt with too few players to choose from.
-  if (history && history.seats.filter(s => mayChoose(prompt, seat.seatId, s)).length < prompt.count) return DECOY_PROMPT;
-  return { ...prompt, header: seat.seatId === becameDemonTodaySeatId ? `You are now the ${acting.name}` : null };
+  if (history && history.seats.filter(s => mayChoose(rules, seat.seatId, s)).length < rules.count) return DECOY_PROMPT;
+  return { ...rules, header: seat.seatId === becameDemonTodaySeatId ? `You are now the ${acting.name}` : null };
 }
 
 /** The silent second prompt sent to one player when tonight's events trigger it. */

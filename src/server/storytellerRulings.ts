@@ -139,9 +139,15 @@ async function changeRoles(tx: Db, game: NightGame, phase: string, changes: Role
       'update seats set current_character_id = $2, current_alignment = $3 where id = $1',
       [seat.id, change.characterId, change.alignment]);
     const roleChanged = change.characterId !== seat.current_character_id;
-    if (roleChanged && phase.startsWith('N')) {
-      await tx.query('update night_prompts set closed_at = now() where game_id = $1 and phase = $2 and seat_id = $3 and closed_at is null',
-        [gameId, phase, seat.id]);
+    if (roleChanged) {
+      if (phase.startsWith('N')) {
+        await tx.query('update night_prompts set closed_at = now() where game_id = $1 and phase = $2 and seat_id = $3 and closed_at is null',
+          [gameId, phase, seat.id]);
+      }
+      await tx.query(
+        `insert into info_given (game_id, phase, player_id, info_type, shown_character_id, info_is_true, released_at)
+         values ($1, $2, $3, 'role_reminder', $4, 'true', now())`,
+        [gameId, phase, seat.player_id, change.characterId]);
     }
     const body = roleChanged
       ? `Your character is now ${getCharacter(change.characterId).name}. Your alignment is ${change.alignment}.`

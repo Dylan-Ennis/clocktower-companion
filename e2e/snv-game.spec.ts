@@ -1,6 +1,7 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { strFromU8, unzipSync } from 'fflate';
 import type { StView } from '../src/server/stView';
+import { expectCharacterPdf } from './characterPdf';
 
 test.use({ actionTimeout: 25000 });
 
@@ -102,10 +103,10 @@ test('Sects & Violets plays as a regular game through a secret swap, executions 
       }
     }
 
-    await button(phone('Ada'), 'Characters').click();
-    await expect(phone('Ada').getByRole('link', { name: 'Open script PDF for Sects & Violets (opens in a new tab)' }))
-      .toHaveAttribute('href', 'https://img1.wsimg.com/blobby/go/6e24f0b1-27e8-4247-8677-8dc20ee179f9/Sects%20%26%20Violets%20script%20only.pdf');
-    await button(phone('Ada'), 'Back').click();
+    await expectCharacterPdf(phone('Ada'), 'Sects & Violets',
+      'https://img1.wsimg.com/blobby/go/6e24f0b1-27e8-4247-8677-8dc20ee179f9/Sects%20%26%20Violets%20script%20only.pdf', {
+        name: 'Mathematician', rulesUrl: 'https://wiki.bloodontheclocktower.com/Mathematician#Summary', scriptSize: 25,
+      });
 
     await confirm(page, 'Dusk: send prompts');
     await pickPlayer(phone('Cora'), 'Gray');
@@ -144,6 +145,10 @@ test('Sects & Violets plays as a regular game through a secret swap, executions 
     await coraAlignment.selectOption('evil');
     await rulings.getByRole('combobox', { name: 'Second player alignment' }).selectOption('good');
     await confirm(page, 'Save role changes');
+    await button(phone('Cora'), 'Tap to reveal').click();
+    await expect(phone('Cora').getByText('Vortox', { exact: true })).toBeVisible();
+    await expect(phone('Cora').getByText(/Townsfolk abilities give false information/)).toBeVisible();
+    await phone('Cora').getByRole('button', { name: /^Got it/ }).click();
     await phone('Cora').getByRole('button', { name: /^Storyteller, new private message$/ }).click();
     await expect(phone('Cora').getByText('Your character is now Vortox. Your alignment is evil.', { exact: true })).toBeVisible();
     await button(phone('Cora'), 'Back').click();
@@ -159,11 +164,10 @@ test('Sects & Violets plays as a regular game through a secret swap, executions 
     await button(phone('Cora'), 'Tap to reveal').click();
     await phone('Cora').getByRole('button', { name: /^Got it/ }).click();
     await pickPlayer(phone('Cora'), 'Devin');
-    await player.selectOption(seatId('Devin'));
-    await rulings.getByText('Death or execution', { exact: true }).click();
-    await rulings.getByRole('combobox', { name: 'Outcome' }).selectOption('demon_kill');
-    await rulings.getByRole('combobox', { name: 'Source' }).selectOption(seatId('Cora'));
-    await confirm(page, 'Record death');
+    const demonRow = page.getByRole('listitem').filter({ hasText: 'Vortox · Cora' });
+    await expect(demonRow).toContainText('Chose Devin');
+    await confirm(page, 'Record Demon kill');
+    await expect(button(page, 'Record Demon kill')).toHaveCount(0);
     await expect.poll(async () => (await view()).seats.find(s => s.displayName === 'Devin')?.isAlive).toBe(false);
     await expect(phone('Devin').getByText('You are dead · ghost vote ready', { exact: true })).toHaveCount(0);
     await confirm(page, 'Dawn');

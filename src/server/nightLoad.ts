@@ -184,7 +184,7 @@ export async function becameDemonToday(tx: Db, gameId: string, night: number): P
   return rows.find(r => r.to_character_id !== null && getCharacter(r.to_character_id).team === 'demon')?.id ?? null;
 }
 
-/** Whether someone was executed during the day before this night (for the Undertaker). */
+/** Whether there was an execution during the day before this night, including an execution of the dead. */
 export async function executedToday(tx: Db, gameId: string, night: number): Promise<boolean> {
   if (night < 2) return false;
   // An executed nomination counts even if the nominee was already dead; so does a Virgin trigger.

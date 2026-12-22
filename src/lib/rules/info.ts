@@ -28,7 +28,7 @@ export interface InfoContext {
   redHerringSeatId: string | null;
   /** The receiver's own submission tonight (Fortune Teller, Ravenkeeper). */
   picks: string[];
-  /** Executed in the day before this night (Undertaker). */
+  /** Killed by execution in the day before this night (Undertaker). */
   executedSeatId: string | null;
   /** Poisoned tonight (shown in the Spy's grimoire). */
   poisonedSeatIds: string[];

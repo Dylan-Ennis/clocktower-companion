@@ -93,7 +93,7 @@
       "promptTitle": null,
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "Opens the game with a tip about an Outsider hiding among two named players, or hears the town has none.",
+      "abilityText": "At the start, learn an Outsider character and the names of two players. One holds that character. If there are zero Outsiders in play, you learn that instead.",
       "hints": []
     },
     {
@@ -109,7 +109,7 @@
       "promptTitle": null,
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "Opens the game with a tip pointing at a Minion hidden among two named players.",
+      "abilityText": "At the start, learn a specific Minion character and two players, one of whom is that Minion.",
       "hints": []
     },
     {
@@ -177,7 +177,7 @@
       "promptTitle": null,
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "Each night after an execution, learns the executed player's character.",
+      "abilityText": "From night two, learn the character of any player who died by execution that day.",
       "hints": [
         "The Imp's kill is resolved before the Empath, Fortune Teller, and Undertaker, so their info reflects who is alive at dawn. The Ravenkeeper only wakes if the kill landed on them."
       ]
@@ -195,7 +195,7 @@
       "promptTitle": "Choose a player to protect",
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "Each night after the first, protects another player from the Demon.",
+      "abilityText": "Starting on night two, pick another player each night to protect from the Demon until dawn.",
       "hints": [
         "The Monk acts before the Imp, so protection is in place before the kill."
       ]
@@ -213,7 +213,7 @@
       "promptTitle": "You died tonight. Choose a player to learn their character.",
       "wake": "triggered",
       "trigger": "died_tonight",
-      "abilityText": "If killed at night, picks a player and learns that player's character.",
+      "abilityText": "If you die at night, the Storyteller wakes you to choose a player. That player’s character is revealed to you.",
       "hints": [
         "The Imp's kill is resolved before the Empath, Fortune Teller, and Undertaker, so their info reflects who is alive at dawn. The Ravenkeeper only wakes if the kill landed on them."
       ]
@@ -267,7 +267,7 @@
       "promptTitle": null,
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "Cannot be killed by the Demon.",
+      "abilityText": "You are protected against the Demon’s ability.",
       "hints": []
     },
     {
@@ -283,7 +283,7 @@
       "promptTitle": null,
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "Good can win by reaching the final three with no execution. A night kill aimed at them may land elsewhere.",
+      "abilityText": "Your team wins if the day ends without an execution and exactly three players are alive, including you. Living Travellers count. A death at night may be redirected from you.",
       "hints": []
     },
     {
@@ -299,7 +299,7 @@
       "promptTitle": "Choose your Master",
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "Each night, picks a Master; may only vote when their Master votes too.",
+      "abilityText": "Each night, choose someone else as your master. The following day, you may vote only if they vote too.",
       "hints": []
     },
     {
@@ -315,7 +315,7 @@
       "promptTitle": null,
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "Thinks they are a Townsfolk, but their ability never works.",
+      "abilityText": "You are shown a Townsfolk character and believe it is yours. You are the Drunk and have none of that character’s power.",
       "hints": [
         "The Drunk believes they are a Townsfolk and gets that Townsfolk's form, but their ability never works. The ST can give them any info."
       ]
@@ -333,7 +333,7 @@
       "promptTitle": null,
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "A loner the Storyteller may treat as evil, or as a Minion or Demon, whenever abilities look at them.",
+      "abilityText": "Other abilities may read you as evil and as a Minion or Demon, even after you die.",
       "hints": []
     },
     {
@@ -349,7 +349,7 @@
       "promptTitle": null,
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "If executed, their team loses.",
+      "abilityText": "Your team loses if an execution kills you.",
       "hints": []
     },
     {
@@ -384,7 +384,7 @@
       "promptTitle": null,
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "Peeks at the whole grimoire every night, and may pass as a good Townsfolk or Outsider when checked.",
+      "abilityText": "Each night, see the whole grimoire. Other abilities may read you as good and as a Townsfolk or Outsider, even after you die.",
       "hints": []
     },
     {
@@ -400,7 +400,7 @@
       "promptTitle": null,
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "Takes over as the Demon if the Demon dies while five or more players are still alive.",
+      "abilityText": "If the Demon dies with at least five players alive just before the death, you become the Demon. Travellers are left out of that count.",
       "hints": []
     },
     {
@@ -432,7 +432,7 @@
       "promptTitle": "Choose a player to kill",
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "Kills one player each night after the first. Killing itself hands the Demon role to a Minion.",
+      "abilityText": "Starting on night two, pick a player to kill each night. If your own attack kills you, a Minion becomes the Imp.",
       "hints": [
         "A kill can fail: the target was protected by the Monk, is the Soldier, or the Imp was poisoned. If the Imp targets the Mayor, the ST may choose a different player to die instead."
       ]

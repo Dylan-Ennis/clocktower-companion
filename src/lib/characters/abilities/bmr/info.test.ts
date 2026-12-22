@@ -51,6 +51,15 @@ describe('the Grandmother', () => {
     expect(suggestInfo('grandmother', ctx(1, { night: 2 }))).toBeNull();
   });
 
+  it.each([1, 3])('keeps Travellers out of Grandmother readings on night %s, even after a revival', night => {
+    const c = ctx(1, { seats: seats(['grandmother', 'traveller', 'po']), night, startsKnowingAgain: night > 1 });
+    const traveller: InfoDraft = { type: 'character', characterId: 'traveller', playerSeatId: 's2' };
+    expect(suggestInfo('grandmother', c)).toBeNull();
+    expect(checkInfo('grandmother', traveller, c).truth).toBe('false');
+    expect(validDraft('grandmother', traveller, c)).toBe(false);
+    expect(moduleFor('grandmother').info!.onSent!(traveller, c)).toEqual([]);
+  });
+
   it('a draft naming an evil player is false, even with their right character', () => {
     const c = ctx(1);
     expect(checkInfo('grandmother', { type: 'character', characterId: 'godfather', playerSeatId: 's4' }, c).truth).toBe('false');

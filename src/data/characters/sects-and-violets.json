@@ -81,7 +81,7 @@
       "promptTitle": null,
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "Look for your first-night reading from the Storyteller.",
+      "abilityText": "When you gain this role, learn the shortest distance in seats from the Demon to a Minion.",
       "hints": [
         "Count the shorter distance around the table between a Demon and a Minion."
       ]
@@ -99,10 +99,11 @@
       "promptTitle": "Whose character will you ask about?",
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "Use your night prompt to pick the seat you want to ask about.",
+      "abilityText": "Every night, pick another player, excluding Travellers. You are shown one good and one evil character. Exactly one is their role.",
       "hints": [
         "Send the two character names privately after this choice."
-      ]
+      ],
+      "promptExcludesTravellers": true
     },
     {
       "id": "snakecharmer",
@@ -117,7 +118,7 @@
       "promptTitle": "Whom will you charm?",
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "Pick a living player when you wake.",
+      "abilityText": "Each night, pick a living player. If you find the Demon, trade characters and alignments with them. The new Snake Charmer is poisoned.",
       "hints": [
         "If a valid choice reaches a Demon, record the swap before the new Demon acts."
       ],
@@ -136,7 +137,7 @@
       "promptTitle": null,
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "Look for your count after the other night turns.",
+      "abilityText": "Each night, get a count of players whose abilities worked differently since dawn because another character’s ability affected them.",
       "hints": [
         "Review whose ability behaved differently because of another character."
       ]
@@ -154,7 +155,7 @@
       "promptTitle": null,
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "Look for a private answer about the day’s votes.",
+      "abilityText": "Starting on night two, find out whether any Demon cast a vote that day.",
       "hints": [
         "Check all votes from the day. A total without voter names leaves this to your notes."
       ]
@@ -172,7 +173,7 @@
       "promptTitle": null,
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "Look for a private answer about the day’s nominations.",
+      "abilityText": "Starting on night two, find out whether any Minion made a nomination that day.",
       "hints": [
         "Check who nominated during the day."
       ]
@@ -190,7 +191,7 @@
       "promptTitle": null,
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "Look for your reading after the night’s deaths.",
+      "abilityText": "Starting on night two, learn the number of evil players among the dead.",
       "hints": [
         "Read current alignments of the dead seats at this point of the night."
       ]
@@ -208,7 +209,7 @@
       "promptTitle": null,
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "Open Storyteller during the day to ask for your two statements.",
+      "abilityText": "Each day, you can privately ask the Storyteller for two pieces of information. One is true and the other is false.",
       "hints": [
         "Send your two statements in the player’s private conversation."
       ]
@@ -226,11 +227,12 @@
       "promptTitle": "Whose alignments will you compare?",
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "When you want your reading, pick two other seats.",
+      "abilityText": "On one night of your choice, pick two other players and learn whether their alignments match.",
       "hints": [
         "Check both alignments and send the answer to the player."
       ],
-      "promptOptional": true
+      "promptOptional": true,
+      "promptOnce": true
     },
     {
       "id": "philosopher",
@@ -245,11 +247,12 @@
       "promptTitle": "Which good ability will you take?",
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "Select the good character whose ability you want. You can wait for a later night.",
+      "abilityText": "On one night of your choice, gain the ability of a good character. If that character is in play, their player becomes drunk.",
       "hints": [
         "Record the borrowed ability in the grimoire and send any additional prompts privately."
       ],
-      "promptOptional": true
+      "promptOptional": true,
+      "promptOnce": true
     },
     {
       "id": "artist",
@@ -264,7 +267,7 @@
       "promptTitle": null,
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "Use the private Storyteller conversation for your question.",
+      "abilityText": "Once in the game, you may privately ask the Storyteller a yes-or-no question during the day.",
       "hints": [
         "Record when the question is used and send your answer privately."
       ]
@@ -282,7 +285,7 @@
       "promptTitle": null,
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "Make your guesses publicly on your first day with this character.",
+      "abilityText": "On your first day as the Juggler, publicly guess up to five players’ characters. That night, hear how many guesses were right.",
       "hints": [
         "Use the public guesses to prepare the count for the next night."
       ]
@@ -300,7 +303,7 @@
       "promptTitle": null,
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "Look for a private reading if your ability triggers.",
+      "abilityText": "If you die to a Demon attack, the Storyteller names two players. One of them is the Demon who killed you.",
       "hints": [
         "If the Demon’s kill triggered this ability, send the two names privately."
       ]
@@ -318,7 +321,7 @@
       "promptTitle": null,
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "The Storyteller handles your public claims.",
+      "abilityText": "You risk execution if you try to convince others that you are an Outsider.",
       "hints": [
         "Use a Storyteller execution if you rule on a claim."
       ]
@@ -336,7 +339,7 @@
       "promptTitle": null,
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "The Storyteller records the effect of your death.",
+      "abilityText": "Your death makes one player drunk for the rest of the game.",
       "hints": [
         "If this ability worked at death, record the drunkenness in the grimoire."
       ]
@@ -354,7 +357,7 @@
       "promptTitle": null,
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "The Storyteller handles any swap caused by your death.",
+      "abilityText": "When you die, the Demon may swap two players’ characters that night. They cannot choose another Demon.",
       "hints": [
         "Ask the Demon privately for a swap, then record both changes together."
       ]
@@ -372,7 +375,7 @@
       "promptTitle": null,
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "Make your choice publicly when the Storyteller announces your death.",
+      "abilityText": "When you learn you died, call out one living player in public. If that player is evil, your team loses.",
       "hints": [
         "Check the chosen player’s current alignment before continuing."
       ]
@@ -390,7 +393,7 @@
       "promptTitle": null,
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "Look for a private message identifying your twin.",
+      "abilityText": "You and a player on the opposite team learn each other’s roles. Executing the good twin gives evil the win. Good can only win once at least one twin is dead.",
       "hints": [
         "Choose and record the twin pair, then inform each of them privately."
       ]
@@ -408,7 +411,7 @@
       "promptTitle": "Whom will you curse?",
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "Choose the seat you want to curse in your night prompt.",
+      "abilityText": "Each night, choose a player to curse. A cursed player dies if they nominate the following day. The ability and any active curse end at three living players, counting Travellers.",
       "hints": [
         "Record the curse privately and watch for a nomination by that seat."
       ]
@@ -426,7 +429,7 @@
       "promptTitle": "Choose a player and a good character",
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "Pick the player and character you want to use for the next day.",
+      "abilityText": "Each night, assign someone a good character to claim the following day. The Storyteller may execute them if they fail to convincingly claim it.",
       "hints": [
         "Tell the player privately what to claim. Handle any execution as a Storyteller ruling."
       ]
@@ -444,7 +447,7 @@
       "promptTitle": "Choose a player and a character to give them",
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "Use the night prompt to name the player and character.",
+      "abilityText": "Each night after the first, pick a player and a character. They gain it if it is out of play. Making a Demon leaves tonight’s deaths to the Storyteller.",
       "hints": [
         "Check which characters are already in play. Record a valid change before resolving later turns."
       ]
@@ -462,7 +465,7 @@
       "promptTitle": "Whom will you attack?",
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "Choose your target when you wake.",
+      "abilityText": "After night one, choose someone to kill each night. Once per game, the first Outsider your attack would kill becomes an evil Fang Gu and you die instead. Setup has one extra Outsider.",
       "hints": [
         "Check for the first successful attack on an Outsider before confirming the death."
       ]
@@ -480,7 +483,7 @@
       "promptTitle": "Whom will you attack?",
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "Choose your target when you wake.",
+      "abilityText": "After night one, choose someone to kill each night. Minions you kill retain their abilities and each poisons the nearest Townsfolk on one side of them. Setup has one fewer Outsider.",
       "hints": [
         "If your Minion was killed by this ability, track their continued ability and poisoning."
       ]
@@ -498,7 +501,7 @@
       "promptTitle": "Whom will you attack?",
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "Choose your target when you wake.",
+      "abilityText": "Starting on night two, choose one player to kill each night. The nearest Townsfolk on each side of you is poisoned.",
       "hints": [
         "Track the nearest Townsfolk in each direction when checking poison."
       ]
@@ -516,7 +519,7 @@
       "promptTitle": "Whom will you attack?",
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "Choose your target when you wake.",
+      "abilityText": "Starting on night two, choose one player to kill each night. Townsfolk abilities give false information. Evil wins if a day ends without an execution.",
       "hints": [
         "Check Townsfolk information for falsehood and check for an execution before dusk."
       ]

@@ -208,12 +208,14 @@ describe('an old game exports as before (Review Focus 2)', () => {
 });
 
 describe('export coverage (review)', () => {
-  it('has a file for every table in the database', async () => {
+  it('exports every game-data table and keeps private setup drafts out of the ZIP', async () => {
     const db = await createTestDb();
     const { groupId } = await createGroup(db, 'G');
     const files = await exportGroup(db, groupId);
+    // Setup drafts hold private lobby assignments and are discarded when a game starts.
     const { rows } = await db.query<{ table_name: string }>(
-      `select table_name from information_schema.tables where table_schema = 'public' and table_type = 'BASE TABLE'`);
+      `select table_name from information_schema.tables
+       where table_schema = 'public' and table_type = 'BASE TABLE' and table_name <> 'game_setup_drafts'`);
     // player_games.csv is made from several tables (for Tableau), not a table of its own.
     expect(Object.keys(files).filter(f => f.endsWith('.csv') && f !== 'player_games.csv').sort()).toEqual(rows.map(r => `${r.table_name}.csv`).sort());
   });

@@ -149,6 +149,9 @@ async function startTeamInfo(db: Db, seat: SeatRow, characterId: string): Promis
        and t.released_at is not null and t.step_action_id is null
        and exists (select 1 from info_given r where r.game_id = $1 and r.player_id = $2
                      and r.info_type = 'role' and r.shown_character_id = $3)
+       and not exists (select 1 from role_changes rc where rc.game_id = $1 and rc.player_id = $2
+                         and (rc.from_character_id is distinct from rc.to_character_id
+                           or rc.from_alignment is distinct from rc.to_alignment))
      order by t.info_type = 'players', t.sent_at, t.id`,
     [seat.gameId, seat.playerId, characterId]);
   return rows.map(r => r.info_text);

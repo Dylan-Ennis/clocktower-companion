@@ -8,7 +8,7 @@ import { moduleOrNull } from '@/lib/characters/abilities/registry';
 import type { PastChoice } from '@/lib/characters/abilities/types';
 import { infoKindFor } from '@/lib/rules/info';
 import { actingCharacterFor, type NightSeat } from '@/lib/rules/nightChecklist';
-import { DECOY_PROMPT, duskPromptFor, mayChoose, type PlayerPrompt, type PromptHistory } from '@/lib/rules/prompts';
+import { DECOY_PROMPT, duskPromptFor, excludedPromptSeats, mayChoose, type PlayerPrompt, type PromptHistory } from '@/lib/rules/prompts';
 import { loadCarriedEffects } from '@/server/effects';
 import { loadNight, loadSnapshot, loadWakeFacts, lockNightGame, nightNumber, type Rings, type SnapshotSeat } from '@/server/nightLoad';
 import { answerRavenkeeper, answersOnTrigger, choiceLine, dropOwnNightInfo } from '@/server/nightInfo';
@@ -84,8 +84,13 @@ const OPEN_PROMPT = `
 export async function loadPromptHistory(tx: Db, gameId: string, phase: string): Promise<(seat: NightSeat) => Pick<PromptHistory, 'lastNight' | 'lastActed' | 'used'>> {
   const { rows: choices } = await tx.query<{
     seat_id: string; phase: string; acting_character_id: string; t1: string | null; t2: string | null; t3: string | null; target_character_id: string | null;
+    since_role_change: boolean;
   }>(
-    `select np.seat_id, np.phase, np.acting_character_id, t1.id as t1, t2.id as t2, t3.id as t3, a.target_character_id
+    `select np.seat_id, np.phase, np.acting_character_id, t1.id as t1, t2.id as t2, t3.id as t3, a.target_character_id,
+       not exists (
+         select 1 from role_changes rc where rc.game_id = a.game_id and rc.player_id = a.player_id
+           and rc.recorded_at > a.submitted_at and rc.from_character_id is distinct from rc.to_character_id
+       ) as since_role_change
      from night_prompts np
      join seats s on s.id = np.seat_id
      join night_actions a on a.game_id = np.game_id and a.phase = np.phase and a.player_id = s.player_id and a.character_id_used = np.acting_character_id
@@ -99,9 +104,11 @@ export async function loadPromptHistory(tx: Db, gameId: string, phase: string): 
   const carried = await loadCarriedEffects(tx, gameId, phase);
 
   return seat => {
-    const acting = actingCharacterFor(seat).id;
+    const acting = actingCharacterFor(seat);
     const made = choices
-      .filter(c => c.seat_id === seat.seatId && c.acting_character_id === acting && !exorcisms.some(e => e.seat_id === seat.seatId && e.phase === c.phase))
+      .filter(c => c.seat_id === seat.seatId && c.acting_character_id === acting.id
+        && (!acting.promptOnce || c.since_role_change)
+        && !exorcisms.some(e => e.seat_id === seat.seatId && e.phase === c.phase))
       .map((c): PastChoice & { night: number } => {
         const targetSeatIds = [c.t1, c.t2, c.t3].filter((t): t is string => t !== null);
         return { night: nightNumber(c.phase), targetSeatIds, characterId: c.target_character_id, choseNobody: targetSeatIds.length === 0 && c.target_character_id === null };
@@ -110,7 +117,8 @@ export async function loadPromptHistory(tx: Db, gameId: string, phase: string): 
     return {
       lastNight: made.find(c => c.night === nightNumber(phase) - 1) ?? null,
       lastActed: made.at(-1) ?? null,
-      used: carried.some(e => e.effect === 'used' && e.seatId === seat.seatId && e.sourceCharacterId === acting),
+      used: (acting.promptOnce === true && made.some(c => !c.choseNobody))
+        || carried.some(e => e.effect === 'used' && e.seatId === seat.seatId && e.sourceCharacterId === acting.id),
     };
   };
 }
@@ -223,6 +231,14 @@ function characterOptions(prompt: PromptRow, scriptId: string) {
     : characters;
 }
 
+function targetRules(p: PromptRow, snapshot: SnapshotSeat[]) {
+  // A Traveller added after dusk must be excluded from the real prompt too.
+  const notSeatIds = p.record_as === 'night_action'
+    ? excludedPromptSeats(getCharacter(p.acting_character_id), p.not_seat_ids, snapshot)
+    : p.not_seat_ids;
+  return { targets: p.targets_must_be, notSeatIds, allowSelf: p.allow_self };
+}
+
 /** The oldest open prompt for this seat tonight, or null. */
 export async function openPrompt(db: Db, seat: SeatRow): Promise<PromptView | null> {
   const { rows } = await db.query<PromptRow & { script_id: string }>(`${OPEN_PROMPT} order by np.sent_at, np.kind limit 1`, [seat.gameId, seat.id]);
@@ -236,9 +252,7 @@ export async function openPrompt(db: Db, seat: SeatRow): Promise<PromptView | nu
     count: p.choose_count,
     optional: p.optional,
     chooseCharacter: p.choose_character,
-    targets: p.targets_must_be,
-    notSeatIds: p.not_seat_ids,
-    allowSelf: p.allow_self,
+    ...targetRules(p, snapshot),
     players: snapshot.map(s => ({
       seatId: s.seatId, displayName: s.displayName, seatNumber: s.seatNumber, alive: s.aliveAtDusk && !s.looksDead, isYou: s.seatId === seat.id,
     })),
@@ -249,7 +263,7 @@ export async function openPrompt(db: Db, seat: SeatRow): Promise<PromptView | nu
 /** Whether a choice answers this prompt. The phone already keeps to it, but a phone is never trusted. */
 function answers(p: PromptRow, seatId: string, scriptId: string, snapshot: SnapshotSeat[], targets: string[], characterId: string | null): boolean {
   if (p.optional && targets.length === 0 && characterId === null) return true; // nobody
-  const rules = { targets: p.targets_must_be, notSeatIds: p.not_seat_ids, allowSelf: p.allow_self };
+  const rules = targetRules(p, snapshot);
   return targets.length === p.choose_count
     && new Set(targets).size === targets.length
     && targets.every(t => snapshot.some(s => s.seatId === t && mayChoose(rules, seatId, s)))

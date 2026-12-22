@@ -94,10 +94,8 @@ export async function loadInfoGrimoire(tx: Db, gameId: string, phase: string, lo
   const night = nightNumber(phase);
   const { rows: [executed] } = night > 1
     ? await tx.query<{ player_id: string }>(
-        `select nominee_id as player_id from nominations where game_id = $1 and phase = $2 and executed
-         union all
-         select player_id from deaths where game_id = $1 and phase = $2 and cause = 'virgin_trigger'
-         limit 1`,
+        `select player_id from deaths where game_id = $1 and phase = $2 and cause in ('execution', 'virgin_trigger')
+         order by created_at, id limit 1`,
         [gameId, `D${night - 1}`])
     : { rows: [] as { player_id: string }[] };
 

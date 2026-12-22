@@ -1,6 +1,6 @@
 import { createTestDb } from '@/server/testDb';
 import { suggestInfo, type RavenPreset } from '@/lib/rules/info';
-import { markDeath } from '@/server/day';
+import { addNomination, execute, markDeath, setVotes } from '@/server/day';
 import { loadActiveEffects } from '@/server/effects';
 import { dawn, openNight } from '@/server/night';
 import { loadInfoContext, sendInfo, sendTeamInfo, sentInfoFor, setRavenPreset, writeStepInfo } from '@/server/nightInfo';
@@ -15,6 +15,7 @@ import { resolution } from '@/lib/characters/abilities/resolution';
 import { moduleFor } from '@/lib/characters/abilities/registry';
 import { startedGame, type StartedGame } from '@/server/nightTestKit';
 import type { Db } from '@/server/db';
+import { addTraveller } from '@/server/travellers';
 
 let db: Db;
 let g: StartedGame;
@@ -81,6 +82,30 @@ describe('sendInfo', () => {
     expect(sent.get(g.seatOf('chef').id)).toEqual([
       { infoType: 'number', text: 'There are 0 pairs of evil players sitting next to each other.', truth: 'false', released: false, draft: { type: 'number', number: 0 }, counted: false },
     ]);
+  });
+});
+
+describe('Undertaker readings', () => {
+  it.each([true, false])('checks whether the execution actually killed the nominee (already dead: %s)', async alreadyDead => {
+    const game = await startedGame(db, TEN.map(role => role === 'mayor' ? 'undertaker' : role));
+    const undertaker = game.seatOf('undertaker');
+    const monk = game.seatOf('monk');
+    await openNight(db, game.gameId);
+    await dawn(db, game.gameId);
+    await revealNext(db, undertaker);
+    if (alreadyDead) await markDeath(db, game.gameId, monk.id);
+    const { nominationId } = await addNomination(db, game.gameId, game.seatOf('chef').id, monk.id);
+    await setVotes(db, game.gameId, nominationId, { count: 6 });
+    await execute(db, game.gameId, nominationId, { scarletWomanTakesOver: false });
+    await openNight(db, game.gameId);
+    const { rows } = await nightView(db, game.gameId);
+    expect(rows.some(row => row.kind === 'character' && row.seatId === undertaker.id)).toBe(!alreadyDead);
+    const info = await loadInfoContext(db, game.gameId, 'N2', undertaker.id);
+    expect(info.executedSeatId).toBe(alreadyDead ? null : monk.id);
+    await dawn(db, game.gameId);
+    const card = await revealNext(db, undertaker);
+    if (alreadyDead) expect(card).toMatchObject({ kind: 'nothing' });
+    else expect(card).toEqual({ kind: 'info', text: 'The player executed today was the Monk.' });
   });
 });
 
@@ -380,6 +405,17 @@ describe('Bad Moon Rising info', () => {
       });
       expect(e.player_id).toBe(g.seats.find(s => s.id === draft.playerSeatId)!.playerId);
       expect((await rows()).find(r => r.player_id === g.seatOf('grandmother').playerId)).toMatchObject({ info_type: 'character', info_is_true: 'true' });
+    });
+
+    it('refuses to mark a late Traveller as the Grandmother’s grandchild', async () => {
+      const traveller = await addTraveller(db, g.gameId, { playerName: 'Late Traveller', alignment: 'good' });
+      await expect(sendInfo(db, g.gameId, id('grandmother'), {
+        draft: { type: 'character', characterId: 'sailor', playerSeatId: traveller.seatId },
+      })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+      expect(await effectRows()).toEqual([]);
+      const draft = await suggested();
+      await sendInfo(db, g.gameId, id('grandmother'), { draft });
+      expect((await effectRows())[0].player_id).not.toBe(traveller.playerId);
     });
 
     it('sending again with another player moves the mark', async () => {

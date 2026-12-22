@@ -432,9 +432,10 @@ export async function confirmStep(db: Db, gameId: string, input: { seatId: strin
       actionId = made.id;
     }
 
-    // As in the kill box: nobody dies twice. (Checked after the undo, which a refusal rolls back.)
+    // Check deaths after the undo, with revivals in this result taking effect before its deaths.
+    const deathsWithoutRevival = chosen.deaths.filter(d => !chosen.revivals.some(r => r.seatId === d.seatId));
     const { rows: dead } = await tx.query(
-      'select 1 from seats where game_id = $1 and id = any($2::uuid[]) and not is_alive limit 1', [gameId, chosen.deaths.map(d => d.seatId)]);
+      'select 1 from seats where game_id = $1 and id = any($2::uuid[]) and not is_alive limit 1', [gameId, deathsWithoutRevival.map(d => d.seatId)]);
     if (dead.length) throw new AppError('BAD_REQUEST', 'That player is already marked dead. Undo that death first, then confirm this step.');
     // Nor does anyone only seem to die twice (a Zombuul marked by hand or by a later step, then by its own step, which comes first).
     const { rows: [seemed] } = await tx.query<{ by: string | null }>(

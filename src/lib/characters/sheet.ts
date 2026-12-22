@@ -17,7 +17,7 @@ const GROUPS: { team: SheetTeam; label: string }[] = [
 
 /** When a character wakes on its own; null if it never does (or only when something happens to it). */
 function wakes(c: Character): string | null {
-  if (c.wake === 'triggered') return null;
+  if (c.wake === 'triggered' || c.actionType === 'receive_only') return null;
   const first = c.firstNightOrder !== null;
   const others = c.otherNightOrder !== null;
   if (first && others) return 'First night and each night';

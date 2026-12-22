@@ -22,10 +22,15 @@ describe('buildNightChecklist', () => {
     expect(ids(steps)).toEqual(['dusk', 's1:poisoner', 's8:monk', 's6:imp', 's7:ravenkeeper', 's5:empath', 'dawn']);
     expect(find(steps, x => x.actingAs === 'ravenkeeper').trigger).toBe('died_tonight');
   });
-  it('undertaker only after an execution', () => {
+  it('undertaker wakes only after someone dies by execution', () => {
     const seats = [...base, s('s9', 'undertaker')];
     expect(ids(buildNightChecklist(ctx({ night: 2, seats, playerCount: 9 })))).not.toContain('s9:undertaker');
-    expect(ids(buildNightChecklist(ctx({ night: 2, seats, playerCount: 9, executedToday: true }))))
+    expect(ids(buildNightChecklist(ctx({ night: 2, seats, playerCount: 9, executedToday: true })))).not.toContain('s9:undertaker');
+    const today: NightContext['today'] = {
+      deaths: [{ seatId: 's2', characterId: 'washerwoman', team: 'townsfolk', cause: 'virgin_trigger' }],
+      dayAbilities: [],
+    };
+    expect(ids(buildNightChecklist(ctx({ night: 2, seats, playerCount: 9, executedToday: true, today }))))
       .toEqual(['dusk', 's1:poisoner', 's8:monk', 's6:imp', 's7:ravenkeeper', 's5:empath', 's9:undertaker', 'dawn']);
   });
   it('6 players: no minion or demon info on night 1', () => {

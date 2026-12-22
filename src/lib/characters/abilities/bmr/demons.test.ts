@@ -320,8 +320,10 @@ describe('the Shabaloth', () => {
     expect(act('shabaloth', night(dead(CAST, 'gossip'), [], others), 'goon', 'sailor').choices).toEqual([]);
   });
 
-  it('a player it chooses again tonight is not offered: they would only die again', () => {
-    expect(act('shabaloth', night(dead(CAST, 'gossip', 'fool'), [], chose('gossip', 'fool')), 'gossip', 'goon').choices).toMatchObject([{ seatIds: ['fool'] }]);
+  it('can regurgitate a player even when that player is attacked again the same night', () => {
+    const result = act('shabaloth', night(dead(CAST, 'gossip', 'fool', 'tealady'), [], chose('gossip', 'fool')), 'gossip', 'goon');
+    expect(result.choices).toMatchObject([{ seatIds: ['gossip', 'fool'] }]);
+    expect(result.revivalResults?.gossip).toMatchObject({ revivals: [{ seatId: 'gossip' }], deaths: [kill('gossip', 'shabaloth'), kill('goon', 'shabaloth')] });
   });
 
   it('exorcised (no choice reaches it) it may still bring someone back; drunk or poisoned not', () => {

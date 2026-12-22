@@ -6,8 +6,8 @@ export const shabaloth: CharacterModule = {
   id: 'shabaloth',
   /**
    * Kills the two players it chose, in that order. The Storyteller may first bring back one player it
-   * chose last night who is dead now, even if it was exorcised tonight. One it chose again tonight is
-   * left out: they would only die again.
+   * chose last night who is dead now, even if it was exorcised tonight. The revived player is alive
+   * when tonight's targets resolve and can be killed again.
    */
   resolve(action, state) {
     const result = demonAttack(action, state);
@@ -15,7 +15,7 @@ export const shabaloth: CharacterModule = {
     // Bringing someone back comes before the new choice, so a Goon among those doesn't stop it.
     if (!me || !isHealthy(me, beforeTurn(state).effects)) return result;
     const chosen = state.lastNight?.find(c => c.seatId === me.seatId && c.actingAs === action.actingAs)?.targetSeatIds ?? [];
-    const seatIds = chosen.filter(id => !action.targetSeatIds.includes(id) && state.seats.some(s => s.seatId === id && !s.alive));
+    const seatIds = chosen.filter(id => state.seats.some(s => s.seatId === id && !s.alive));
     if (!seatIds.length) return result;
     return {
       ...result,

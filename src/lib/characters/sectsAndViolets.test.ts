@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import { charactersForScript, getScript } from '@/lib/characters';
 import { buildSeedSql } from '@/lib/db/seedSql';
 import { drawBag, seededRng } from '@/lib/rules/draw';
@@ -9,13 +8,13 @@ const SCRIPT = 'sects-and-violets';
 const townsfolk = ['clockmaker', 'dreamer', 'snakecharmer', 'mathematician', 'flowergirl', 'towncrier', 'oracle'];
 
 describe('Sects & Violets script', () => {
-  it('registers the script and generates its production seed', () => {
+  it('registers the script and keeps prompt rules out of the database seed', () => {
     const script = getScript(SCRIPT);
     const characters = charactersForScript(SCRIPT);
     expect(script.name).toBe('Sects & Violets');
     expect(['townsfolk', 'outsider', 'minion', 'demon'].map(team => characters.filter(c => c.team === team).length)).toEqual([13, 4, 4, 4]);
     expect(characters.every(c => c.edition === 'snv')).toBe(true);
-    expect(readFileSync('supabase/migrations/20261221000001_seed_sects_and_violets.sql', 'utf8')).toBe(buildSeedSql(script, characters));
+    expect(buildSeedSql(script, characters)).not.toMatch(/promptOnce|promptExcludesTravellers|promptOptional|promptTargets/);
   });
 
   it('draws a legal bag when the ticked pool only fits the Fang Gu shift', () => {

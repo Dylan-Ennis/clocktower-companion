@@ -6,7 +6,7 @@ import { deathOutcome } from '@/lib/characters/abilities/deaths';
 import { resolution } from '@/lib/characters/abilities/resolution';
 import type { CharacterModule, PlannedDeath, StepResult } from '@/lib/characters/abilities/types';
 import type { DaySeat } from '@/lib/rules/day';
-import { daySeats, dayView, markDeath, undoDeath } from '@/server/day';
+import { daySeats, dayView, markDeath, recordMoonchildPick, undoDeath } from '@/server/day';
 import type { Db } from '@/server/db';
 import { dawn, openNight } from '@/server/night';
 import { sendInfo, sentInfoFor } from '@/server/nightInfo';
@@ -848,6 +848,26 @@ describe('the Demons, night after night', () => {
     beforeEach(() => nightTwo(castWith('shabaloth').map(c => c === 'fool' ? 'gambler' : c), 'bad-moon-rising'));
     const bring = async (...who: string[]) => confirm('shabaloth', { ...(await prefill('shabaloth')), revivals: who.map(id) });
 
+    it('records reviving and killing the same target in one turn and undoes both together', async () => {
+      await submit('shabaloth', 'gossip', 'courtier');
+      await confirm('shabaloth');
+      await nextNight();
+      await submit('shabaloth', 'gossip', 'chambermaid');
+      const result = (await row('shabaloth')).step?.revivalPreviews?.[id('gossip')]?.result;
+      expect(result).toMatchObject({
+        revivals: [id('gossip')], deaths: [{ seatId: id('gossip') }, { seatId: id('chambermaid') }],
+      });
+      await confirm('shabaloth', result);
+      expect(await deathsIn('N3')).toEqual([player('gossip'), player('chambermaid')]);
+      expect([await alive('gossip'), await alive('chambermaid')]).toEqual([false, false]);
+      await undo('shabaloth');
+      expect(await deathsIn('N3')).toEqual([]);
+      expect([await alive('gossip'), await alive('chambermaid')]).toEqual([false, true]);
+      await confirm('shabaloth', result);
+      await dawn(db, g.gameId);
+      expect((await dayView(db, g.gameId))!.diedLastNightSeatIds).toEqual([id('chambermaid')]);
+    });
+
     it('kills two, and the next night may bring one of them back, with their ability as new', async () => {
       const p = (await openPrompt(db, g.seatOf('courtier')))!;
       await submitPrompt(db, g.seatOf('courtier'), { promptId: p.promptId, targetSeatIds: [], characterId: 'sailor' });
@@ -1027,6 +1047,25 @@ describe('the Demons, night after night', () => {
     expect(await row('shabaloth')).toMatchObject({ step: { outOfDate: true } });
     await confirm('shabaloth', { ...noRevival, revivals: [id('tealady')] });
     expect(await deathsIn('N3')).toEqual([player('chambermaid'), player('innkeeper')]);
+  });
+
+  it('keeps a regurgitated and re-killed Moonchild out of the dawn announcements and choices', async () => {
+    const cast = ['gossip', 'sailor', 'professor', 'innkeeper', 'pacifist', 'moonchild', 'assassin', 'shabaloth'];
+    await nightTwo(cast, 'bad-moon-rising');
+    await submit('shabaloth', 'moonchild', 'gossip');
+    await confirm('shabaloth');
+    await dawn(db, g.gameId);
+    const moonchild = id('moonchild');
+    await recordMoonchildPick(db, g.gameId, moonchild, id('shabaloth'));
+    for (const seat of g.seats) await revealNext(db, seat);
+    await openNight(db, g.gameId);
+
+    await submit('shabaloth', 'moonchild', 'pacifist');
+    const repeat = (await row('shabaloth')).step!.revivalPreviews![moonchild].result;
+    await confirm('shabaloth', repeat);
+    await dawn(db, g.gameId);
+    expect(await dayView(db, g.gameId)).toMatchObject({ diedLastNightSeatIds: [id('pacifist')], moonchildPicks: [] });
+    await expect(recordMoonchildPick(db, g.gameId, moonchild, id('sailor'))).rejects.toMatchObject({ code: 'INVALID_STATE' });
   });
 
   it('the Po: nobody one night, three the next', async () => {

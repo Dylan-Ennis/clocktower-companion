@@ -73,10 +73,13 @@ export const asSeat = (seat: NightSeat, index: number): SeatState => ({
  * Whether this character wakes for this seat tonight: it has a night order, and its module's `wakes`
  * (if any) agrees. The checklist and the phone's question both ask here.
  */
-export function wakesTonight(c: Character, seat: SeatState, night: number, facts: WakeFacts): boolean {
+export function wakesTonight(c: Character, seat: SeatState, night: number, facts: WakeFacts, duskSeats?: readonly NightSeat[]): boolean {
   if ((night === 1 ? c.firstNightOrder : c.otherNightOrder) === null) return false;
   const { executedToday, becameDemonTodaySeatId, today = { deaths: [], dayAbilities: [] }, tonightDeaths = [], carried } = facts;
-  return moduleFor(c.id).wakes?.({ night, seat, executedToday, becameDemonTodaySeatId, today, tonightDeaths, carried }) ?? true;
+  return moduleFor(c.id).wakes?.({
+    night, seat, executedToday, becameDemonTodaySeatId, today, tonightDeaths, carried,
+    livingAtDusk: duskSeats?.filter(s => s.aliveAtDusk && !s.looksDead).length,
+  }) ?? true;
 }
 
 /** The ST's checklist for one night, in official night order. */
@@ -113,7 +116,7 @@ export function buildNightChecklist(ctx: NightContext): ChecklistStep[] {
     const confirmed = ctx.confirmed?.filter(s => s.seatId === seat.seatId) ?? [];
     if (!canAct && !confirmed.length) return;
     const acting = actingCharacterFor(seat);
-    const wakes = (c: Character) => (canAct && wakesTonight(c, { ...asSeat(seat, index), alive }, ctx.night, ctx))
+    const wakes = (c: Character) => (canAct && wakesTonight(c, { ...asSeat(seat, index), alive }, ctx.night, ctx, ctx.seats))
       || confirmed.some(s => s.actingAs === c.id && orderOf(c) !== null);
     if (seat.seatId === ctx.becameDemonTodaySeatId) {
       for (const c of takesOver) if (c.id !== acting.id && wakes(c)) entries.push({ order: orderOf(c)!, step: characterStep(seat, c) });
