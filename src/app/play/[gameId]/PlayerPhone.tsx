@@ -90,7 +90,9 @@ export function PlayerPhone() {
           const updated = current.prompt;
           // Cover a replacement question until the player taps. Keep their picks on a header change.
           if (updated?.promptId !== displayedId) return null;
-          return p.header !== updated.header ? updated : p;
+          const rosterChanged = p.players.length !== updated.players.length
+            || p.players.some((player, index) => player.seatId !== updated.players[index]?.seatId);
+          return p.header !== updated.header || rosterChanged ? updated : p;
         });
       }
       setError('');

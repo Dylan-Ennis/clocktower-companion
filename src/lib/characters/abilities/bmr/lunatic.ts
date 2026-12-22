@@ -1,6 +1,6 @@
-import type { Team } from '@/lib/characters';
+import { regularPlayerCount, type Team } from '@/lib/characters';
 import { seededPick } from '@/lib/rules/seeded';
-import { charOf, inGame, renderDemonInfo, teamOf, TEAM_INFO_MIN_PLAYERS } from '@/lib/rules/infoHelpers';
+import { charOf, renderDemonInfo, teamOf, TEAM_INFO_MIN_PLAYERS } from '@/lib/rules/infoHelpers';
 import type { InfoContext } from '@/lib/rules/info';
 import type { CharacterModule } from '../types';
 
@@ -8,7 +8,7 @@ const realMinions = (ctx: InfoContext) => ctx.seats.filter(s => teamOf(s) === 'm
 
 /** One other, non-Minion player per real Minion, in seat order. */
 export function suggestLunaticMinions(seats: readonly { seatId: string; team: Team }[], receiverSeatId: string, seed: string): string[] {
-  const pool = seats.filter(s => s.team !== 'minion' && s.seatId !== receiverSeatId);
+  const pool = seats.filter(s => s.team !== 'minion' && s.team !== 'traveller' && s.seatId !== receiverSeatId);
   const count = Math.min(seats.filter(s => s.team === 'minion').length, pool.length);
   const picked = new Set<string>();
   for (let i = 0; i < count; i++) {
@@ -34,7 +34,7 @@ export const lunatic: CharacterModule = {
      * none of them a Minion or the Lunatic, and the game's own bluffs. The Storyteller may change any of it.
      */
     suggest(ctx) {
-      if (ctx.night !== 1 || ctx.seats.length < TEAM_INFO_MIN_PLAYERS) return null;
+      if (ctx.night !== 1 || regularPlayerCount(ctx.seats) < TEAM_INFO_MIN_PLAYERS) return null;
       const minionSeatIds = suggestLunaticMinions(ctx.seats.map(s => ({ seatId: s.seatId, team: teamOf(s) })), ctx.receiverSeatId, ctx.seed);
       return { type: 'demon_info', minionSeatIds, bluffIds: ctx.bluffs };
     },
@@ -42,11 +42,11 @@ export const lunatic: CharacterModule = {
     check: () => ({ truth: 'n_a', involvesRegistration: false }),
     /** The right number of different other players, and three different good characters. */
     valid(draft, ctx) {
-      if (draft.type !== 'demon_info' || ctx.night !== 1 || ctx.seats.length < TEAM_INFO_MIN_PLAYERS) return false;
+      if (draft.type !== 'demon_info' || ctx.night !== 1 || regularPlayerCount(ctx.seats) < TEAM_INFO_MIN_PLAYERS) return false;
       const { minionSeatIds, bluffIds } = draft;
       if (!Array.isArray(minionSeatIds) || !Array.isArray(bluffIds)) return false;
       return minionSeatIds.length === realMinions(ctx) && new Set(minionSeatIds).size === minionSeatIds.length
-        && minionSeatIds.every(id => inGame(ctx, id) && id !== ctx.receiverSeatId)
+        && minionSeatIds.every(id => id !== ctx.receiverSeatId && ctx.seats.some(s => s.seatId === id && teamOf(s) !== 'traveller'))
         && bluffIds.length === 3 && new Set(bluffIds).size === 3 && bluffIds.every(id => charOf(id)?.defaultAlignment === 'good');
     },
     render: (draft, ctx) => (draft.type === 'demon_info' ? renderDemonInfo(draft, ctx) : ''),

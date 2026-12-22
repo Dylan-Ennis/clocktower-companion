@@ -56,6 +56,7 @@ export async function winSuggestion(db: Db, gameId: string): Promise<{ win: WinS
 
   // How the most recent Demon died (a starpassed Imp's seat still says imp).
   const demonPlayers = new Set(seats.filter(s => getCharacter(s.characterId).team === 'demon').map(s => s.playerId));
+  const travellerPlayers = new Set(seats.filter(s => getCharacter(s.characterId).team === 'traveller').map(s => s.playerId));
   const demonDeath = newestFirst.find(d => demonPlayers.has(d.player_id));
 
   // A character whose team loses if they are executed (the Saint), executed today.
@@ -70,7 +71,7 @@ export async function winSuggestion(db: Db, gameId: string): Promise<{ win: WinS
     isDay,
     phase,
     demonDeathCause: demonDeath?.cause ?? null,
-    lastDeathCause: newestFirst[0]?.cause ?? null,
+    lastDeathCause: newestFirst.find(d => !travellerPlayers.has(d.player_id))?.cause ?? null,
     saintExecutedToday: saint ? { impaired: saint.impaired } : null,
     executedToday: executedPlayer !== null,
     extraDay: extraDay ? { phase: extraDay.endsOnPhase, executedAlignment } : null,
@@ -87,14 +88,15 @@ export async function endGame(
     const { rows: [{ final_day }] } = await tx.query<{ final_day: number }>(
       `select coalesce(max(substring(phase from 2)::int), 0)::int as final_day from phases where game_id = $1 and phase like 'D%'`, [gameId]);
     const { rows: [{ alive }] } = await tx.query<{ alive: number }>(
-      'select count(*)::int as alive from seats where game_id = $1 and is_alive', [gameId]);
+      'select count(*)::int as alive from seats where game_id = $1 and is_alive and traveller_departed_at is null', [gameId]);
     await tx.query(
       `update games set status = 'ended', ended_at = now(), winning_team = $2, win_reason = $3, notes = $4,
                         final_day = $5, final_alive_count = $6, day_timer_ends_at = null
        where id = $1`,
       [gameId, input.winningTeam, input.winReason, input.notes, final_day, alive]);
     await tx.query(
-      `update seats set final_character_id = current_character_id, final_alignment = current_alignment, survived = is_alive
+      `update seats set final_character_id = current_character_id, final_alignment = current_alignment,
+                       survived = case when traveller_departed_at is null then is_alive end
        where game_id = $1`, [gameId]);
     await tx.query('update night_prompts set closed_at = now() where game_id = $1 and closed_at is null', [gameId]);
     await tx.query('update phases set ended_at = now() where game_id = $1 and ended_at is null', [gameId]);

@@ -8,9 +8,11 @@ import { isUuid } from '@/server/sql';
 
 /**
  * The table: what everyone in the room may know, right now. It is shown on a shared screen and on
- * every phone, so it never carries a character, a team, an id or a channel name.
+ * every phone. Traveller names are public, and every alignment and regular role stays private.
  */
-export type TableSeat = { seatNumber: number; name: string; dead: boolean; ghostVoteUsed: boolean };
+export type TableSeat = {
+  seatNumber: number; name: string; dead: boolean; ghostVoteUsed: boolean; travellerRole?: string; travellerAbility?: string;
+};
 
 export type TableView = {
   roomCode: string;
@@ -74,10 +76,12 @@ export async function tableView(db: Db, gameId: string, opts: { now?: Date } = {
      from games where id = $1`, [gameId]);
   if (!g) throw new AppError('NOT_FOUND', 'Game not found');
 
-  const { rows } = await db.query<PublicLifeRow & { seat_number: number; display_name: string; ghost_vote_used: boolean }>(
-    `select s.seat_number, p.display_name, s.ghost_vote_used, ${PUBLIC_LIFE_SQL}
+  const { rows } = await db.query<PublicLifeRow & {
+    seat_number: number; display_name: string; ghost_vote_used: boolean; traveller_role: string | null; traveller_ability: string | null;
+  }>(
+    `select s.seat_number, p.display_name, s.ghost_vote_used, s.traveller_role, s.traveller_ability, ${PUBLIC_LIFE_SQL}
      from seats s join players p on p.id = s.player_id
-     where s.game_id = $1 order by s.seat_number`,
+     where s.game_id = $1 and s.traveller_departed_at is null order by s.seat_number`,
     [gameId, g.current_phase ?? '']);
 
   const byDay = g.status === 'in_progress' && !!g.current_phase?.startsWith('D');
@@ -90,7 +94,11 @@ export async function tableView(db: Db, gameId: string, opts: { now?: Date } = {
       const alive = g.status === 'ended' ? r.is_alive : publiclyAlive(g.current_phase, r);
       // A ghost vote only exists for the dead, so a seat shown as alive never reports one: a vote
       // changed during the night can't give away tonight's death.
-      return { seatNumber: r.seat_number, name: r.display_name, dead: !alive, ghostVoteUsed: !alive && r.ghost_vote_used };
+      return {
+        seatNumber: r.seat_number, name: r.display_name, dead: !alive, ghostVoteUsed: !alive && r.ghost_vote_used,
+        ...(r.traveller_role ? { travellerRole: r.traveller_role } : {}),
+        ...(r.traveller_ability ? { travellerAbility: r.traveller_ability } : {}),
+      };
     }),
     timer: byDay && g.day_timer_ends_at ? { endsAt: iso(g.day_timer_ends_at) } : null,
     now: iso(g.now),

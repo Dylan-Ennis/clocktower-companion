@@ -1,5 +1,5 @@
 export type Team = 'townsfolk' | 'outsider' | 'minion' | 'demon' | 'traveller';
-export type Edition = 'tb' | 'bmr' | 'snv';
+export type Edition = 'tb' | 'bmr' | 'snv' | 'shared';
 export type Alignment = 'good' | 'evil';
 export type ActionType =
   | 'choose_one_player'

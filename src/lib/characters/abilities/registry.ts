@@ -1,3 +1,4 @@
+import { TRAVELLER_ID } from '@/lib/characters';
 import { setRegistrationLookup } from '@/lib/rules/infoHelpers';
 import { setDeathHooksLookup } from './deaths';
 import { setNeverWorksLookup } from './health';
@@ -52,6 +53,7 @@ import { po } from './bmr/po';
 import { sectsAndVioletsModules } from './snv';
 
 const MODULES: CharacterModule[] = [
+  { id: TRAVELLER_ID },
   washerwoman,
   librarian,
   investigator,

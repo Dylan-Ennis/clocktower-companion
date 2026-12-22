@@ -1,4 +1,4 @@
-import { charactersForScript, getCharacter, getScript, type Alignment } from '@/lib/characters';
+import { charactersForScript, getCharacter, getScript, TRAVELLER_ID, type Alignment } from '@/lib/characters';
 import { MAX_MESSAGE } from '@/server/chat';
 import type { Db } from '@/server/db';
 import { recordRuledDeath, undoRuledExecution } from '@/server/day';
@@ -45,7 +45,8 @@ interface RulingSeat {
 async function rulingSeat(db: Db, gameId: string, seatId: string): Promise<RulingSeat> {
   if (!isUuid(seatId)) throw new AppError('NOT_FOUND', 'Seat not found');
   const { rows: [seat] } = await db.query<RulingSeat>(
-    'select id, player_id, current_character_id, current_alignment, channel_key from seats where game_id = $1 and id = $2',
+    `select id, player_id, current_character_id, current_alignment, channel_key
+     from seats where game_id = $1 and id = $2 and traveller_departed_at is null`,
     [gameId, seatId]);
   if (!seat) throw new AppError('NOT_FOUND', 'Seat not found');
   return seat;
@@ -125,6 +126,7 @@ async function changeRoles(tx: Db, game: NightGame, phase: string, changes: Role
   const assigned = [];
   for (const change of changes) {
     const seat = await rulingSeat(tx, gameId, change.seatId);
+    if (seat.current_character_id === TRAVELLER_ID) throw new AppError('BAD_REQUEST', 'Manage this player in Travellers');
     if (!allowed.has(change.characterId)) throw new AppError('BAD_REQUEST', 'Choose a character on this script');
     if (change.characterId !== seat.current_character_id || change.alignment !== seat.current_alignment) assigned.push({ change, seat });
   }

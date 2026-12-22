@@ -237,17 +237,24 @@ export async function resendRole(db: Db, gameId: string, seatId: string): Promis
     const game = await lockGame(tx, gameId);
     if (game.status !== 'in_progress' || !game.current_phase) throw new AppError('INVALID_STATE', 'The game is not running');
     if (!isUuid(seatId)) throw new AppError('NOT_FOUND', 'Seat not found');
-    const { rows } = await tx.query<{ player_id: string; current_character_id: string; drunk_shown_character_id: string | null }>(
-      'select player_id, current_character_id, drunk_shown_character_id from seats where id = $1 and game_id = $2',
+    const { rows } = await tx.query<{
+      player_id: string; current_character_id: string; drunk_shown_character_id: string | null; traveller_info: string | null;
+    }>(
+      `select s.player_id, s.current_character_id, s.drunk_shown_character_id,
+              (select i.info_text from info_given i
+               where s.is_traveller and i.game_id = s.game_id and i.player_id = s.player_id and i.info_type = 'role'
+               order by i.sent_at, i.id limit 1) as traveller_info
+       from seats s where s.id = $1 and s.game_id = $2 and s.traveller_departed_at is null`,
       [seatId, gameId],
     );
     const s = rows[0];
     if (!s) throw new AppError('NOT_FOUND', 'Seat not found');
     const hasShownRole = showsAnother(s.current_character_id);
     await tx.query(
-      `insert into info_given (game_id, phase, player_id, info_type, shown_character_id, info_is_true, released_at)
-       values ($1, $2, $3, 'role_reminder', $4, $5, now())`,
-      [gameId, game.current_phase, s.player_id, hasShownRole ? s.drunk_shown_character_id : s.current_character_id, hasShownRole ? 'false' : 'true'],
+      `insert into info_given (game_id, phase, player_id, info_type, shown_character_id, info_is_true, info_text, released_at)
+       values ($1, $2, $3, 'role_reminder', $4, $5, $6, now())`,
+      [gameId, game.current_phase, s.player_id, hasShownRole ? s.drunk_shown_character_id : s.current_character_id,
+        hasShownRole ? 'false' : 'true', s.traveller_info],
     );
     await logEvent(tx, { gameId, phase: game.current_phase, actor: 'st', type: 'role_resent', payload: { seatId } });
   });

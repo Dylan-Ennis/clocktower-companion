@@ -1,0 +1,104 @@
+'use client';
+
+import { useState, type FormEvent } from 'react';
+import { Button, Card, Input, Label, Select } from '@/components/ui';
+import { useConfirm } from '@/components/ui/Confirm';
+import { api } from '@/lib/client/api';
+import type { StView } from './types';
+
+export function PlayingPlayers({ view, act }: { view: StView; act: (fn: () => Promise<unknown>) => Promise<void> }) {
+  const confirm = useConfirm();
+  const [playerName, setPlayerName] = useState('');
+  const [roleName, setRoleName] = useState('');
+  const [ability, setAbility] = useState('');
+  const [alignment, setAlignment] = useState<'good' | 'evil'>('good');
+  const [saving, setSaving] = useState(false);
+  const endpoint = `/api/games/${view.game.id}/st/travellers`;
+  const playersUrl = `/api/games/${view.game.id}/st/players`;
+
+  async function add(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setSaving(true);
+    try {
+      await act(async () => {
+        await api(endpoint, { method: 'POST', body: { playerName, roleName, ability, alignment } });
+        setPlayerName('');
+        setRoleName('');
+        setAbility('');
+        setAlignment('good');
+      });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Card>
+      <h2 className="text-lg">Players</h2>
+      <p className="mt-1 text-sm text-mist">New arrivals join as Travellers. Returning players can claim their original seat by name in room {view.game.roomCode}.</p>
+      {view.seats.length > 0 && (
+        <ul aria-label="Players in the game" className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          {view.seats.map(seat => (
+            <li key={seat.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-violet-300/25 px-3 py-2">
+              <div className="min-w-0">
+                <p className="break-words">{seat.seatNumber}. {seat.displayName}</p>
+                {seat.travellerRole && <p className="text-sm text-mist">{seat.travellerRole} · {seat.alignment === 'evil' ? 'Evil' : 'Good'}</p>}
+              </div>
+              <Button variant="ghost" block={false} aria-label={`Remove ${seat.displayName}`}
+                onClick={async () => {
+                  if (await confirm(`Remove ${seat.displayName} from the game?`)) {
+                    await act(() => api(playersUrl, { method: 'DELETE', body: { seatId: seat.id } }));
+                  }
+                }}>Remove</Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {!!view.departedSeats?.length && (
+        <div className="mt-4">
+          <h3 className="text-sm text-mist">Removed players</h3>
+          <ul className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {view.departedSeats.map(seat => (
+              <li key={seat.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-mist/20 px-3 py-2">
+                <span className="min-w-0 break-words">{seat.displayName}</span>
+                <Button variant="ghost" block={false} aria-label={`Return ${seat.displayName}`}
+                  onClick={() => act(() => api(playersUrl, { method: 'PATCH', body: { seatId: seat.id } }))}>Return</Button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <details className="mt-3 rounded-lg border border-gold/25 p-3">
+        <summary className="cursor-pointer text-gold">Add a Traveller</summary>
+        <form onSubmit={add} className="mt-4 grid gap-3">
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div>
+              <Label htmlFor="traveller-player">Player name</Label>
+              <Input id="traveller-player" value={playerName} maxLength={24} required onChange={event => setPlayerName(event.target.value)} />
+            </div>
+            <div>
+              <Label htmlFor="traveller-role">Traveller role</Label>
+              <Input id="traveller-role" value={roleName} maxLength={80} placeholder="Traveller" onChange={event => setRoleName(event.target.value)} />
+            </div>
+            <div>
+              <Label htmlFor="traveller-alignment">Private alignment</Label>
+              <Select id="traveller-alignment" value={alignment} onChange={event => setAlignment(event.target.value === 'evil' ? 'evil' : 'good')}>
+                <option value="good">Good</option>
+                <option value="evil">Evil</option>
+              </Select>
+            </div>
+          </div>
+          <div>
+            <Label htmlFor="traveller-ability">Public ability note (optional)</Label>
+            <Input id="traveller-ability" value={ability} maxLength={500} onChange={event => setAbility(event.target.value)} />
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <Button type="submit" block={false} disabled={saving || !playerName.trim()}>Add Traveller</Button>
+            <a href="https://wiki.bloodontheclocktower.com/Travellers" target="_blank" rel="noreferrer"
+              className="text-sm text-gold underline underline-offset-4">Traveller reference</a>
+          </div>
+        </form>
+      </details>
+    </Card>
+  );
+}

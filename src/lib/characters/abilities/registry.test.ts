@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { scriptsList, charactersForScript, getCharacter } from '@/lib/characters';
+import { scriptsList, charactersForScript, getCharacter, TRAVELLER_ID } from '@/lib/characters';
 import { allModules, buildModuleIndex, moduleFor, moduleOrNull } from './registry';
 
 describe('ability registry', () => {
@@ -16,9 +16,8 @@ describe('ability registry', () => {
     }
   });
   it('has unique ids for every bundled character', () => {
-    const characterCount = scriptsList().flatMap(s => charactersForScript(s.id)).length;
-    expect(allModules()).toHaveLength(characterCount);
-    expect(new Set(allModules().map((m) => m.id)).size).toBe(characterCount);
+    const ids = scriptsList().flatMap(s => s.characterIds);
+    expect(allModules().map(m => m.id).sort()).toEqual([...ids, TRAVELLER_ID].sort());
   });
   it('carries the plain flags', () => {
     expect(moduleFor('baron').outsiderShifts).toEqual([2]);

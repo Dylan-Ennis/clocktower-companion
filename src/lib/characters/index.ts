@@ -13,8 +13,15 @@ interface ScriptFile {
 /** Bundled script files. Later scripts are appended here. */
 const files: ScriptFile[] = [troubleBrewing as ScriptFile, badMoonRising as ScriptFile, sectsAndViolets as ScriptFile];
 
+export const TRAVELLER_ID = 'traveller';
+const traveller: Character = {
+  id: TRAVELLER_ID, name: 'Traveller', team: 'traveller', defaultAlignment: 'good', edition: 'shared',
+  firstNightOrder: null, otherNightOrder: null, actionType: 'none', canTargetSelf: false, promptTitle: null,
+  wake: 'dusk', trigger: null, abilityText: 'The Storyteller runs this ability.', hints: [],
+};
+
 const scripts = new Map<string, ScriptData>();
-const characters = new Map<string, Character>();
+const characters = new Map<string, Character>([[traveller.id, traveller]]);
 
 /** Adds one file to the lookups, throwing (and adding nothing) if any script or character id is already loaded. */
 function addFile(file: ScriptFile): void {
@@ -45,6 +52,10 @@ export function getCharacter(id: string): Character {
   const character = characters.get(id);
   if (!character) throw new Error(`Unknown character: ${id}`);
   return character;
+}
+
+export function regularPlayerCount(seats: readonly { characterId: string }[]): number {
+  return seats.filter(seat => getCharacter(seat.characterId).team !== 'traveller').length;
 }
 
 export function charactersForScript(scriptId: string): Character[] {

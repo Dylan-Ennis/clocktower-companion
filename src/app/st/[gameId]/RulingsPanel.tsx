@@ -91,7 +91,7 @@ function SeatRulings({ seat, view, note, submit }: {
   const [otherCharacter, setOtherCharacter] = useState('');
   const [otherAlignment, setOtherAlignment] = useState<'good' | 'evil'>('good');
   const [sourceSeatId, setSourceSeatId] = useState('');
-  const [cause, setCause] = useState<'ability' | 'demon_kill' | 'other' | 'execution'>('execution');
+  const [cause, setCause] = useState<'ability' | 'demon_kill' | 'other' | 'execution'>(seat.travellerRole ? 'other' : 'execution');
   const [working, setWorking] = useState(false);
   const name = seat.displayName;
   const run = async (ruling: Ruling) => {
@@ -110,7 +110,7 @@ function SeatRulings({ seat, view, note, submit }: {
 
   return (
     <div className="grid gap-3">
-      <details className="rounded-lg border border-gold/25 p-3">
+      {!seat.travellerRole && <details className="rounded-lg border border-gold/25 p-3">
         <summary className="cursor-pointer text-gold">Character and alignment</summary>
         <div className="mt-3 grid gap-2">
           <RoleFields characters={view.characters} characterId={characterId} setCharacter={setCharacter}
@@ -134,7 +134,7 @@ function SeatRulings({ seat, view, note, submit }: {
               if (other.currentCharacterId) setCharacter(other.currentCharacterId);
             }}>
               <option value="">None</option>
-              {view.seats.filter(s => s.id !== seat.id).map(s => <option key={s.id} value={s.id}>{s.displayName}</option>)}
+              {view.seats.filter(s => s.id !== seat.id && !s.travellerRole).map(s => <option key={s.id} value={s.id}>{s.displayName}</option>)}
             </Select>
           </label>
           {otherSeatId && <RoleFields characters={view.characters} characterId={otherCharacter} setCharacter={setOtherCharacter}
@@ -147,7 +147,7 @@ function SeatRulings({ seat, view, note, submit }: {
               await run({ kind: 'roles', changes });
             }}>Save role changes</Button>
         </div>
-      </details>
+      </details>}
       <details className="rounded-lg border border-gold/25 p-3">
         <summary className="cursor-pointer text-gold">Death or execution</summary>
         <div className="mt-3 grid gap-2">
@@ -156,7 +156,7 @@ function SeatRulings({ seat, view, note, submit }: {
               const value = event.target.value;
               setCause(value === 'demon_kill' || value === 'ability' || value === 'other' ? value : 'execution');
             }}>
-              <option value="execution">Execution</option>
+              {!seat.travellerRole && <option value="execution">Execution</option>}
               <option value="ability">Ability death</option>
               <option value="demon_kill">Demon kill</option>
               <option value="other">Other death</option>

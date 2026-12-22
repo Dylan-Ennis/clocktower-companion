@@ -26,7 +26,8 @@ export function DayPanel({ view, act, offsetMs }: { view: StView; act: Act; offs
   const day = view.day as DayView;
   const gameId = view.game.id;
   const post = (path: string, body: unknown) => api(`/api/games/${gameId}/st${path}`, { method: 'POST', body });
-  const nameOf = (id: string) => view.seats.find(s => s.id === id)?.displayName ?? '—';
+  const nameOf = (id: string) => view.seats.find(s => s.id === id)?.displayName
+    ?? view.departedSeats?.find(s => s.id === id)?.displayName ?? '—';
   const daySeats = daySeatsOf(view);
   /** The Scarlet Woman's seat if she would take over from this Demon dying now. */
   const swFor = (seatId: string) => scarletWomanFor(view, seatId);
@@ -81,7 +82,7 @@ export function DayPanel({ view, act, offsetMs }: { view: StView; act: Act; offs
 
       <NewNomination
         nominators={nominators.filter(s => !nominatedBy.has(s.id))}
-        nominees={view.seats.filter(s => !nominated.has(s.id))}
+        nominees={view.seats.filter(s => !s.travellerRole && !nominated.has(s.id))}
         onNominate={(a, b) => act(() => post('/nominate', { nominatorSeatId: a, nomineeSeatId: b }))}
       />
 
@@ -210,6 +211,7 @@ function NominationRow({ n, view, day, nameOf, act, post }: {
   const virginDeath = virginTriggered && day.deathsToday.some(d => d.cause === 'virgin_trigger' && d.seatId === n.nominatorSeatId);
   const nominee = characterForSeat(view, n.nomineeSeatId)?.name ?? 'nominee';
   const nominator = characterForSeat(view, n.nominatorSeatId)?.name;
+  const nomineeLeft = view.departedSeats?.some(seat => seat.id === n.nomineeSeatId);
   const recordTrigger = (triggered: boolean) => act(() => post('/virgin', { nominationId: n.id, triggered }));
   return (
     <li className={`rounded-xl border bg-dusk/50 p-3 ${n.onTheBlock ? 'border-blood-bright/70' : 'border-gold/20'}`}>
@@ -217,6 +219,7 @@ function NominationRow({ n, view, day, nameOf, act, post }: {
         <p className="text-lg">{nameOf(n.nominatorSeatId)} <span className="text-mist">→</span> <span className="font-display text-gold">{nameOf(n.nomineeSeatId)}</span></p>
         <div className="flex items-center gap-2">
           {n.onTheBlock && <span className="rounded-full bg-blood/50 px-3 py-1 font-display text-xs uppercase tracking-widest">On the block</span>}
+          {nomineeLeft && <span className="text-sm text-mist">Nominee left</span>}
           {n.executed && (
             <>
               <span className="text-sm text-blood-bright">
@@ -237,7 +240,7 @@ function NominationRow({ n, view, day, nameOf, act, post }: {
         </div>
       </div>
 
-      {n.phoneVote === 'not_started' && !n.executed && (
+      {n.phoneVote === 'not_started' && !n.executed && !nomineeLeft && (
         <div className="mt-2 flex flex-wrap items-center gap-3">
           <Button block={false} disabled={day.nominations.some(x => x.phoneVote === 'open')}
             onClick={() => act(() => post('/vote-start', { nominationId: n.id }))}>

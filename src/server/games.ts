@@ -1,10 +1,11 @@
 import type { Db } from '@/server/db';
 import { getScript, playableScriptIds } from '@/lib/characters';
 import { MAX_PLAYERS, MIN_PLAYERS, OFFICIAL_MIN_PLAYERS } from '@/lib/rules/setup';
-import { hashSecret, newChannelKey, newRoomCode, newSecret, normalizeCode } from '@/server/codes';
+import type { SetupDraft } from '@/lib/rules/validateSetup';
+import { cleanName, hashSecret, newChannelKey, newRoomCode, newSecret, normalizeCode } from '@/server/codes';
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
-import { createPlayer, getPlayer, type PlayerSummary } from '@/server/players';
+import { createPlayer, getPlayer, playerNamed, type PlayerSummary } from '@/server/players';
 import { isForeignKeyViolation, isUniqueViolation, isUuid } from '@/server/sql';
 
 export type PlayMode = 'in_person' | 'online';
@@ -146,6 +147,17 @@ export async function gameByRoomCode(
   return g ? { id: g.id, groupId: g.group_id, status: g.status, playerCount: g.player_count } : null;
 }
 
+async function openSeatNumber(tx: Db, gameId: string, playerCount: number): Promise<number> {
+  const { rows: [open] } = await tx.query<{ seat_number: number }>(
+    `select slot.n as seat_number from generate_series(1, $2::int) as slot(n)
+     where not exists (select 1 from seats where game_id = $1 and seat_number = slot.n)
+     order by slot.n limit 1`,
+    [gameId, playerCount],
+  );
+  if (!open) throw new AppError('GAME_FULL', 'This game is full');
+  return open.seat_number;
+}
+
 export async function joinGame(
   db: Db,
   input: { roomCode: string; player: PlayerChoice; existingSeatToken?: string },
@@ -161,11 +173,12 @@ export async function joinGame(
     const player = await resolvePlayer(tx, game.group_id, input.player);
     const seatToken = newSecret();
 
-    const { rows: existing } = await tx.query<{ id: string; released_at: string | null; seat_token_hash: string }>(
-      'select id, released_at, seat_token_hash from seats where game_id = $1 and player_id = $2',
+    const { rows: existing } = await tx.query<{ id: string; released_at: string | null; seat_token_hash: string; traveller_departed_at: Date | null }>(
+      'select id, released_at, seat_token_hash, traveller_departed_at from seats where game_id = $1 and player_id = $2',
       [game.id, player.id],
     );
     if (existing[0]) {
+      if (existing[0].traveller_departed_at) throw new AppError('INVALID_STATE', 'Ask the Storyteller to return this player to the game');
       // This phone already holds this seat (e.g. it closed the tab): hand the seat back unchanged.
       if (!existing[0].released_at && input.existingSeatToken && hashSecret(input.existingSeatToken) === existing[0].seat_token_hash) {
         return { gameId: game.id, seatId: existing[0].id, seatToken: input.existingSeatToken, player, resumed: true };
@@ -180,20 +193,14 @@ export async function joinGame(
     }
 
     if (game.status !== 'lobby') throw new AppError('GAME_NOT_IN_LOBBY', 'This game has already started');
-    const { rows: [open] } = await tx.query<{ seat_number: number }>(
-      `select slot.n as seat_number from generate_series(1, $2::int) as slot(n)
-       where not exists (select 1 from seats where game_id = $1 and seat_number = slot.n)
-       order by slot.n limit 1`,
-      [game.id, game.player_count],
-    );
-    if (!open) throw new AppError('GAME_FULL', 'This game is full');
+    const seatNumber = await openSeatNumber(tx, game.id, game.player_count);
 
     const { rows: [seat] } = await tx.query<{ id: string }>(
       `insert into seats (game_id, player_id, seat_number, seat_token_hash, channel_key)
        values ($1, $2, $3, $4, $5) returning id`,
-      [game.id, player.id, open.seat_number, hashSecret(seatToken), newChannelKey()],
+      [game.id, player.id, seatNumber, hashSecret(seatToken), newChannelKey()],
     );
-    await logEvent(tx, { gameId: game.id, phase: null, actor: `seat:${seat.id}`, type: 'seat_joined', payload: { playerId: player.id, seatNumber: open.seat_number } });
+    await logEvent(tx, { gameId: game.id, phase: null, actor: `seat:${seat.id}`, type: 'seat_joined', payload: { playerId: player.id, seatNumber } });
     return { gameId: game.id, seatId: seat.id, seatToken, player };
   }).catch(friendlyMerge);
 }
@@ -201,7 +208,7 @@ export async function joinGame(
 export async function seatFromToken(db: Db, gameId: string, token: string | undefined): Promise<SeatRow | null> {
   if (!token || !isUuid(gameId)) return null;
   const { rows } = await db.query<SeatDbRow>(
-    `${SEAT_SELECT} where s.game_id = $1 and s.seat_token_hash = $2 and s.released_at is null`,
+    `${SEAT_SELECT} where s.game_id = $1 and s.seat_token_hash = $2 and s.released_at is null and s.traveller_departed_at is null`,
     [gameId, hashSecret(token)],
   );
   return rows[0] ? toSeat(rows[0]) : null;
@@ -214,7 +221,7 @@ export async function isStorytellerOf(db: Db, gameId: string, stCode: string | u
 }
 
 export async function listSeats(db: Db, gameId: string): Promise<SeatRow[]> {
-  const { rows } = await db.query<SeatDbRow>(`${SEAT_SELECT} where s.game_id = $1 order by s.seat_number`, [gameId]);
+  const { rows } = await db.query<SeatDbRow>(`${SEAT_SELECT} where s.game_id = $1 and s.traveller_departed_at is null order by s.seat_number`, [gameId]);
   return rows.map(toSeat);
 }
 
@@ -222,12 +229,68 @@ async function lockLobbySeating(tx: Db, gameId: string) {
   if (!isUuid(gameId)) throw new AppError('NOT_FOUND', 'Game not found');
   const { rows: [game] } = await tx.query<{
     status: string; player_count: number; st_channel_key: string; table_channel_key: string;
-  }>('select status, player_count, st_channel_key, table_channel_key from games where id = $1 for update', [gameId]);
+    group_id: string; storyteller_player_id: string | null;
+  }>(`select status, player_count, st_channel_key, table_channel_key, group_id, storyteller_player_id
+       from games where id = $1 for update`, [gameId]);
   if (!game) throw new AppError('NOT_FOUND', 'Game not found');
   if (game.status !== 'lobby' && game.status !== 'setup') {
     throw new AppError('INVALID_STATE', 'Seating can only be changed before the game starts');
   }
   return game;
+}
+
+/** Reserves a slot by name. The player claims it through the usual room-code flow. */
+export async function addLobbyPlayer(
+  db: Db, gameId: string, typedName: string,
+): Promise<{ seatId: string; playerId: string; ring: string[] }> {
+  const name = cleanName(typedName);
+  return db.transaction(async tx => {
+    const game = await lockLobbySeating(tx, gameId);
+    const player = await playerNamed(tx, game.group_id, name) ?? await createPlayer(tx, game.group_id, name);
+    const { rows: [existing] } = await tx.query('select 1 from seats where game_id = $1 and player_id = $2', [gameId, player.id]);
+    if (existing || player.id === game.storyteller_player_id) {
+      throw new AppError('ALREADY_SEATED', 'That name already has a place in this game');
+    }
+    const seatNumber = await openSeatNumber(tx, gameId, game.player_count);
+    const { rows: [seat] } = await tx.query<{ id: string }>(
+      `insert into seats (game_id, player_id, seat_number, seat_token_hash, channel_key, released_at)
+       values ($1, $2, $3, $4, $5, now()) returning id`,
+      [gameId, player.id, seatNumber, hashSecret(newSecret()), newChannelKey()],
+    );
+    if (game.status === 'setup') await tx.query("update games set status = 'lobby' where id = $1", [gameId]);
+    await logEvent(tx, { gameId, phase: null, actor: 'st', type: 'seat_reserved', payload: { seatId: seat.id, playerId: player.id, seatNumber } });
+    return { seatId: seat.id, playerId: player.id, ring: [game.st_channel_key, game.table_channel_key] };
+  }).catch(friendlyMerge);
+}
+
+export async function resizeLobby(db: Db, gameId: string, playerCount: number): Promise<{ ring: string[] }> {
+  if (!Number.isInteger(playerCount) || playerCount < MIN_PLAYERS || playerCount > MAX_PLAYERS) {
+    throw new AppError('BAD_REQUEST', `Player count must be ${MIN_PLAYERS} to ${MAX_PLAYERS}`);
+  }
+  return db.transaction(async tx => {
+    const game = await lockLobbySeating(tx, gameId);
+    if (playerCount === game.player_count) return { ring: [] };
+    const seats = await listSeats(tx, gameId);
+    if (seats.some(seat => seat.seatNumber > playerCount)) {
+      throw new AppError('BAD_REQUEST', 'Move or remove players in the seats you want to close first');
+    }
+    const { rows: [saved] } = await tx.query<{ draft: SetupDraft }>('select draft from game_setup_drafts where game_id = $1', [gameId]);
+    if (saved) {
+      const draft = saved.draft;
+      const resized: SetupDraft = {
+        ...draft,
+        characterIds: Array.from({ length: playerCount }, (_, i) => draft.characterIds[i] ?? ''),
+        redHerringSeatNumber: (draft.redHerringSeatNumber ?? 0) > playerCount ? null : draft.redHerringSeatNumber,
+      };
+      await tx.query('update game_setup_drafts set draft = $2::jsonb where game_id = $1', [gameId, JSON.stringify(resized)]);
+    }
+    await tx.query("update games set player_count = $2, status = 'lobby', is_practice = is_practice or $3 where id = $1",
+      [gameId, playerCount, playerCount < OFFICIAL_MIN_PLAYERS]);
+    await logEvent(tx, {
+      gameId, phase: null, actor: 'st', type: 'lobby_resized', payload: { previousPlayerCount: game.player_count, playerCount },
+    });
+    return { ring: [game.st_channel_key, game.table_channel_key, ...seats.map(seat => seat.channelKey)] };
+  });
 }
 
 export async function reorderSeats(db: Db, gameId: string, seatIdsInOrder: string[]): Promise<void> {
@@ -280,14 +343,12 @@ export async function moveLobbySeat(db: Db, gameId: string, seatId: string, seat
  * Removes a mistaken join before the game starts. The seats after it move up, and a name that
  * was created for this join and has no other history is forgotten too.
  */
-export async function removeLobbySeat(db: Db, gameId: string, seatId: string): Promise<void> {
+export async function removeLobbySeat(db: Db, gameId: string, seatId: string): Promise<{ ring: string[] }> {
   if (!isUuid(seatId) || !isUuid(gameId)) throw new AppError('NOT_FOUND', 'Seat not found');
-  await db.transaction(async tx => {
-    const { rows: [game] } = await tx.query<{ status: string }>('select status from games where id = $1 for update', [gameId]);
-    if (!game) throw new AppError('NOT_FOUND', 'Game not found');
-    if (game.status !== 'lobby' && game.status !== 'setup') throw new AppError('INVALID_STATE', 'Seats can only be removed before the game starts');
-    const { rows: [seat] } = await tx.query<{ player_id: string }>(
-      'delete from seats where id = $1 and game_id = $2 returning player_id', [seatId, gameId]);
+  return db.transaction(async tx => {
+    const game = await lockLobbySeating(tx, gameId);
+    const { rows: [seat] } = await tx.query<{ player_id: string; channel_key: string }>(
+      'delete from seats where id = $1 and game_id = $2 returning player_id, channel_key', [seatId, gameId]);
     if (!seat) throw new AppError('NOT_FOUND', 'Seat not found');
     await tx.query(
       `update seats set seat_number = o.n
@@ -303,6 +364,8 @@ export async function removeLobbySeat(db: Db, gameId: string, seatId: string): P
          and not exists (select 1 from games g where g.storyteller_player_id = p.id)`,
       [seat.player_id]);
     await logEvent(tx, { gameId, phase: null, actor: 'st', type: 'seat_removed', payload: { seatId } });
+    const remaining = await listSeats(tx, gameId);
+    return { ring: [game.st_channel_key, game.table_channel_key, seat.channel_key, ...remaining.map(s => s.channelKey)] };
   });
 }
 
@@ -311,7 +374,7 @@ export async function releaseSeat(db: Db, gameId: string, seatId: string): Promi
   await db.transaction(async tx => {
     const { rows } = await tx.query<{ current_phase: string | null }>(
       `update seats set released_at = now(), seat_token_hash = $3
-       from games g where seats.id = $2 and seats.game_id = $1 and g.id = seats.game_id
+       from games g where seats.id = $2 and seats.game_id = $1 and g.id = seats.game_id and seats.traveller_departed_at is null
        returning g.current_phase`,
       [gameId, seatId, hashSecret(newSecret())],
     );

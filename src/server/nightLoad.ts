@@ -40,6 +40,7 @@ export interface NightGame {
   status: string;
   current_phase: string | null;
   script_id: string;
+  player_count: number;
   st_channel_key: string;
   /** The table screen's doorbell channel: rung whenever something the whole room can see changes. */
   table_channel_key: string;
@@ -54,7 +55,7 @@ export function nightNumber(phase: string): number {
 export async function lockNightGame(tx: Db, gameId: string): Promise<NightGame> {
   if (!isUuid(gameId)) throw new AppError('NOT_FOUND', 'Game not found');
   const { rows } = await tx.query<NightGame>(
-    'select id, status, current_phase, script_id, st_channel_key, table_channel_key, play_mode::text as play_mode from games where id = $1 for update',
+    'select id, status, current_phase, script_id, player_count, st_channel_key, table_channel_key, play_mode::text as play_mode from games where id = $1 for update',
     [gameId],
   );
   if (!rows[0]) throw new AppError('NOT_FOUND', 'Game not found');
@@ -67,6 +68,16 @@ export function requireNight(game: NightGame): string {
     throw new AppError('INVALID_STATE', 'It is not night');
   }
   return game.current_phase;
+}
+
+/** Dusk stays open even when none of the original prompt recipients are still seated. */
+export async function duskWasSent(tx: Db, gameId: string, phase: string): Promise<boolean> {
+  const { rows: [row] } = await tx.query<{ sent: boolean }>(
+    `select exists (select 1 from night_prompts where game_id = $1 and phase = $2 and kind = 'dusk')
+         or exists (select 1 from events where game_id = $1 and phase = $2 and type = 'night_opened') as sent`,
+    [gameId, phase],
+  );
+  return row.sent;
 }
 
 /** Every seat as it was at dusk of this night, in seat order. Empty before Dusk. */
@@ -83,6 +94,7 @@ export async function loadSnapshot(tx: Db, gameId: string, phase: string): Promi
      join seats s on s.id = np.seat_id
      join players p on p.id = s.player_id
      where np.game_id = $1 and np.phase = $2 and np.kind = 'dusk'
+       and (s.traveller_departed_at is null or np.phase <> (select current_phase from games where id = $1))
      order by s.seat_number`,
     [gameId, phase],
   );
@@ -126,12 +138,12 @@ export async function loadFacts(
      from night_actions a where a.game_id = $1 and a.phase in ($2, $3) order by a.submitted_at`,
     [gameId, phase, `N${nightNumber(phase) - 1}`],
   );
-  const targetsOf = (r: (typeof rows)[number]) =>
-    [r.target_1_id, r.target_2_id, r.target_3_id].filter((t): t is string => t !== null).map(t => seatOfPlayer.get(t) ?? t);
+  const targetPlayersOf = (r: (typeof rows)[number]) =>
+    [r.target_1_id, r.target_2_id, r.target_3_id].filter((t): t is string => t !== null);
   const lastNight = rows.flatMap(r => {
     const seatId = seatOfPlayer.get(r.player_id);
     return seatId && r.phase !== phase && r.ability_worked !== false && !r.was_exorcised
-      ? [{ seatId, actingAs: r.character_id_used, targetSeatIds: targetsOf(r) }] : [];
+      ? [{ seatId, actingAs: r.character_id_used, targetSeatIds: targetPlayersOf(r).map(t => seatOfPlayer.get(t) ?? t) }] : [];
   });
   const actions: LoadedAction[] = rows.filter(r => r.phase === phase).flatMap(r => {
     const seatId = seatOfPlayer.get(r.player_id);
@@ -140,7 +152,8 @@ export async function loadFacts(
       id: r.id,
       seatId,
       actingAs: r.character_id_used,
-      targetSeatIds: targetsOf(r),
+      // Resolve current actions against the live snapshot. The original choice remains in night_actions.
+      targetSeatIds: targetPlayersOf(r).flatMap(t => seatOfPlayer.get(t) ?? []),
       targetCharacterId: r.target_character_id,
       kind: getCharacter(r.character_id_used).wake === 'triggered' ? 'triggered' : 'dusk',
       submittedAt: r.submitted_at,
@@ -154,7 +167,8 @@ export async function loadFacts(
     `select seat_id, st_poisoned from night_prompts where game_id = $1 and phase = $2 and kind = 'dusk' and st_poisoned is not null`,
     [gameId, phase],
   );
-  const overrides = Object.fromEntries(calls.map(c => [c.seat_id, c.st_poisoned]));
+  const seatsAtDusk = new Set(snapshot.map(s => s.seatId));
+  const overrides = Object.fromEntries(calls.filter(c => seatsAtDusk.has(c.seat_id)).map(c => [c.seat_id, c.st_poisoned]));
   const facts = nightFacts(snapshot, actions.filter(a => a.kind === 'dusk'), overrides);
   return { facts, actions, overrides, lastNight };
 }
@@ -272,7 +286,7 @@ export async function loadNight(tx: Db, gameId: string, phase: string, snapshot:
   const night = nightNumber(phase);
   const { facts, actions, overrides, lastNight } = await loadFacts(tx, gameId, phase, snapshot);
   const saved = await savedResults(tx, gameId, phase, actions, snapshot);
-  const { rows: [game] } = await tx.query<{ script_id: string }>('select script_id from games where id = $1', [gameId]);
+  const { rows: [game] } = await tx.query<{ script_id: string; player_count: number }>('select script_id, player_count from games where id = $1', [gameId]);
   const carried = await loadCarriedEffects(tx, gameId, phase);
   const wakeFacts = { ...(await loadWakeFacts(tx, gameId, night)), carried };
   const seatsById = new Map(snapshot.map(s => [s.seatId, s]));
@@ -283,13 +297,14 @@ export async function loadNight(tx: Db, gameId: string, phase: string, snapshot:
     const source = seatsById.get(a.seatId)!;
     const at = nightOrderFor(source.characterId, getCharacter(a.actingAs), night);
     for (const { seatId } of revivals) {
-      const target = seatsById.get(seatId)!;
+      const target = seatsById.get(seatId);
+      if (!target) continue;
       const turn = nightOrderFor(target.characterId, getCharacter(target.actingAs), night);
       if (at !== null && turn !== null && at < turn) revivedBeforeTurn.add(seatId);
     }
   }
   const checklist = buildNightChecklist({
-    scriptId: game.script_id, night, playerCount: snapshot.length, seats: snapshot, revivedBeforeTurn,
+    scriptId: game.script_id, night, playerCount: game.player_count, seats: snapshot, revivedBeforeTurn,
     confirmed: actions.filter(a => a.outcome !== null), ...wakeFacts,
   });
   const steps = checklist.flatMap((step): LoadedStep[] => {
@@ -339,7 +354,9 @@ async function savedResults(tx: Db, gameId: string, phase: string, actions: Load
   ofAction: Map<string, Resolution>; byHand: Resolution | null; alignmentAtDusk: Map<string, Alignment>;
   revivalEffects: Map<string, ActiveEffect[]>;
 }> {
-  const seatOfPlayer = new Map(snapshot.map(s => [s.playerId, s.seatId]));
+  const { rows: live } = await tx.query<{ id: string; player_id: string; current_alignment: Alignment | null }>(
+    'select id, player_id, current_alignment from seats where game_id = $1', [gameId]);
+  const seatOfPlayer = new Map(live.map(s => [s.player_id, s.id]));
   const seatOf = (playerId: string | null) => (playerId ? (seatOfPlayer.get(playerId) ?? null) : null);
   const ofAction = new Map<string, Resolution>();
   const revivalEffects = new Map<string, ActiveEffect[]>();
@@ -361,8 +378,6 @@ async function savedResults(tx: Db, gameId: string, phase: string, actions: Load
     });
   }
 
-  const { rows: live } = await tx.query<{ id: string; current_alignment: Alignment | null }>(
-    'select id, current_alignment from seats where game_id = $1', [gameId]);
   const alignmentAtDusk = new Map(live.flatMap(s => (s.current_alignment ? [[s.id, s.current_alignment] as const] : [])));
   const { rows: changes } = await tx.query<{
     player_id: string; from_character_id: string; from_alignment: Alignment | null; to_character_id: string; to_alignment: Alignment;
@@ -376,7 +391,9 @@ async function savedResults(tx: Db, gameId: string, phase: string, actions: Load
   const read = new Set<string>();
   for (const c of changes) {
     const seatId = seatOf(c.player_id)!;
-    if (!read.has(seatId) && c.from_alignment && c.from_character_id === snapshot.find(s => s.seatId === seatId)!.characterId) alignmentAtDusk.set(seatId, c.from_alignment);
+    if (!read.has(seatId) && c.from_alignment && c.from_character_id === snapshot.find(s => s.seatId === seatId)?.characterId) {
+      alignmentAtDusk.set(seatId, c.from_alignment);
+    }
     read.add(seatId);
     const result = resultOf(c.step_action_id);
     if (!result) continue;
