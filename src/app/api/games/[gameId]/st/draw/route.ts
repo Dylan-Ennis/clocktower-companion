@@ -42,7 +42,8 @@ export async function POST(req: Request, ctx: { params: Promise<{ gameId: string
     }
     const bag = drawBag(game.scriptId, game.playerCount, rng, pool);
     return json({
-      assignments: seats.slice(0, bag.length).map((s, i) => ({ seatId: s.id, characterId: bag[i] })),
+      characterIds: bag,
+      assignments: seats.map(seat => ({ seatId: seat.id, characterId: bag[seat.seatNumber - 1] })),
       drunkShownCharacterId: drawShownCharacter(game.scriptId, bag, rng),
     });
   });
