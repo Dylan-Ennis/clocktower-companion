@@ -2,7 +2,7 @@
  * Day rules: the vote threshold, who is on the block, and pre-fills for the Slayer, the Virgin,
  * the Scarlet Woman and the end of the game. Pure. The Storyteller confirms every result.
  */
-import { getCharacter, type Alignment } from '@/lib/characters';
+import { getCharacter, regularPlayerCount, type Alignment } from '@/lib/characters';
 import { takesOverFromDemon } from '@/lib/characters/abilities/deaths';
 import { isHealthy } from '@/lib/characters/abilities/health';
 import { moduleFor, moduleOrNull } from '@/lib/characters/abilities/registry';
@@ -122,9 +122,10 @@ export function virginTrigger(virgin: DaySeat, nominator: DaySeat, virginNominat
 export function demonSuccessor(seats: DaySeat[], deadDemonSeatId: string, aliveBeforeDeath: number): { seatId: string; becomesCharacterId: string } | null {
   const demon = seats.find(s => s.seatId === deadDemonSeatId);
   if (!demon) return null;
+  const regularAliveBeforeDeath = aliveBeforeDeath - seats.filter(s => s.alive && team(s) === 'traveller').length;
   for (const s of seats) {
     if (s.seatId === deadDemonSeatId) continue;
-    const becomesCharacterId = takesOverFromDemon(asSeat(s), asSeat(demon), aliveBeforeDeath, healthy(s));
+    const becomesCharacterId = takesOverFromDemon(asSeat(s), asSeat(demon), regularAliveBeforeDeath, healthy(s));
     if (becomesCharacterId) return { seatId: s.seatId, becomesCharacterId };
   }
   return null;
@@ -166,7 +167,7 @@ export function suggestWin(input: {
   if (input.saintExecutedToday && !input.saintExecutedToday.impaired) {
     return { win: { team: 'evil', reason: 'saint_executed' }, mayorHint: false };
   }
-  if (alive.length <= 2) {
+  if (regularPlayerCount(alive) <= 2) {
     const last = input.lastDeathCause;
     const reason: WinReason = last === 'demon_kill' || last === 'starpass_self_kill' ? 'final_two_by_kill'
       : last === 'execution' || last === 'virgin_trigger' ? 'final_two_by_execution' : 'final_two';

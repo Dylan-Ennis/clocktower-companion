@@ -106,6 +106,7 @@ export const teamStyle: Record<string, string> = {
   outsider: 'text-sky-300',
   minion: 'text-ember',
   demon: 'text-blood-bright',
+  traveller: 'text-violet-300',
 };
 
 export const teamLabel: Record<string, string> = {
@@ -113,4 +114,5 @@ export const teamLabel: Record<string, string> = {
   outsider: 'Outsider',
   minion: 'Minion',
   demon: 'Demon',
+  traveller: 'Traveller',
 };

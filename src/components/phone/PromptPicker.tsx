@@ -35,7 +35,9 @@ export function PromptPicker({ prompt, onSubmit, busy }: {
   const [search, setSearch] = useState('');
   const characters = charactersToList(prompt.characters ?? [], search, character);
   const me = prompt.players.find(p => p.isYou)?.seatId ?? '';
-  const ready = nobody || (picked.length === prompt.count && (!prompt.chooseCharacter || character !== null));
+  const available = new Set(prompt.players.filter(p => mayChoose(prompt, me, { seatId: p.seatId, aliveAtDusk: p.alive })).map(p => p.seatId));
+  const selected = picked.filter(id => available.has(id));
+  const ready = nobody || (selected.length === prompt.count && (!prompt.chooseCharacter || character !== null));
   const hint = [HINT[prompt.count], prompt.chooseCharacter ? 'Choose a character.' : '', prompt.optional ? 'Or choose nobody.' : ''].filter(Boolean).join(' ');
 
   function chooseNobody() {
@@ -51,11 +53,8 @@ export function PromptPicker({ prompt, onSubmit, busy }: {
 
   function toggle(seatId: string) {
     setNobody(false);
-    setPicked(p => {
-      if (p.includes(seatId)) return p.filter(x => x !== seatId);
-      const next = [...p, seatId];
-      return next.length > prompt.count ? next.slice(next.length - prompt.count) : next;
-    });
+    if (selected.includes(seatId)) setPicked(selected.filter(id => id !== seatId));
+    else setPicked([...selected, seatId].slice(-prompt.count));
   }
 
   return (
@@ -75,8 +74,8 @@ export function PromptPicker({ prompt, onSubmit, busy }: {
 
       {prompt.count > 0 && <ul className={`flex flex-col gap-2 ${prompt.chooseCharacter ? 'pb-6' : 'pb-28'}`} aria-label="Players">
         {prompt.players.map(p => {
-          const disabled = !mayChoose(prompt, me, { seatId: p.seatId, aliveAtDusk: p.alive });
-          const on = picked.includes(p.seatId);
+          const disabled = !available.has(p.seatId);
+          const on = selected.includes(p.seatId);
           return (
             <li key={p.seatId}>
               <button
@@ -120,7 +119,7 @@ export function PromptPicker({ prompt, onSubmit, busy }: {
 
       <div className="fixed inset-x-0 bottom-0 bg-gradient-to-t from-ink via-ink/95 to-transparent px-4 pt-6 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
         <div className="mx-auto max-w-md">
-          <Button onClick={() => onSubmit(picked, character)} disabled={!ready || busy} className="min-h-16 text-lg">
+          <Button onClick={() => onSubmit(selected, character)} disabled={!ready || busy} className="min-h-16 text-lg">
             Confirm
           </Button>
         </div>

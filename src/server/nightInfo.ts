@@ -1,5 +1,5 @@
 import type { Db } from '@/server/db';
-import { getCharacter } from '@/lib/characters';
+import { getCharacter, regularPlayerCount } from '@/lib/characters';
 import { effectCounts } from '@/lib/characters/abilities/health';
 import { buildNightState } from '@/lib/characters/abilities/state';
 import type { EffectKind } from '@/lib/characters/abilities/types';
@@ -65,7 +65,8 @@ export async function loadInfoGrimoire(tx: Db, gameId: string, phase: string, lo
   }>(
     `select s.id, s.seat_number, p.display_name, s.current_character_id, s.is_alive, s.drunk_shown_character_id, s.player_id,
             s.current_alignment
-     from seats s join players p on p.id = s.player_id where s.game_id = $1 order by s.seat_number`,
+     from seats s join players p on p.id = s.player_id
+     where s.game_id = $1 and s.traveller_departed_at is null order by s.seat_number`,
     [gameId],
   );
   const seatOfPlayer = new Map(seatRows.map(s => [s.player_id, s.id]));
@@ -525,7 +526,9 @@ export async function sendTeamInfo(db: Db, gameId: string, step: 'minion_info' |
     const game = await lockNightGame(tx, gameId);
     const phase = requireNight(game);
     const snapshot = await loadSnapshot(tx, gameId, phase);
-    if (phase !== 'N1' || snapshot.length < TEAM_INFO_MIN_PLAYERS) throw new AppError('INVALID_STATE', 'Minion and Demon info is only for the first night with 7 or more players');
+    if (phase !== 'N1' || regularPlayerCount(snapshot) < TEAM_INFO_MIN_PLAYERS) {
+      throw new AppError('INVALID_STATE', 'Minion and Demon info is only for the first night with 7 or more players');
+    }
     const team = step === 'minion_info' ? 'minion' : 'demon';
     // Only the team's own seats count: a Lunatic's fake Demon info is the same kind of row.
     const { rows: done } = await tx.query(

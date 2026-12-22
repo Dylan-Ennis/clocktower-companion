@@ -30,13 +30,15 @@ async function clockOf(tx: Db, n: NomRow, seats: DaySeatRow[], now: Date): Promi
     'select voter_id, voted_yes, voted_at from votes where nomination_id = $1 and voted_at is not null', [n.id]);
   const seatOfPlayer = new Map(seats.map(s => [s.playerId, s.seatId]));
   const taps = rows.map(r => ({ seatId: seatOfPlayer.get(r.voter_id)!, yes: r.voted_yes, at: ms(r.voted_at) }));
-  return voteClock(n.voting_order ?? [], ms(n.voting_started_at!), taps, now.getTime());
+  const departed = new Map(seats.flatMap(s => s.departedAt ? [[s.seatId, ms(s.departedAt)] as const] : []));
+  return voteClock(n.voting_order ?? [], ms(n.voting_started_at!), taps, now.getTime(), departed);
 }
 
 /** Saves the missed turns as no, the count, and the block. */
 async function closeVote(tx: Db, gameId: string, phase: string, n: NomRow, clock: VoteClock, seats: DaySeatRow[], now: Date): Promise<void> {
+  const playerOfSeat = new Map(seats.map(s => [s.seatId, s.playerId]));
   for (const v of clock.settled.filter(v => v.at === null)) {
-    await tx.query('insert into votes (nomination_id, voter_id, voted_yes) values ($1, $2, false)', [n.id, seatOf(seats, v.seatId).playerId]);
+    await tx.query('insert into votes (nomination_id, voter_id, voted_yes) values ($1, $2, false)', [n.id, playerOfSeat.get(v.seatId)]);
   }
   const yes = clock.settled.filter(v => v.yes).length;
   await tx.query('update nominations set vote_count = $2, voting_closed_at = $3 where id = $1', [n.id, yes, now]);
@@ -61,7 +63,9 @@ export async function startVote(db: Db, gameId: string, nominationId: string, cl
     if (n.executed) throw new AppError('INVALID_STATE', 'This nomination has already been executed');
     if (openVote(await nominationsOn(tx, gameId, phase))) throw new AppError('INVALID_STATE', 'Another vote is still going');
     const nominee = seats.find(s => s.playerId === n.nominee_id)!;
-    const order = voteOrder(seats.map(s => ({ seatId: s.seatId, seatNumber: s.seatNumber, eligible: s.publiclyAlive || !s.ghostVoteUsed })), nominee.seatId);
+    const order = voteOrder(seats.map(s => ({
+      seatId: s.seatId, seatNumber: s.seatNumber, eligible: !s.departedAt && (s.publiclyAlive || !s.ghostVoteUsed),
+    })), nominee.seatId);
     await tx.query('delete from votes where nomination_id = $1', [n.id]);
     await tx.query('update nominations set voting_started_at = $2, voting_order = $3, vote_count = 0 where id = $1', [n.id, now, order]);
     await logEvent(tx, { gameId, phase, actor: 'st', type: 'phone_vote_started', payload: { nominationId: n.id, order } });

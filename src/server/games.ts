@@ -161,11 +161,12 @@ export async function joinGame(
     const player = await resolvePlayer(tx, game.group_id, input.player);
     const seatToken = newSecret();
 
-    const { rows: existing } = await tx.query<{ id: string; released_at: string | null; seat_token_hash: string }>(
-      'select id, released_at, seat_token_hash from seats where game_id = $1 and player_id = $2',
+    const { rows: existing } = await tx.query<{ id: string; released_at: string | null; seat_token_hash: string; traveller_departed_at: Date | null }>(
+      'select id, released_at, seat_token_hash, traveller_departed_at from seats where game_id = $1 and player_id = $2',
       [game.id, player.id],
     );
     if (existing[0]) {
+      if (existing[0].traveller_departed_at) throw new AppError('INVALID_STATE', 'This Traveller has left the game');
       // This phone already holds this seat (e.g. it closed the tab): hand the seat back unchanged.
       if (!existing[0].released_at && input.existingSeatToken && hashSecret(input.existingSeatToken) === existing[0].seat_token_hash) {
         return { gameId: game.id, seatId: existing[0].id, seatToken: input.existingSeatToken, player, resumed: true };
@@ -201,7 +202,7 @@ export async function joinGame(
 export async function seatFromToken(db: Db, gameId: string, token: string | undefined): Promise<SeatRow | null> {
   if (!token || !isUuid(gameId)) return null;
   const { rows } = await db.query<SeatDbRow>(
-    `${SEAT_SELECT} where s.game_id = $1 and s.seat_token_hash = $2 and s.released_at is null`,
+    `${SEAT_SELECT} where s.game_id = $1 and s.seat_token_hash = $2 and s.released_at is null and s.traveller_departed_at is null`,
     [gameId, hashSecret(token)],
   );
   return rows[0] ? toSeat(rows[0]) : null;
@@ -214,7 +215,7 @@ export async function isStorytellerOf(db: Db, gameId: string, stCode: string | u
 }
 
 export async function listSeats(db: Db, gameId: string): Promise<SeatRow[]> {
-  const { rows } = await db.query<SeatDbRow>(`${SEAT_SELECT} where s.game_id = $1 order by s.seat_number`, [gameId]);
+  const { rows } = await db.query<SeatDbRow>(`${SEAT_SELECT} where s.game_id = $1 and s.traveller_departed_at is null order by s.seat_number`, [gameId]);
   return rows.map(toSeat);
 }
 
@@ -311,7 +312,7 @@ export async function releaseSeat(db: Db, gameId: string, seatId: string): Promi
   await db.transaction(async tx => {
     const { rows } = await tx.query<{ current_phase: string | null }>(
       `update seats set released_at = now(), seat_token_hash = $3
-       from games g where seats.id = $2 and seats.game_id = $1 and g.id = seats.game_id
+       from games g where seats.id = $2 and seats.game_id = $1 and g.id = seats.game_id and seats.traveller_departed_at is null
        returning g.current_phase`,
       [gameId, seatId, hashSecret(newSecret())],
     );

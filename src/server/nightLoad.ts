@@ -5,7 +5,7 @@
  * this file, so it imports none of them.
  */
 import type { Db } from '@/server/db';
-import { getCharacter, type Alignment } from '@/lib/characters';
+import { getCharacter, regularPlayerCount, type Alignment } from '@/lib/characters';
 import { moduleOrNull } from '@/lib/characters/abilities/registry';
 import { resolution } from '@/lib/characters/abilities/resolution';
 import { sourceNeeds, type NightInput, type NightStep } from '@/lib/characters/abilities/state';
@@ -83,6 +83,7 @@ export async function loadSnapshot(tx: Db, gameId: string, phase: string): Promi
      join seats s on s.id = np.seat_id
      join players p on p.id = s.player_id
      where np.game_id = $1 and np.phase = $2 and np.kind = 'dusk'
+       and (s.traveller_departed_at is null or np.phase <> (select current_phase from games where id = $1))
      order by s.seat_number`,
     [gameId, phase],
   );
@@ -283,13 +284,14 @@ export async function loadNight(tx: Db, gameId: string, phase: string, snapshot:
     const source = seatsById.get(a.seatId)!;
     const at = nightOrderFor(source.characterId, getCharacter(a.actingAs), night);
     for (const { seatId } of revivals) {
-      const target = seatsById.get(seatId)!;
+      const target = seatsById.get(seatId);
+      if (!target) continue;
       const turn = nightOrderFor(target.characterId, getCharacter(target.actingAs), night);
       if (at !== null && turn !== null && at < turn) revivedBeforeTurn.add(seatId);
     }
   }
   const checklist = buildNightChecklist({
-    scriptId: game.script_id, night, playerCount: snapshot.length, seats: snapshot, revivedBeforeTurn,
+    scriptId: game.script_id, night, playerCount: regularPlayerCount(snapshot), seats: snapshot, revivedBeforeTurn,
     confirmed: actions.filter(a => a.outcome !== null), ...wakeFacts,
   });
   const steps = checklist.flatMap((step): LoadedStep[] => {
@@ -339,7 +341,9 @@ async function savedResults(tx: Db, gameId: string, phase: string, actions: Load
   ofAction: Map<string, Resolution>; byHand: Resolution | null; alignmentAtDusk: Map<string, Alignment>;
   revivalEffects: Map<string, ActiveEffect[]>;
 }> {
-  const seatOfPlayer = new Map(snapshot.map(s => [s.playerId, s.seatId]));
+  const { rows: live } = await tx.query<{ id: string; player_id: string; current_alignment: Alignment | null }>(
+    'select id, player_id, current_alignment from seats where game_id = $1', [gameId]);
+  const seatOfPlayer = new Map(live.map(s => [s.player_id, s.id]));
   const seatOf = (playerId: string | null) => (playerId ? (seatOfPlayer.get(playerId) ?? null) : null);
   const ofAction = new Map<string, Resolution>();
   const revivalEffects = new Map<string, ActiveEffect[]>();
@@ -361,8 +365,6 @@ async function savedResults(tx: Db, gameId: string, phase: string, actions: Load
     });
   }
 
-  const { rows: live } = await tx.query<{ id: string; current_alignment: Alignment | null }>(
-    'select id, current_alignment from seats where game_id = $1', [gameId]);
   const alignmentAtDusk = new Map(live.flatMap(s => (s.current_alignment ? [[s.id, s.current_alignment] as const] : [])));
   const { rows: changes } = await tx.query<{
     player_id: string; from_character_id: string; from_alignment: Alignment | null; to_character_id: string; to_alignment: Alignment;
@@ -376,7 +378,9 @@ async function savedResults(tx: Db, gameId: string, phase: string, actions: Load
   const read = new Set<string>();
   for (const c of changes) {
     const seatId = seatOf(c.player_id)!;
-    if (!read.has(seatId) && c.from_alignment && c.from_character_id === snapshot.find(s => s.seatId === seatId)!.characterId) alignmentAtDusk.set(seatId, c.from_alignment);
+    if (!read.has(seatId) && c.from_alignment && c.from_character_id === snapshot.find(s => s.seatId === seatId)?.characterId) {
+      alignmentAtDusk.set(seatId, c.from_alignment);
+    }
     read.add(seatId);
     const result = resultOf(c.step_action_id);
     if (!result) continue;

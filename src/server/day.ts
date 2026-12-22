@@ -63,6 +63,8 @@ export interface DayView {
 
 /** `alive` is the truth, for the rules of the game. What players see and may do goes by `publiclyAlive`. */
 export interface DaySeatRow extends DaySeat {
+  /** Retained for vote history after this Traveller leaves the circle. */
+  departedAt: Date | string | null;
   /** Alive as far as the table knows: false too for a player who only looks dead (the Zombuul). */
   publiclyAlive: boolean;
   /** The side they are on now, which an ability can have changed (the Goon). */
@@ -81,15 +83,17 @@ export async function daySeats(tx: Db, gameId: string, day: number): Promise<Day
   const active = await loadActiveEffects(tx, gameId, dayOf(day));
   const { rows } = await tx.query<{
     id: string; seat_number: number; current_character_id: string; current_alignment: Alignment | null; is_alive: boolean; publicly_alive: boolean;
-    player_id: string; channel_key: string; ghost_vote_used: boolean; died_in_phase: string | null;
+    player_id: string; channel_key: string; ghost_vote_used: boolean; died_in_phase: string | null; traveller_departed_at: Date | string | null;
   }>(
     `select s.id, s.seat_number, s.current_character_id, s.current_alignment, s.is_alive, ${publiclyAliveSql('s')} as publicly_alive, s.player_id,
-            s.channel_key, s.ghost_vote_used, s.died_in_phase
+            s.channel_key, s.ghost_vote_used, s.died_in_phase, s.traveller_departed_at
      from seats s where s.game_id = $1 order by s.seat_number`,
     [gameId]);
-  const effects = liveEffects(active, rows.map(r => ({ seatId: r.id, characterId: r.current_character_id, alive: r.is_alive })));
+  const effects = liveEffects(active, rows.map(r => ({ seatId: r.id, characterId: r.current_character_id, alive: r.is_alive && !r.traveller_departed_at })));
   return rows.map(r => ({
-    seatId: r.id, seatNumber: r.seat_number, characterId: r.current_character_id, alive: r.is_alive, publiclyAlive: r.publicly_alive,
+    seatId: r.id, seatNumber: r.seat_number, characterId: r.current_character_id,
+    alive: r.is_alive && !r.traveller_departed_at, publiclyAlive: r.publicly_alive && !r.traveller_departed_at,
+    departedAt: r.traveller_departed_at,
     alignment: r.current_alignment ?? getCharacter(r.current_character_id).defaultAlignment,
     impaired: isImpaired(r.id, effects), effects, playerId: r.player_id, channelKey: r.channel_key, ghostVoteUsed: r.ghost_vote_used,
     diedInPhase: r.died_in_phase,
@@ -110,7 +114,7 @@ export async function lockDay(tx: Db, gameId: string): Promise<{ game: NightGame
 }
 
 export function seatOf(seats: DaySeatRow[], seatId: string): DaySeatRow {
-  const s = isUuid(seatId) ? seats.find(x => x.seatId === seatId) : undefined;
+  const s = isUuid(seatId) ? seats.find(x => x.seatId === seatId && !x.departedAt) : undefined;
   if (!s) throw new AppError('BAD_REQUEST', 'That player is not in this game');
   return s;
 }
@@ -305,6 +309,9 @@ export async function addNomination(
     const nominator = seatOf(seats, nominatorSeatId);
     const nominee = seatOf(seats, nomineeSeatId);
     if (!nominator.publiclyAlive) throw new AppError('BAD_REQUEST', 'Dead players cannot nominate');
+    if (getCharacter(nominee.characterId).team === 'traveller') {
+      throw new AppError('BAD_REQUEST', 'Travellers are exiled by the group separately from nominations');
+    }
     const noms = await nominationsOn(tx, gameId, phase);
     if (noms.some(n => n.nominator_id === nominator.playerId)) throw new AppError('BAD_REQUEST', 'They have already nominated today');
     if (noms.some(n => n.nominee_id === nominee.playerId)) throw new AppError('BAD_REQUEST', 'They have already been nominated today');
@@ -357,14 +364,16 @@ export async function setVotes(db: Db, gameId: string, nominationId: string, inp
     const { rows: before } = await tx.query<{ voter_id: string; voted_yes: boolean; was_ghost_vote: boolean }>(
       'select voter_id, voted_yes, was_ghost_vote from votes where nomination_id = $1', [n.id]);
     const votedWhileAlive = new Set(before.filter(v => v.voted_yes && !v.was_ghost_vote).map(v => v.voter_id));
+    const priorYes = new Set(before.filter(v => v.voted_yes).map(v => v.voter_id));
     await clearVotes(tx, n.id);
     const seats = await daySeats(tx, gameId, nightNumber(phase));
     const living = (s: DaySeatRow) => s.publiclyAlive || votedWhileAlive.has(s.playerId);
-    const voters = seats.filter(s => living(s) || !s.ghostVoteUsed);
+    const voters = seats.filter(s => s.departedAt ? priorYes.has(s.playerId) : living(s) || !s.ghostVoteUsed);
     let count: number;
     if ('count' in input || 'delta' in input) {
       count = 'count' in input ? input.count : n.vote_count + input.delta;
-      if (!Number.isInteger(count) || count < 0 || count > seats.length) throw new AppError('BAD_REQUEST', `Votes must be between 0 and ${seats.length}`);
+      const maxVotes = Math.max(n.vote_count, seats.filter(s => !s.departedAt).length);
+      if (!Number.isInteger(count) || count < 0 || count > maxVotes) throw new AppError('BAD_REQUEST', `Votes must be between 0 and ${maxVotes}`);
     } else {
       const yes = input.yesSeatIds;
       if (new Set(yes).size !== yes.length || yes.some(id => !voters.some(v => v.seatId === id))) {
@@ -425,7 +434,8 @@ export async function setGhostVote(db: Db, gameId: string, seatId: string, used:
     const game = await lockNightGame(tx, gameId);
     if (game.status !== 'in_progress') throw new AppError('INVALID_STATE', 'The game is not running');
     const { rows: [s] } = isUuid(seatId)
-      ? await tx.query<{ channel_key: string }>('update seats set ghost_vote_used = $3 where id = $1 and game_id = $2 returning channel_key', [seatId, gameId, used])
+      ? await tx.query<{ channel_key: string }>(`update seats set ghost_vote_used = $3
+          where id = $1 and game_id = $2 and traveller_departed_at is null returning channel_key`, [seatId, gameId, used])
       : { rows: [] as { channel_key: string }[] };
     if (!s) throw new AppError('BAD_REQUEST', 'That player is not in this game');
     await logEvent(tx, { gameId, phase: game.current_phase, actor: 'st', type: 'ghost_vote', payload: { seatId, used } });
@@ -474,7 +484,7 @@ async function stateNow(tx: Db, gameId: string, phase: string, seats: DaySeatRow
   }
   return {
     night: nightNumber(phase), effects: seats[0]?.effects ?? [],
-    seats: seats.map(s => ({
+    seats: seats.filter(s => !s.departedAt).map(s => ({
       seatId: s.seatId, seatNumber: s.seatNumber, characterId: s.characterId, shownCharacterId: null,
       alignment: s.alignment, aliveAtDusk: s.alive, alive: s.alive,
     })),
@@ -703,6 +713,9 @@ export async function recordRuledDeath(
   const seat = seatOf(seats, input.seatId);
   const source = input.sourceSeatId ? seatOf(seats, input.sourceSeatId) : null;
   if (input.cause === 'execution') {
+    if (getCharacter(seat.characterId).team === 'traveller') {
+      throw new AppError('BAD_REQUEST', 'Travellers are exiled by the group separately from executions');
+    }
     if (phase.startsWith('D') && await executionDoneOn(tx, gameId, phase)) {
       throw new AppError('INVALID_STATE', 'Today’s execution is already recorded');
     }

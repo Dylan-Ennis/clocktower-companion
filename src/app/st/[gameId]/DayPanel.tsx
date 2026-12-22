@@ -26,7 +26,8 @@ export function DayPanel({ view, act, offsetMs }: { view: StView; act: Act; offs
   const day = view.day as DayView;
   const gameId = view.game.id;
   const post = (path: string, body: unknown) => api(`/api/games/${gameId}/st${path}`, { method: 'POST', body });
-  const nameOf = (id: string) => view.seats.find(s => s.id === id)?.displayName ?? '—';
+  const nameOf = (id: string) => view.seats.find(s => s.id === id)?.displayName
+    ?? view.departedTravellers?.find(s => s.id === id)?.displayName ?? '—';
   const daySeats = daySeatsOf(view);
   /** The Scarlet Woman's seat if she would take over from this Demon dying now. */
   const swFor = (seatId: string) => scarletWomanFor(view, seatId);
@@ -81,7 +82,7 @@ export function DayPanel({ view, act, offsetMs }: { view: StView; act: Act; offs
 
       <NewNomination
         nominators={nominators.filter(s => !nominatedBy.has(s.id))}
-        nominees={view.seats.filter(s => !nominated.has(s.id))}
+        nominees={view.seats.filter(s => !s.travellerRole && !nominated.has(s.id))}
         onNominate={(a, b) => act(() => post('/nominate', { nominatorSeatId: a, nomineeSeatId: b }))}
       />
 

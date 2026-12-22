@@ -12,7 +12,7 @@ Written from the database schema (`supabase/migrations/`) and the export code
   `player_id` → `players`, `game_id` → `games`, `nomination_id` → `nominations`, a `character_id`
   → `characters`.
 - **Phase** is `N1`, `D1`, `N2`, `D2`…: night or day, and its number. A game starts in `N1`.
-- **Alignment** is `good` or `evil`. **Team** is `townsfolk`, `outsider`, `minion` or `demon`.
+- **Alignment** is `good` or `evil`. **Team** is `townsfolk`, `outsider`, `minion`, `demon` or `traveller`.
 - **Empty cell** means "not recorded" or "does not apply", never zero.
 - **Practice games** are included. Filter them out with `games.is_practice` before any win-rate
   work. Games of 3 or 4 players are always practice.
@@ -27,7 +27,7 @@ One row per player per finished game, already joined. Enough for most win-rate q
 | `game_id` | The game, to join to other files |
 | `ended_at` | When the game ended |
 | `script` | The script played (Trouble Brewing) |
-| `player_count` | Seats in the game |
+| `player_count` | Regular seats in the original setup |
 | `is_practice` | True for practice games: leave these out of stats |
 | `winning_team` | `good` or `evil` |
 | `win_reason` | How it ended (see `games.win_reason`) |
@@ -36,10 +36,10 @@ One row per player per finished game, already joined. Enough for most win-rate q
 | `player_alias` | "Player 3": the same person in every game, for sharing without names |
 | `seat_number` | Their seat, clockwise from 1 |
 | `starting_character`, `starting_team`, `starting_alignment` | What they were dealt |
-| `starting_edition` | The edition of the character they were dealt (`tb`, `bmr` or `snv`); empty if nothing was dealt. Use it to compare scripts |
+| `starting_edition` | The character's edition (`tb`, `bmr` or `snv`). Traveller seats use `shared`. Empty if nothing was dealt |
 | `final_character`, `final_alignment` | What they ended as (differs after a starpass or the Scarlet Woman) |
 | `won` | True if their final alignment is the winning team |
-| `survived` | True if alive at the end |
+| `survived` | True if alive at the end. Empty for a Traveller who left the table |
 | `died_in_phase`, `death_cause` | When and how they died if they ended the game dead. See `deaths.csv` for the death history |
 
 ## One file per table
@@ -51,9 +51,9 @@ One row per player per finished game, already joined. Enough for most win-rate q
 | `id`, `group_id`, `script_id` | The game, its group, its script |
 | `room_code` | The four-letter code players typed (reused by "New game") |
 | `storyteller_player_id` | Who ran it |
-| `player_count` | Seats (3 to 15) |
+| `player_count` | Regular seats in the original setup (3 to 15) |
 | `townsfolk_count`, `outsider_count`, `minion_count`, `demon_count` | How many of each kind were dealt |
-| `traveller_count` | Always 0 today (Travellers are not supported) |
+| `traveller_count` | Travellers still at the table when the game ended |
 | `status` | `ended` for every exported game |
 | `started_at`, `ended_at`, `created_at` | Times |
 | `current_phase` | The phase the game was in when it ended |
@@ -91,11 +91,11 @@ points to `D3`. Match that phase and `game_id` in `phases.csv` for the day's tim
 | `current_character_id`, `current_alignment` | Role when the game ended |
 | `final_character_id`, `final_alignment` | Role at the end, set when the game is ended |
 | `drunk_shown_character_id` | The Townsfolk shown to the Drunk or the Demon shown to the Lunatic |
-| `is_alive`, `survived` | Actually alive at the end, even if the table thought they were dead |
+| `is_alive`, `survived` | Actual life state, even if the table thought they were dead. For a departed Traveller, `is_alive` is their last recorded life state and `survived` is empty |
 | `died_in_phase`, `death_cause` | When and how they died if they ended the game dead. See `deaths.csv` for the death history |
 | `ghost_vote_used` | True if they spent their one vote while dead |
 | `experience_note` | **Never filled in today** |
-| `is_traveller` | Always false today |
+| `is_traveller` | True for a Traveller seat. The `traveller_joined` event records its role name, and `traveller_departed` records any departure |
 | `released_at` | Set if the Storyteller freed the seat for another phone |
 
 ### `phases.csv`: one row per night or day

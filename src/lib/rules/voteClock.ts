@@ -28,18 +28,20 @@ export interface VoteClock {
   settled: { seatId: string; yes: boolean; at: number | null }[];
 }
 
-export function voteClock(order: string[], startedAt: number, taps: VoteTap[], now: number): VoteClock {
+export function voteClock(order: string[], startedAt: number, taps: VoteTap[], now: number, departures?: ReadonlyMap<string, number>): VoteClock {
   const settled: VoteClock['settled'] = [];
   let turnStart = startedAt;
   for (const seatId of order) {
     const ends = turnStart + VOTE_TURN_MS;
-    const tap = taps.find(t => t.seatId === seatId && t.at >= turnStart && t.at <= ends);
+    const leftAt = departures?.get(seatId);
+    const deadline = Math.min(ends, leftAt ?? ends);
+    const tap = taps.find(t => t.seatId === seatId && t.at >= turnStart && t.at <= deadline);
     if (tap) {
       settled.push({ seatId, yes: tap.yes, at: tap.at });
       turnStart = tap.at;
-    } else if (now > ends) {
+    } else if (now > ends || (leftAt !== undefined && now >= leftAt)) {
       settled.push({ seatId, yes: false, at: null });
-      turnStart = ends;
+      turnStart = Math.max(turnStart, deadline);
     } else {
       return { done: false, currentSeatId: seatId, turnEndsAt: ends, settled };
     }

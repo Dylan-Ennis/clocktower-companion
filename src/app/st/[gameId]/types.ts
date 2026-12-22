@@ -14,6 +14,7 @@ export interface StSeat {
   playerId: string;
   seatNumber: number;
   displayName: string;
+  travellerRole?: string;
   released: boolean;
   currentCharacterId: string | null;
   drunkShownCharacterId: string | null;
@@ -43,8 +44,10 @@ export interface StView {
     /** The day timer's end (by day only), and the server's clock to count down against. */
     timer: { endsAt: string } | null; now: string;
     playMode: 'in_person' | 'online';
+    travellerCount?: number;
   };
   seats: StSeat[];
+  departedTravellers?: { id: string; displayName: string }[];
   night: NightView | null;
   day: DayView | null;
   end: { suggestion: WinSuggestion | null; mayorHint: boolean; result: { team: 'good' | 'evil'; reason: WinReason; notes: string | null } | null };

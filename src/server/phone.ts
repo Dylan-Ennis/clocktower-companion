@@ -1,5 +1,5 @@
 import type { Db } from '@/server/db';
-import { getCharacter, getScript } from '@/lib/characters';
+import { getCharacter, getScript, TRAVELLER_ID, type Team } from '@/lib/characters';
 import type { SeatRow } from '@/server/games';
 import { hasOpenPrompt } from '@/server/nightPhone';
 import { PUBLIC_LIFE_SQL, publiclyAlive, tableView, type PublicLifeRow, type TableView } from '@/server/table';
@@ -31,7 +31,7 @@ export type PhoneView =
 
 export type RevealCard =
   | {
-      kind: 'role' | 'role_reminder'; characterName: string; team: 'townsfolk' | 'outsider' | 'minion' | 'demon'; abilityText: string;
+      kind: 'role' | 'role_reminder'; characterName: string; team: Team; abilityText: string;
       /** Games of 7 or more: who the rest of the evil team is (and the Demon's bluffs). */
       teamInfo?: string;
     }
@@ -102,13 +102,25 @@ export async function revealNext(db: Db, seat: SeatRow): Promise<RevealCard | nu
          )
        for update skip locked
      ) and viewed_at is null
+       and exists (select 1 from seats where id = $3 and traveller_departed_at is null)
      returning info_type, shown_character_id, info_text, sent_at::text as sent_at`,
-    [seat.gameId, seat.playerId],
+    [seat.gameId, seat.playerId, seat.id],
   );
   if (!rows.length) return null;
-  const role = rows.find(r => (r.info_type === 'role' || r.info_type === 'role_reminder') && !r.info_text && r.shown_character_id);
+  const role = rows.find(r => (r.info_type === 'role' || r.info_type === 'role_reminder')
+    && r.shown_character_id && (!r.info_text || r.shown_character_id === TRAVELLER_ID));
   if (role) {
     const c = getCharacter(role.shown_character_id!);
+    if (c.id === TRAVELLER_ID) {
+      const { rows: [seatDetails] } = await db.query<{ traveller_role: string | null; traveller_ability: string | null }>(
+        'select traveller_role, traveller_ability from seats where id = $1', [seat.id],
+      );
+      return {
+        kind: role.info_type as 'role' | 'role_reminder', characterName: seatDetails?.traveller_role ?? c.name,
+        team: c.team, abilityText: seatDetails?.traveller_ability ?? c.abilityText,
+        ...(role.info_text ? { teamInfo: role.info_text } : {}),
+      };
+    }
     // The Demon also learns who holds a character it is told about (the Lunatic): after the Demon info itself.
     const teamText = (types: string[]) => rows.filter(r => types.includes(r.info_type) && r.info_text).map(r => r.info_text);
     let team = [...teamText(['minion_info', 'demon_info']), ...teamText(['players'])];
@@ -116,7 +128,7 @@ export async function revealNext(db: Db, seat: SeatRow): Promise<RevealCard | nu
     if (role.info_type === 'role_reminder' && !team.length) team = await startTeamInfo(db, seat, role.shown_character_id!);
     return {
       kind: role.info_type as 'role' | 'role_reminder', characterName: c.name,
-      team: c.team as 'townsfolk' | 'outsider' | 'minion' | 'demon', abilityText: c.abilityText,
+      team: c.team, abilityText: c.abilityText,
       ...(team.length ? { teamInfo: team.join('\n\n') } : {}),
     };
   }

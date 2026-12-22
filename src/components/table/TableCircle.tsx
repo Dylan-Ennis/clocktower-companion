@@ -1,8 +1,8 @@
 import { seatPositions, shortName } from './layout';
 import type { ReactNode } from 'react';
+import type { TableSeat } from '@/server/table';
 
-/** One seat as the whole room may see it (TableSeat in src/server/table.ts). */
-export type TableSeatView = { seatNumber: number; name: string; dead: boolean; ghostVoteUsed: boolean };
+export type TableSeatView = TableSeat;
 
 /** A seat annotation supplied by the player’s local Table view. */
 export type TableRoleGuess = { name: string; iconUrl?: string };
@@ -121,13 +121,14 @@ export function TableCircle({ seats, shape, pill, centre, votes, className, draw
           const hitRadius = Math.max(19, r + 5);
           const badgeX = x + r * 0.72;
           const badgeY = y + r * 0.72;
+          const seatColor = s.travellerRole ? '#c4b5fd' : GOLD;
           return (
             <g key={s.seatNumber} data-seat={s.seatNumber} data-dead={s.dead ? 'true' : 'false'} data-ghost={ghost} data-vote={mark}
               opacity={mark === 'no' ? 0.55 : 1}
               role={onSeatPress ? 'button' : undefined}
               tabIndex={onSeatPress ? 0 : undefined}
               className={onSeatPress ? 'group/seat cursor-pointer focus:outline-none' : undefined}
-              aria-label={onSeatPress ? `Guess role for ${s.name}, seat ${s.seatNumber}, ${lifeLabel(s)}${guess ? `, your guess: ${guess.name}` : ''}` : undefined}
+              aria-label={onSeatPress ? `Guess role for ${s.name}, seat ${s.seatNumber}, ${lifeLabel(s)}${s.travellerRole ? `, Traveller: ${s.travellerRole}` : ''}${guess ? `, your guess: ${guess.name}` : ''}` : undefined}
               onClick={onSeatPress ? () => onSeatPress(s) : undefined}
               onKeyDown={onSeatPress ? event => {
                 if (event.key === 'Enter' || event.key === ' ') {
@@ -158,10 +159,10 @@ export function TableCircle({ seats, shape, pill, centre, votes, className, draw
                 </>
               ) : (
                 <>
-                  <circle cx={x} cy={y} r={r} fill={mark === 'yes' ? GOLD : BACKING} stroke={mark === 'no' ? MIST : GOLD} strokeWidth={2.5} />
+                  <circle cx={x} cy={y} r={r} fill={mark === 'yes' ? GOLD : BACKING} stroke={mark === 'no' ? MIST : seatColor} strokeWidth={2.5} />
                   {/* The body font: the display font's 1 reads as a capital I across a room. */}
                   {!guess && (
-                    <text x={x} y={y + r * 0.36} textAnchor="middle" fill={mark === 'yes' ? INK : mark === 'no' ? MIST : GOLD}
+                    <text x={x} y={y + r * 0.36} textAnchor="middle" fill={mark === 'yes' ? INK : mark === 'no' ? MIST : seatColor}
                       style={{ fontFamily: 'var(--font-body)', fontWeight: 700, fontSize: r * 1.1, fontVariantNumeric: 'lining-nums' }}>
                       {s.seatNumber}
                     </text>
@@ -205,6 +206,17 @@ export function TableCircle({ seats, shape, pill, centre, votes, className, draw
         })}
         {drawing}
       </svg>
+
+      {seats.some(s => s.travellerRole) && (
+        <ul aria-label="Travellers at the table" className="flex flex-wrap justify-center gap-2 text-sm">
+          {seats.filter(s => s.travellerRole).map(s => (
+            <li key={s.seatNumber} className="max-w-full rounded-lg border border-violet-300/30 bg-ink/75 px-3 py-1 [overflow-wrap:anywhere]">
+              <span className="text-violet-300">{s.name} · {s.travellerRole}</span>
+              {s.travellerAbility && <p className="text-mist">{s.travellerAbility}</p>}
+            </li>
+          ))}
+        </ul>
+      )}
 
       {/* The same facts in words, for anyone who can't see the picture. */}
       <ul className="sr-only" aria-hidden={onSeatPress ? true : undefined}>

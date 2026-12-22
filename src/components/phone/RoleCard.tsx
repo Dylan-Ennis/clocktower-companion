@@ -2,11 +2,12 @@
 
 import { useEffect, useState } from 'react';
 import { Button, teamLabel, teamStyle } from '@/components/ui';
+import type { Team } from '@/lib/characters';
 
 export interface RevealCard {
   kind: 'role' | 'role_reminder';
   characterName: string;
-  team: 'townsfolk' | 'outsider' | 'minion' | 'demon';
+  team: Team;
   abilityText: string;
   /** Games of 7 or more: who the rest of the evil team is (and the Demon's bluffs). */
   teamInfo?: string;

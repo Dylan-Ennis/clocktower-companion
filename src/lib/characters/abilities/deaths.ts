@@ -4,7 +4,7 @@
  * health.ts it never imports the registry (the registry imports the modules), so the registry
  * hands it the hook lookup instead.
  */
-import { getCharacter } from '@/lib/characters';
+import { getCharacter, regularPlayerCount } from '@/lib/characters';
 import { appearsDead } from './effects';
 import { effectCounts, isHealthy, liveEffects } from './health';
 import { resolution } from './resolution';
@@ -204,6 +204,7 @@ export function starpassTo(state: NightState, demonSeatId: string): string | nul
   const minions = alive
     .filter(s => s.seatId !== demonSeatId && getCharacter(s.characterId).team === 'minion')
     .sort((a, b) => a.seatNumber - b.seatNumber);
-  const takesOver = demon && minions.find(s => takesOverFromDemon(s, demon, alive.length, isHealthy(s, state.effects)) !== null);
+  const regularAlive = regularPlayerCount(alive);
+  const takesOver = demon && minions.find(s => takesOverFromDemon(s, demon, regularAlive, isHealthy(s, state.effects)) !== null);
   return (takesOver ?? minions[0])?.seatId ?? null;
 }

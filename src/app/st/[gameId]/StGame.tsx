@@ -26,6 +26,7 @@ import { NightPanel } from './NightPanel';
 import { RulingsPanel } from './RulingsPanel';
 import { swFor, takeoverLabel } from './scarlet';
 import { SeatOrder } from './SeatOrder';
+import { TravellersPanel } from './TravellersPanel';
 import type { StCharacter, StSeat, StView } from './types';
 
 const POLL_MS = 3000;
@@ -119,7 +120,10 @@ export function StGame() {
           <Link href="/st" className="mb-2 inline-flex min-h-10 items-center rounded-full border border-gold/40 px-4 font-display text-sm tracking-wider text-gold hover:border-gold">Home</Link>
           <br />
           <StatusChip status={game.status} phase={game.currentPhase} practice={game.isPractice} />
-          <p className="mt-2 text-mist">{seats.length} / {game.playerCount} seated</p>
+          <p className="mt-2 text-mist">
+            {seats.length - (game.travellerCount ?? 0)} / {game.playerCount} seated
+            {!!game.travellerCount && ` · ${game.travellerCount} ${game.travellerCount === 1 ? 'Traveller' : 'Travellers'}`}
+          </p>
         </div>
       </header>
 
@@ -166,6 +170,7 @@ export function StGame() {
           {view.night && <NightPanel view={view} act={act} />}
           {view.day && <DayPanel view={view} act={act} offsetMs={offsetMs ?? 0} />}
           {view.storytellerRulings && <RulingsPanel view={view} act={act} />}
+          {game.status === 'in_progress' && <TravellersPanel view={view} act={act} />}
           {game.playMode === 'online' && game.status === 'in_progress' && (
             <Card>
               <h2 className="text-lg">Town square</h2>
@@ -559,7 +564,8 @@ function Grimoire({ view, act }: { view: StView; act: (fn: () => Promise<unknown
                 )}
               </div>
               <p className="mt-1">
-                <span className={`font-display ${c ? teamStyle[c.team] : ''}`}>{c?.name ?? '—'}</span>
+                <span className={`font-display ${s.travellerRole ? teamStyle.traveller : c ? teamStyle[c.team] : ''}`}>{s.travellerRole ?? c?.name ?? '—'}</span>
+                {s.travellerRole && <span className="ml-2 text-sm text-mist">Traveller · {s.alignment}</span>}
                 {c && <span className="ml-2 text-sm text-mist">{teamLabel[c.team]}</span>}
                 {c && s.alignment && s.alignment !== c.defaultAlignment && <span className="ml-2 text-sm text-ember">now {s.alignment}</span>}
                 {shown && <span className="block text-sm text-mist">(thinks {shown.name})</span>}

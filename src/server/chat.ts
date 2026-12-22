@@ -1,3 +1,4 @@
+import { TRAVELLER_ID } from '@/lib/characters';
 import type { Db } from '@/server/db';
 import { AppError } from '@/server/errors';
 import type { SeatRow } from '@/server/games';
@@ -29,6 +30,12 @@ export const MAX_MESSAGE = 500;
 const MIN_GAP_MS = 1000;
 type Clock = { now?: Date };
 
+async function requirePresentTraveller(tx: Db, seat: SeatRow): Promise<void> {
+  if (seat.currentCharacterId !== TRAVELLER_ID) return;
+  const { rows: [present] } = await tx.query('select 1 from seats where id = $1 and traveller_departed_at is null', [seat.id]);
+  if (!present) throw new AppError('FORBIDDEN', 'This Traveller has left the game');
+}
+
 /** Posts a message to the town square (conversationId null) or a private chat. */
 export async function postMessage(
   db: Db, gameId: string, sender: Viewer, input: { conversationId: string | null; body: string }, clock: Clock = {},
@@ -43,6 +50,7 @@ export async function postMessage(
     const isDay = !!game.current_phase?.startsWith('D');
     if (sender !== 'st') {
       if (sender.seat.gameId !== gameId) throw new AppError('FORBIDDEN', 'Not in this game');
+      await requirePresentTraveller(tx, sender.seat);
       if (!isDay) throw new AppError('INVALID_STATE', 'The town sleeps: chat opens at dawn');
       const { rows: [last] } = await tx.query<{ created_at: Date | string }>(
         `select created_at from chat_messages where game_id = $1 and sender_player_id = $2 order by created_at desc limit 1`,
@@ -97,8 +105,9 @@ export async function openConversation(db: Db, gameId: string, seat: SeatRow, ot
     const game = await lockNightGame(tx, gameId);
     if (game.play_mode !== 'online') throw new AppError('INVALID_STATE', 'Chat is for online games');
     if (game.status !== 'in_progress') throw new AppError('INVALID_STATE', 'The chat opens when the game starts');
+    await requirePresentTraveller(tx, seat);
     const { rows: found } = await tx.query<{ player_id: string }>(
-      'select player_id from seats where game_id = $1 and id = any($2::uuid[])', [gameId, others]);
+      'select player_id from seats where game_id = $1 and id = any($2::uuid[]) and traveller_departed_at is null', [gameId, others]);
     if (found.length !== others.length) throw new AppError('BAD_REQUEST', 'That player is not in this game');
     const players = [seat.playerId, ...found.map(f => f.player_id)].sort();
     // The same people keep one chat.

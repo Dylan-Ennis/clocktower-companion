@@ -79,7 +79,7 @@ export function NominationsSheet({ table, online, mySeatNumber, canNominate, bus
 }) {
   const [picked, setPicked] = useState<number | null>(null);
   const nominated = new Set(online.nominations.map(n => n.nomineeSeatNumber));
-  const choices = table.seats.filter(s => !nominated.has(s.seatNumber));
+  const choices = table.seats.filter(s => !s.travellerRole && !nominated.has(s.seatNumber));
   return (
     <div className="flex flex-1 flex-col items-center justify-between pb-[6dvh]">
       <SheetHeader phase={table.phase} title="Nominations" />

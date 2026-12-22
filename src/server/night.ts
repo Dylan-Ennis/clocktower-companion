@@ -23,14 +23,14 @@ export {
 async function startPhase(tx: Db, gameId: string, from: string, to: string): Promise<void> {
   await tx.query('update phases set ended_at = now() where game_id = $1 and phase = $2', [gameId, from]);
   const { rows: [{ alive }] } = await tx.query<{ alive: number }>(
-    'select count(*)::int as alive from seats where game_id = $1 and is_alive', [gameId]);
+    'select count(*)::int as alive from seats where game_id = $1 and is_alive and traveller_departed_at is null', [gameId]);
   await tx.query('insert into phases (game_id, phase, alive_count_at_start) values ($1, $2, $3)', [gameId, to, alive]);
   await tx.query('update games set current_phase = $2 where id = $1', [gameId, to]);
 }
 
 async function everyone(tx: Db, game: NightGame): Promise<string[]> {
   const { rows } = await tx.query<{ channel_key: string }>(
-    'select channel_key from seats where game_id = $1 order by seat_number', [game.id]);
+    'select channel_key from seats where game_id = $1 and traveller_departed_at is null order by seat_number', [game.id]);
   return [...rows.map(r => r.channel_key), game.st_channel_key, game.table_channel_key];
 }
 
@@ -65,7 +65,7 @@ export async function openNight(db: Db, gameId: string): Promise<Rings> {
       id: string; current_character_id: string; drunk_shown_character_id: string | null; is_alive: boolean; looks_dead: boolean;
     }>(
       `select s.id, s.current_character_id, s.drunk_shown_character_id, s.is_alive, ${appearsDeadSql('s', 'at_dusk')} as looks_dead
-       from seats s where s.game_id = $1 order by s.seat_number`,
+       from seats s where s.game_id = $1 and s.traveller_departed_at is null order by s.seat_number`,
       [gameId],
     );
     const seats = rows.map((s): NightSeat => ({
@@ -118,7 +118,7 @@ async function releaseDawnCards(tx: Db, gameId: string, phase: string): Promise<
     `insert into info_given (game_id, phase, player_id, info_type, info_text, released_at)
      select s.game_id, $2::text, s.player_id, 'nothing', 'Nothing new for you tonight.', now()
      from seats s
-     where s.game_id = $1 and not exists (
+     where s.game_id = $1 and s.traveller_departed_at is null and not exists (
        select 1 from info_given i
        where i.game_id = s.game_id and i.phase = $2::text and i.player_id = s.player_id
          -- Only a card released by this dawn counts. Anything shown earlier tonight (the
