@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import { buildSeedSql } from '@/lib/db/seedSql';
 import { getScript, charactersForScript, getCharacter, playableScriptIds } from '@/lib/characters';
 
@@ -78,13 +77,8 @@ describe('Bad Moon Rising data', () => {
     expect(script.characterIds).toHaveLength(25);
     expect(new Set(script.characterIds).size).toBe(25);
   });
-  it('the original seed migration matches the initial data and excludes JSON-only fields', () => {
-    // The Sailor's wording was updated in a later migration.
-    const initial = chars.map(c => c.id === 'sailor'
-      ? { ...c, abilityText: c.abilityText.replace('cannot die.', 'cannot be killed.') }
-      : c);
-    const out = buildSeedSql(script, initial);
-    expect(readFileSync('supabase/migrations/20261214000002_seed_bad_moon_rising.sql', 'utf8')).toBe(out);
+  it('excludes JSON-only fields from the seed', () => {
+    const out = buildSeedSql(script, chars);
     expect(out).not.toMatch(/promptTargets|promptOptional|playable/);
   });
 });

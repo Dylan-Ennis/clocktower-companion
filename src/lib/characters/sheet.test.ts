@@ -27,3 +27,23 @@ describe('scriptSheet', () => {
     expect(row('ravenkeeper').wakes).toBeNull(); // wakes only if killed at night
   });
 });
+
+describe('Sects & Violets script sheet', () => {
+  const sheet = scriptSheet('sects-and-violets');
+  const row = (id: string) => sheet.flatMap(g => g.characters).find(c => c.id === id)!;
+
+  it('shows each Demon’s kill and its own defining ability', () => {
+    const demons = sheet.find(group => group.team === 'demon')!.characters;
+    expect(demons).toHaveLength(4);
+    expect(new Set(demons.map(demon => demon.ability)).size).toBe(4);
+    for (const demon of demons) expect(demon.ability).toMatch(/kill/i);
+    expect(row('fanggu').ability).toMatch(/Outsider.*becomes an evil Fang Gu/);
+    expect(row('nodashii').ability).toMatch(/Townsfolk on each side.*poisoned/);
+    expect(row('vigormortis').ability).toMatch(/Minions.*retain their abilities/);
+    expect(row('vortox').ability).toMatch(/false information.*without an execution/);
+  });
+
+  it('does not advertise a nightly wake for death-triggered receivers', () => {
+    for (const id of ['sage', 'sweetheart', 'barber']) expect(row(id).wakes).toBeNull();
+  });
+});

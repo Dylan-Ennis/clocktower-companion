@@ -124,7 +124,14 @@ function CharacterRow({ row, nameOf, charName, teamOf, post, act, view }: {
 }) {
   const confirm = useConfirm();
   const shown = row.actingAs !== row.characterId ? row.actingAs : null;
-  const held = (view.night as NightView).held.find(h => h.seatId === row.seatId);
+  const night = view.night as NightView;
+  const held = night.held.find(h => h.seatId === row.seatId);
+  const source = view.seats.find(seat => seat.id === row.seatId);
+  const targetId = row.submission?.targetSeatIds[0];
+  const ruledTarget = view.storytellerRulings && row.realPrompt && teamOf(row.characterId) === 'demon'
+    && source?.isAlive && source.currentCharacterId === row.characterId
+    ? view.seats.find(seat => seat.id === targetId && seat.isAlive)
+    : undefined;
   return (
     <li className={`rounded-xl border bg-dusk/50 p-3 ${row.poisonedBy ? 'border-ember/60' : 'border-gold/20'}`}>
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
@@ -167,8 +174,17 @@ function CharacterRow({ row, nameOf, charName, teamOf, post, act, view }: {
       {view.seats.filter(s => s.id === row.seatId).map(s => <OwnDeathButton key={s.id} seat={s} view={view} act={act} post={post} />)}
 
       {row.kill && <KillBox row={row} nameOf={nameOf} view={view} act={act} post={post} />}
+      {ruledTarget && (
+        <Button block={false} variant="ghost" className="mt-2" onClick={async () => {
+          if (await confirm(`Record ${ruledTarget.displayName}’s death from ${charName(row.characterId)}?`)) {
+            await act(() => post('rulings', {
+              phase: night.phase, kind: 'death', seatId: ruledTarget.id, sourceSeatId: row.seatId, cause: 'demon_kill',
+            }));
+          }
+        }}>Record Demon kill</Button>
+      )}
       {row.toldAtDawn.map(id => <p key={id} className="mt-2 text-sm text-mist">{nameOf(id)} learns this choice at dawn.</p>)}
-      {row.step && <StepBox row={row} actor={charName(row.actingAs)} names={{ nameOf, charName, night: (view.night as NightView).phase }} act={act} post={post} />}
+      {row.step && <StepBox row={row} actor={charName(row.actingAs)} names={{ nameOf, charName, night: night.phase }} act={act} post={post} />}
       {/* Their phone still let them choose, so nothing gave the death away; they just learn nothing. */}
       {row.diedTonight && !row.kill && !row.raven && (
         <p className="mt-2 rounded-lg border border-blood-bright/40 bg-ink/60 px-3 py-2 text-sm text-parchment">

@@ -106,6 +106,7 @@ describe('suggestWin', () => {
   it('hints at the Mayor by day with 3 alive and no execution', () => {
     const three = kill(['washerwoman', 'slayer', 'virgin', 'saint', 'recluse', 'spy']);
     expect(suggestWin({ ...base, seats: three })).toEqual({ win: null, mayorHint: true });
+    expect(suggestWin({ ...base, seats: [...three, seat('traveller', 10)] })).toEqual({ win: null, mayorHint: false });
     expect(suggestWin({ ...base, seats: three, executedToday: true }).mayorHint).toBe(false);
     expect(suggestWin({ ...base, seats: three, isDay: false }).mayorHint).toBe(false);
   });

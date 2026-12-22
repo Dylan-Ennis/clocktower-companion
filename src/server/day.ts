@@ -73,6 +73,8 @@ export interface DaySeatRow extends DaySeat {
   channelKey: string;
   ghostVoteUsed: boolean;
   diedInPhase: string | null;
+  /** The seat was still dead at dusk before its latest recorded night death. */
+  deadAtDuskBeforeDeath: boolean;
 }
 
 /**
@@ -84,9 +86,12 @@ export async function daySeats(tx: Db, gameId: string, day: number): Promise<Day
   const { rows } = await tx.query<{
     id: string; seat_number: number; current_character_id: string; current_alignment: Alignment | null; is_alive: boolean; publicly_alive: boolean;
     player_id: string; channel_key: string; ghost_vote_used: boolean; died_in_phase: string | null; traveller_departed_at: Date | string | null;
+    dead_at_dusk_before_death: boolean;
   }>(
     `select s.id, s.seat_number, s.current_character_id, s.current_alignment, s.is_alive, ${publiclyAliveSql('s')} as publicly_alive, s.player_id,
-            s.channel_key, s.ghost_vote_used, s.died_in_phase, s.traveller_departed_at
+            s.channel_key, s.ghost_vote_used, s.died_in_phase, s.traveller_departed_at,
+            exists (select 1 from night_prompts np where np.game_id = s.game_id and np.phase = s.died_in_phase
+                    and np.seat_id = s.id and np.kind = 'dusk' and not np.alive_at_dusk) as dead_at_dusk_before_death
      from seats s where s.game_id = $1 order by s.seat_number`,
     [gameId]);
   const effects = liveEffects(active, rows.map(r => ({ seatId: r.id, characterId: r.current_character_id, alive: r.is_alive && !r.traveller_departed_at })));
@@ -96,7 +101,7 @@ export async function daySeats(tx: Db, gameId: string, day: number): Promise<Day
     departedAt: r.traveller_departed_at,
     alignment: r.current_alignment ?? getCharacter(r.current_character_id).defaultAlignment,
     impaired: isImpaired(r.id, effects), effects, playerId: r.player_id, channelKey: r.channel_key, ghostVoteUsed: r.ghost_vote_used,
-    diedInPhase: r.died_in_phase,
+    diedInPhase: r.died_in_phase, deadAtDuskBeforeDeath: r.dead_at_dusk_before_death,
   }));
 }
 
@@ -201,7 +206,7 @@ async function loadDayAbilities(tx: Db, gameId: string): Promise<DayAbilityRow[]
 
 /** A Moonchild can make one choice after each death and correct it on the day it was recorded. */
 function moonchildCanPick(seat: DaySeatRow, phase: string, abilities: DayAbilityRow[]): boolean {
-  if (seat.departedAt || seat.alive || !seat.diedInPhase || !moduleFor(seat.characterId).picksWhenDead) return false;
+  if (seat.departedAt || seat.alive || seat.deadAtDuskBeforeDeath || !seat.diedInPhase || !moduleFor(seat.characterId).picksWhenDead) return false;
   const died = phaseRank(seat.diedInPhase);
   return !abilities.some(a => a.player_id === seat.playerId && a.character_id === seat.characterId
     && a.result === 'moonchild_pick' && a.phase !== phase && phaseRank(a.phase) >= died);
@@ -261,6 +266,10 @@ export async function dayView(db: Db, gameId: string): Promise<DayView | null> {
   const { rows: deaths } = await db.query<{ id: string; player_id: string; cause: string; phase: string }>(
     `select id, player_id, cause::text as cause, phase from deaths where game_id = $1 and phase in ($2, $3)`,
     [gameId, phase, `N${day}`]);
+  const diedLastNight = deaths.filter(d => d.phase === `N${day}`).flatMap(d => {
+    const seat = seatByPlayer.get(d.player_id);
+    return seat && !seat.deadAtDuskBeforeDeath ? [seat.seatId] : [];
+  });
 
   const executionDone = await executionDoneOn(db, gameId, phase);
   const block = executionDone ? undefined : noms.find(n => n.on_the_block);
@@ -278,7 +287,7 @@ export async function dayView(db: Db, gameId: string): Promise<DayView | null> {
     threshold: voteThreshold(aliveCount),
     loggingLevel: game.logging_level,
     playMode: game.play_mode,
-    diedLastNightSeatIds: deaths.filter(d => d.phase === `N${day}`).map(d => seatByPlayer.get(d.player_id)!.seatId),
+    diedLastNightSeatIds: [...new Set(diedLastNight)],
     nominations,
     deathsToday: deaths.filter(d => d.phase === phase).map(d => ({ deathId: d.id, seatId: seatByPlayer.get(d.player_id)!.seatId, cause: d.cause })),
     executionDone,

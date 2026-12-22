@@ -134,6 +134,8 @@ export interface DayEvents {
 
 export interface WakeContext {
   night: number; seat: SeatState; executedToday: boolean; becameDemonTodaySeatId: string | null;
+  /** Number of living players at dusk, including Travellers. */
+  livingAtDusk?: number;
   today: DayEvents;
   /** Deaths of this night so far, in order. Empty at dusk, when the prompts go out. */
   tonightDeaths: { seatId: string; cause: DeathCause }[];

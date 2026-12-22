@@ -38,6 +38,10 @@ export interface Character {
   promptTargets?: PromptTargets;
   /** True when the player may submit "nobody" (once-per-game abilities, the Po). JSON only. Default false. */
   promptOptional?: boolean;
+  /** A submitted choice spends this prompt until the seat gains the role again. Passing leaves it available. */
+  promptOnce?: true;
+  /** Public Traveller seats cannot be chosen on this prompt. */
+  promptExcludesTravellers?: true;
 }
 
 export interface SpecialStep {

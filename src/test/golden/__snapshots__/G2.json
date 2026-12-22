@@ -988,7 +988,7 @@
       "shown_player_2_id": null,
       "shown_character_id": "imp",
       "shown_number": null,
-      "info_text": "You are now the Imp. Kills one player each night after the first. Killing itself hands the Demon role to a Minion.",
+      "info_text": "You are now the Imp. Starting on night two, pick a player to kill each night. If your own attack kills you, a Minion becomes the Imp.",
       "info_is_true": "true",
       "registered_as_note": null
     },

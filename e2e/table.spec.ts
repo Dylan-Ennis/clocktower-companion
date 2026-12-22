@@ -3,6 +3,7 @@
 // the Storyteller's moves go through its own API unless the step is about the Storyteller's screen.
 import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import data from '../src/data/characters/trouble-brewing.json' with { type: 'json' };
+import { expectCharacterPdf } from './characterPdf';
 
 const NAMES = ['Ann', 'Bo', 'Cy', 'Di', 'Ed'];
 const ROLES = ['chef', 'empath', 'monk', 'poisoner', 'imp'];
@@ -254,18 +255,10 @@ test('the table, the timer and notes', async ({ browser }) => {
   await chip(di, 'Back').click();
 
   // ---------------------------------------------------------------- the character sheet
-  // Anyone can check what a character does: the whole script, grouped, with when each wakes.
-  await chip(di, 'Characters').click();
-  await expect(di.getByRole('heading', { name: 'Characters' })).toBeVisible();
-  const scriptPdf = di.getByRole('link', { name: 'Open script PDF for Trouble Brewing (opens in a new tab)' });
-  await expect(scriptPdf).toHaveAttribute('href', 'https://img1.wsimg.com/blobby/go/6e24f0b1-27e8-4247-8677-8dc20ee179f9/Trouble%20is%20Brewing%20script%20only-bf3ceab.pdf');
-  await expect(scriptPdf).toHaveAttribute('target', '_blank');
-  for (const group of ['Townsfolk', 'Outsiders', 'Minions', 'Demon']) await expect(di.getByRole('heading', { name: group, exact: true })).toBeVisible();
-  const empath = di.getByRole('listitem').filter({ hasText: 'Empath' });
-  await expect(empath).toContainText('neighbours are evil');
-  await expect(empath).toContainText('First night and each night');
-  await expect(di.getByRole('listitem')).toHaveCount(22); // the whole script, not the bag
-  await chip(di, 'Back').click();
+  await expectCharacterPdf(di, 'Trouble Brewing',
+    'https://img1.wsimg.com/blobby/go/6e24f0b1-27e8-4247-8677-8dc20ee179f9/Trouble%20is%20Brewing%20script%20only-bf3ceab.pdf', {
+      name: 'Fortune Teller', rulesUrl: 'https://wiki.bloodontheclocktower.com/Fortune_Teller#Summary', scriptSize: 22,
+    });
   await expect(di.getByText('Waiting for the Storyteller…')).toBeVisible();
 
   // Dusk arrives while Notes is open (Review Focus 5): the phone goes straight to the shared card,

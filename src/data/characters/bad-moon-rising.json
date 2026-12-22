@@ -80,7 +80,7 @@
       "promptTitle": null,
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "Is shown one good player and their character on night one. If the Demon kills that player, the Grandmother dies in the same stroke.",
+      "abilityText": "You start with the name and character of a good Townsfolk or Outsider. This is your grandchild. You also die if the Demon kills them.",
       "hints": [
         "The Grandmother learns a good player and their true character on the first night. Mark that player as the grandchild.",
         "If the Demon kills the grandchild, the Grandmother dies too; the app suggests it when the kill is confirmed."
@@ -196,7 +196,7 @@
       "promptTitle": null,
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "Can make a public statement during the day. When it turns out true, someone dies the following night.",
+      "abilityText": "Each day, you may make a public claim. If it is true, one player dies that night.",
       "hints": [
         "Record each statement as true, false or not sure on the day panel.",
         "If it was true and the Gossip is healthy, you choose who dies at night."
@@ -256,7 +256,7 @@
       "promptTitle": null,
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "When an executed Minion dies, every other player, living or dead, is drunk until dusk of the next day.",
+      "abilityText": "When an execution kills a Minion, everyone except you and Travellers is drunk until the following day ends. This includes dead players.",
       "hints": [
         "Triggered by an execution; the app marks every other player as drunk when it applies."
       ]
@@ -328,7 +328,7 @@
       "promptTitle": null,
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "The first player each night to target the Goon is drunk until dusk, and the Goon switches to that player's team.",
+      "abilityText": "Each night, the first player to choose you with their ability becomes drunk until dusk, and you take on their alignment.",
       "hints": [
         "Only the first player to choose the Goon counts each night, even if that player is drunk or poisoned.",
         "The Goon's alignment changes permanently."
@@ -403,7 +403,7 @@
       "promptTitle": "Choose a player to kill",
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "Knows which Outsiders are in play. On a night after an Outsider died during the day, kills a player of their choice. Shifts the Outsider count by one at setup.",
+      "abilityText": "At the start, learn which Outsider characters are in play. If an Outsider dies during the day, choose a player to kill that night. Setup has one extra or one fewer Outsider.",
       "hints": [
         "Only wakes on a night after an Outsider died during the day.",
         "Setup moves the Outsider count up or down by one."
@@ -462,7 +462,7 @@
       "promptTitle": null,
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "If the Demon is executed and dies, play goes on for one more day. The executed player's team loses; if nobody is executed, good wins.",
+      "abilityText": "If an execution kills the Demon and would end the game, play one more day. The executed player’s team loses. If nobody is executed on that last day, good wins.",
       "hints": [
         "On the extra day: executing a good player means evil wins, executing an evil player means good wins, and no execution means good wins."
       ]
@@ -499,7 +499,7 @@
       "promptTitle": "Choose a player to poison",
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "Poisons a player each night. The previous night's victim dies as the new one is poisoned.",
+      "abilityText": "Each night, pick a player to poison. Your previously poisoned target dies and becomes healthy.",
       "hints": [
         "Picks on the first night too, but nobody dies until the second night.",
         "A dead Pukka's victim does not die."
@@ -518,7 +518,7 @@
       "promptTitle": "Choose two players to kill",
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "From night two, kills two players a night, and may let one of last night's victims return.",
+      "abilityText": "From night two, pick two players to kill each night. Before your attacks, the Storyteller may bring back a dead player you chose the previous night.",
       "hints": [
         "You decide whether one of last night's victims returns to life."
       ]
@@ -536,7 +536,7 @@
       "promptTitle": "Choose who to kill (nobody, one, or three)",
       "wake": "dusk",
       "trigger": null,
-      "abilityText": "From night two may kill one player or nobody. After a night of killing nobody, they kill three players the next night.",
+      "abilityText": "Starting on night two, you may choose one player to kill or pass. If your previous choice was to pass, this time choose three players to kill.",
       "hints": [
         "The first night does not count as choosing nobody.",
         "An exorcised night does not count as choosing nobody either."

@@ -168,7 +168,8 @@ function InfoForm({ row, start, view, act, post }: { row: NightRowCharacter; sta
             // Choosing another player shows their own character: the Storyteller may still change it.
             <Select aria-label="Player" value={draft.playerSeatId ?? ''}
               onChange={e => setDraft({ ...draft, playerSeatId: e.target.value, characterId: view.seats.find(s => s.id === e.target.value)?.currentCharacterId ?? draft.characterId })}>
-              {notMe.map(s => <option key={s.id} value={s.id}>{s.seatNumber}. {s.displayName}</option>)}
+              {notMe.filter(s => validDraft(kind, { ...draft, playerSeatId: s.id, characterId: s.currentCharacterId ?? draft.characterId }, ctx))
+                .map(s => <option key={s.id} value={s.id}>{s.seatNumber}. {s.displayName}</option>)}
             </Select>
           )}
           <Select aria-label="Character" value={draft.characterId} onChange={e => setDraft({ ...draft, characterId: e.target.value })}>
