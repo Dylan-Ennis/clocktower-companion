@@ -52,24 +52,41 @@ test('the Storyteller can deal a saved setup to numbered seats before anyone joi
     await page.reload();
     for (const [index, seat] of seats.entries()) await expect(selector(index)).toHaveValue(seat.characterId);
 
-    for (const seat of seats) {
+    async function join(player: string) {
       const phone = await browser.newContext();
       phones.push(phone);
-      const joined = await phone.request.post('/api/join', { data: { roomCode: game.roomCode, player: { newName: seat.player } } });
+      const joined = await phone.request.post('/api/join', { data: { roomCode: game.roomCode, player: { newName: player } } });
       expect(joined.ok()).toBe(true);
+      return phone;
     }
-    for (const seat of seats) {
-      await expect(page.getByLabel(`Character for ${seat.player}`, { exact: true })).toHaveValue(seat.characterId);
-    }
-    const ann = await phones[0].newPage();
+
+    const annPhone = await join('Ann');
+    const ann = await annPhone.newPage();
     await ann.goto(`/play/${game.gameId}`);
     await expect(ann.getByRole('heading', { name: "You're in the circle" })).toBeVisible();
+    const moveAnn = page.getByLabel('Move Ann to seat', { exact: true });
+    await expect(moveAnn).toHaveValue('1');
+    await moveAnn.selectOption('5');
+    await expect(ann.getByText('Seat 5 · waiting for the Storyteller to begin.')).toBeVisible();
+    await expect(page.getByLabel('Character for Ann', { exact: true })).toHaveValue('imp');
+
+    const boPhone = await join('Bo');
+    const moveBo = page.getByLabel('Move Bo to seat', { exact: true });
+    await expect(moveBo).toHaveValue('1');
+    await moveAnn.selectOption('1');
+    await expect(moveBo).toHaveValue('5');
+    await expect(ann.getByText('Seat 1 · waiting for the Storyteller to begin.')).toBeVisible();
+    for (const name of ['Cy', 'Di', 'Ed']) await join(name);
+    for (const [index, name] of ['Ann', 'Cy', 'Di', 'Ed', 'Bo'].entries()) {
+      await expect(page.getByLabel(`Character for ${name}`, { exact: true })).toHaveValue(seats[index].characterId);
+    }
 
     await start.click();
     await page.getByRole('button', { name: 'Start', exact: true }).click();
     await expect(ann.getByRole('button', { name: 'Tap to reveal', exact: true })).toBeVisible();
-    const revealed = await phones[0].request.post(`/api/games/${game.gameId}/reveal`);
-    expect(await revealed.json()).toMatchObject({ card: { characterName: 'Chef' } });
+    const revealPath = `/api/games/${game.gameId}/reveal`;
+    expect(await (await annPhone.request.post(revealPath)).json()).toMatchObject({ card: { characterName: 'Chef' } });
+    expect(await (await boPhone.request.post(revealPath)).json()).toMatchObject({ card: { characterName: 'Imp' } });
   } finally {
     await Promise.all([...phones, storyteller].map(context => context.close()));
   }

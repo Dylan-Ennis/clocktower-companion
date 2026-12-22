@@ -180,15 +180,20 @@ export async function joinGame(
     }
 
     if (game.status !== 'lobby') throw new AppError('GAME_NOT_IN_LOBBY', 'This game has already started');
-    const { rows: [{ n }] } = await tx.query<{ n: number }>('select count(*)::int as n from seats where game_id = $1', [game.id]);
-    if (n >= game.player_count) throw new AppError('GAME_FULL', 'This game is full');
+    const { rows: [open] } = await tx.query<{ seat_number: number }>(
+      `select slot.n as seat_number from generate_series(1, $2::int) as slot(n)
+       where not exists (select 1 from seats where game_id = $1 and seat_number = slot.n)
+       order by slot.n limit 1`,
+      [game.id, game.player_count],
+    );
+    if (!open) throw new AppError('GAME_FULL', 'This game is full');
 
     const { rows: [seat] } = await tx.query<{ id: string }>(
       `insert into seats (game_id, player_id, seat_number, seat_token_hash, channel_key)
        values ($1, $2, $3, $4, $5) returning id`,
-      [game.id, player.id, n + 1, hashSecret(seatToken), newChannelKey()],
+      [game.id, player.id, open.seat_number, hashSecret(seatToken), newChannelKey()],
     );
-    await logEvent(tx, { gameId: game.id, phase: null, actor: `seat:${seat.id}`, type: 'seat_joined', payload: { playerId: player.id, seatNumber: n + 1 } });
+    await logEvent(tx, { gameId: game.id, phase: null, actor: `seat:${seat.id}`, type: 'seat_joined', payload: { playerId: player.id, seatNumber: open.seat_number } });
     return { gameId: game.id, seatId: seat.id, seatToken, player };
   }).catch(friendlyMerge);
 }
@@ -213,9 +218,21 @@ export async function listSeats(db: Db, gameId: string): Promise<SeatRow[]> {
   return rows.map(toSeat);
 }
 
+async function lockLobbySeating(tx: Db, gameId: string) {
+  if (!isUuid(gameId)) throw new AppError('NOT_FOUND', 'Game not found');
+  const { rows: [game] } = await tx.query<{
+    status: string; player_count: number; st_channel_key: string; table_channel_key: string;
+  }>('select status, player_count, st_channel_key, table_channel_key from games where id = $1 for update', [gameId]);
+  if (!game) throw new AppError('NOT_FOUND', 'Game not found');
+  if (game.status !== 'lobby' && game.status !== 'setup') {
+    throw new AppError('INVALID_STATE', 'Seating can only be changed before the game starts');
+  }
+  return game;
+}
+
 export async function reorderSeats(db: Db, gameId: string, seatIdsInOrder: string[]): Promise<void> {
   await db.transaction(async tx => {
-    await tx.query('select id from games where id = $1 for update', [gameId]);
+    await lockLobbySeating(tx, gameId);
     const current = await listSeats(tx, gameId);
     const same =
       seatIdsInOrder.length === current.length &&
@@ -224,11 +241,38 @@ export async function reorderSeats(db: Db, gameId: string, seatIdsInOrder: strin
     if (!same) throw new AppError('BAD_REQUEST', 'The new order must list every seat exactly once');
     await tx.query(
       `update seats set seat_number = v.n
-       from unnest($2::uuid[]) with ordinality as v(id, n)
+       from unnest($2::uuid[], $3::int[]) as v(id, n)
        where seats.id = v.id and seats.game_id = $1`,
-      [gameId, seatIdsInOrder],
+      [gameId, seatIdsInOrder, current.map(seat => seat.seatNumber)],
     );
     await logEvent(tx, { gameId, phase: null, actor: 'st', type: 'seats_reordered', payload: { seatIds: seatIdsInOrder } });
+  });
+}
+
+/** Moves one player, swapping with the occupant when the destination is taken. */
+export async function moveLobbySeat(db: Db, gameId: string, seatId: string, seatNumber: number): Promise<{ ring: string[] }> {
+  if (!isUuid(seatId)) throw new AppError('NOT_FOUND', 'Seat not found');
+  return db.transaction(async tx => {
+    const game = await lockLobbySeating(tx, gameId);
+    if (!Number.isInteger(seatNumber) || seatNumber < 1 || seatNumber > game.player_count) {
+      throw new AppError('BAD_REQUEST', 'Choose a seat number in this game');
+    }
+    const { rows: [seat] } = await tx.query<{ seat_number: number }>(
+      'select seat_number from seats where game_id = $1 and id = $2', [gameId, seatId],
+    );
+    if (!seat) throw new AppError('NOT_FOUND', 'Seat not found');
+    if (seat.seat_number === seatNumber) return { ring: [] };
+
+    const { rows: moved } = await tx.query<{ channel_key: string }>(
+      `update seats set seat_number = case when id = $2 then $3::int else $4::int end
+       where game_id = $1 and (id = $2 or seat_number = $3) returning channel_key`,
+      [gameId, seatId, seatNumber, seat.seat_number],
+    );
+    if (game.status === 'setup') await tx.query(`update games set status = 'lobby' where id = $1`, [gameId]);
+    await logEvent(tx, {
+      gameId, phase: null, actor: 'st', type: 'seat_moved', payload: { seatId, fromSeatNumber: seat.seat_number, seatNumber },
+    });
+    return { ring: [game.st_channel_key, game.table_channel_key, ...moved.map(occupant => occupant.channel_key)] };
   });
 }
 

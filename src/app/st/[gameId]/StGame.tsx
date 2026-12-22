@@ -135,26 +135,27 @@ export function StGame() {
         <div className="grid gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
           <Card>
             <h2 className="text-lg">Seating</h2>
-            <p className="mb-3 text-mist">Drag players into clockwise order, starting from seat 1.</p>
             {seats.length === 0 ? <p className="text-mist">No one has joined yet.</p> : (
-              <SeatOrder
-                seats={seats}
-                onReorder={ids => {
-                  setView(v => v && { ...v, seats: ids.map((id, i) => ({ ...v.seats.find(s => s.id === id)!, seatNumber: i + 1 })) });
-                  act(() => api(`/api/games/${gameId}/st/seats`, { method: 'POST', body: { seatIds: ids } }));
-                }}
-                onRelease={async seat => {
-                  if (await confirm(`Release ${seat.displayName}'s seat? They can rejoin from any phone.`)) {
-                    act(() => api(`/api/games/${gameId}/st/seats?seatId=${seat.id}`, { method: 'DELETE' }));
-                  }
-                }}
-                onRemove={async seat => {
-                  const setupNote = game.status === 'setup' ? ' The setup will need adjusting before you start.' : '';
-                  if (await confirm(`Remove ${seat.displayName} from this game? Use this for a mistaken join.${setupNote}`)) {
-                    act(() => api(`/api/games/${gameId}/st/seats?seatId=${seat.id}&remove=1`, { method: 'DELETE' }));
-                  }
-                }}
-              />
+              <>
+                <p className="mb-3 text-mist">Choose a seat number to move a player or swap with its occupant. Drag to reorder.</p>
+                <SeatOrder
+                  seats={seats}
+                  playerCount={game.playerCount}
+                  onMove={(seatId, seatNumber) => act(() => api(`/api/games/${gameId}/st/seats`, { method: 'PATCH', body: { seatId, seatNumber } }))}
+                  onReorder={seatIds => act(() => api(`/api/games/${gameId}/st/seats`, { method: 'POST', body: { seatIds } }))}
+                  onRelease={async seat => {
+                    if (await confirm(`Release ${seat.displayName}'s seat? They can rejoin from any phone.`)) {
+                      act(() => api(`/api/games/${gameId}/st/seats?seatId=${seat.id}`, { method: 'DELETE' }));
+                    }
+                  }}
+                  onRemove={async seat => {
+                    const setupNote = game.status === 'setup' ? ' The setup will need adjusting before you start.' : '';
+                    if (await confirm(`Remove ${seat.displayName} from this game? Use this for a mistaken join.${setupNote}`)) {
+                      act(() => api(`/api/games/${gameId}/st/seats?seatId=${seat.id}&remove=1`, { method: 'DELETE' }));
+                    }
+                  }}
+                />
+              </>
             )}
           </Card>
           <SetupPanel key={game.scriptId} view={view} act={act} />
