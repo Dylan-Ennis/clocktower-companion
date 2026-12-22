@@ -3,8 +3,9 @@
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Button, Card, ErrorText, Select, Sigil, teamLabel, teamStyle } from '@/components/ui';
+import { Button, Card, ErrorText, Label, Select, Sigil, teamLabel, teamStyle } from '@/components/ui';
 import { useConfirm } from '@/components/ui/Confirm';
+import { getScript, playableScriptIds } from '@/lib/characters';
 import { suggestLunaticMinions } from '@/lib/characters/abilities/bmr/lunatic';
 import { moduleOrNull } from '@/lib/characters/abilities/registry';
 import { api, ApiError, storage } from '@/lib/client/api';
@@ -28,6 +29,7 @@ import type { StCharacter, StSeat, StView } from './types';
 const POLL_MS = 3000;
 const noopSubscribe = () => () => {};
 const TEAMS = ['townsfolk', 'outsider', 'minion', 'demon'] as const;
+const SCRIPT_IDS = playableScriptIds(process.env.NEXT_PUBLIC_ALLOW_UNRELEASED_SCRIPTS === '1');
 
 export function StGame() {
   const confirm = useConfirm();
@@ -127,6 +129,7 @@ export function StGame() {
       )}
       <ErrorText>{error}</ErrorText>
 
+      {preGame && <LobbyScriptPicker key={game.scriptId} game={game} act={act} />}
       {preGame ? (
         <div className="grid gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
           <Card>
@@ -153,7 +156,7 @@ export function StGame() {
               />
             )}
           </Card>
-          {full ? <SetupPanel view={view} act={act} /> : (
+          {full ? <SetupPanel key={game.scriptId} view={view} act={act} /> : (
             <Card>
               <h2 className="text-lg">Setup</h2>
               <p className="text-mist">Waiting for {game.playerCount - seats.length} more {game.playerCount - seats.length === 1 ? 'player' : 'players'} to join.</p>
@@ -179,6 +182,39 @@ export function StGame() {
       <TableLink roomCode={game.roomCode} />
       <DeviceLink gameId={game.id} />
     </div>
+  );
+}
+
+function LobbyScriptPicker({ game, act }: { game: StView['game']; act: (fn: () => Promise<unknown>) => Promise<void> }) {
+  const [scriptId, setScriptId] = useState(game.scriptId);
+  const [saving, setSaving] = useState(false);
+  const scriptIds = SCRIPT_IDS.includes(game.scriptId) ? SCRIPT_IDS : [game.scriptId, ...SCRIPT_IDS];
+
+  async function changeScript() {
+    setSaving(true);
+    try {
+      await act(() => api(`/api/games/${game.id}/st/script`, { method: 'POST', body: { scriptId } }));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Card>
+      <div className="grid max-w-xl gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+        <div>
+          <Label htmlFor="lobby-script">Game script</Label>
+          <Select id="lobby-script" aria-describedby="lobby-script-note" value={scriptId} disabled={saving}
+            onChange={event => setScriptId(event.target.value)}>
+            {scriptIds.map(id => <option key={id} value={id}>{getScript(id).name}</option>)}
+          </Select>
+        </div>
+        <Button variant="ghost" block={false} disabled={saving || scriptId === game.scriptId} onClick={changeScript}>
+          {saving ? 'Changing script…' : 'Change script'}
+        </Button>
+      </div>
+      <p id="lobby-script-note" className="mt-2 text-sm text-mist">Changing scripts clears the current character setup.</p>
+    </Card>
   );
 }
 

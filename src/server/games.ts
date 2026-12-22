@@ -1,5 +1,5 @@
 import type { Db } from '@/server/db';
-import { getScript } from '@/lib/characters';
+import { getScript, playableScriptIds } from '@/lib/characters';
 import { MAX_PLAYERS, MIN_PLAYERS, OFFICIAL_MIN_PLAYERS } from '@/lib/rules/setup';
 import { hashSecret, newChannelKey, newRoomCode, newSecret, normalizeCode } from '@/server/codes';
 import { AppError } from '@/server/errors';
@@ -66,6 +66,12 @@ const friendlyMerge = (err: unknown): never => {
 
 export async function resolvePlayer(tx: Db, groupId: string, choice: PlayerChoice): Promise<PlayerSummary> {
   return 'playerId' in choice ? getPlayer(tx, groupId, choice.playerId) : createPlayer(tx, groupId, choice.newName);
+}
+
+export function requireAvailableScript(scriptId: string): void {
+  if (!playableScriptIds(process.env.ALLOW_UNRELEASED_SCRIPTS === '1').includes(scriptId)) {
+    throw new AppError('BAD_REQUEST', 'That script is not available yet');
+  }
 }
 
 export async function createGame(

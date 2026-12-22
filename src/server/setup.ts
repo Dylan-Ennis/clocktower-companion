@@ -1,5 +1,5 @@
 import type { Db } from '@/server/db';
-import { charactersForScript, getCharacter } from '@/lib/characters';
+import { charactersForScript, getCharacter, getScript } from '@/lib/characters';
 import { moduleFor } from '@/lib/characters/abilities/registry';
 import { distributionFor, outsiderShiftsFor, shownTeamOf, type Distribution } from '@/lib/rules/setup';
 import { needsRedHerring, shownCharacterOf, validateSetup, type SetupInput } from '@/lib/rules/validateSetup';
@@ -16,16 +16,49 @@ interface GameState {
   player_count: number;
   status: string;
   current_phase: string | null;
+  st_channel_key: string;
+  table_channel_key: string;
 }
 
 async function lockGame(tx: Db, gameId: string): Promise<GameState> {
   if (!isUuid(gameId)) throw new AppError('NOT_FOUND', 'Game not found');
   const { rows } = await tx.query<GameState>(
-    'select id, script_id, player_count, status, current_phase from games where id = $1 for update',
+    `select id, script_id, player_count, status, current_phase, st_channel_key, table_channel_key
+     from games where id = $1 for update`,
     [gameId],
   );
   if (!rows[0]) throw new AppError('NOT_FOUND', 'Game not found');
   return rows[0];
+}
+
+/** A script change discards the character setup while keeping the room and every seat. */
+export async function changeGameScript(db: Db, gameId: string, scriptId: string): Promise<{ ring: string[] }> {
+  const script = getScript(scriptId);
+  return db.transaction(async tx => {
+    const game = await lockGame(tx, gameId);
+    if (game.status !== 'lobby' && game.status !== 'setup') {
+      throw new AppError('INVALID_STATE', 'Change the script before starting the game');
+    }
+    if (scriptId === game.script_id) return { ring: [] };
+
+    await tx.query(
+      `update seats set starting_character_id = null, current_character_id = null,
+         starting_alignment = null, current_alignment = null, drunk_shown_character_id = null
+       where game_id = $1`, [gameId],
+    );
+    await tx.query('delete from game_setup where game_id = $1', [gameId]);
+    await tx.query('delete from game_characters where game_id = $1', [gameId]);
+    await tx.query(
+      `update games set script_id = $2, status = 'lobby', is_practice = is_practice or $3,
+         townsfolk_count = null, outsider_count = null, minion_count = null, demon_count = null
+       where id = $1`, [gameId, scriptId, !script.playable],
+    );
+    await logEvent(tx, {
+      gameId, phase: null, actor: 'st', type: 'script_changed', payload: { previousScriptId: game.script_id, scriptId },
+    });
+    const seats = await listSeats(tx, gameId);
+    return { ring: [game.st_channel_key, game.table_channel_key, ...seats.map(seat => seat.channelKey)] };
+  });
 }
 
 /** Whether this character's player is shown another character as their own. */
