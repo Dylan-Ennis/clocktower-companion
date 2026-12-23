@@ -8,6 +8,7 @@ import type { Db } from '@/server/db';
 import { appearsDeadSql } from '@/server/effects';
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
+import { cancelOpenExile } from '@/server/exileRows';
 import { duskWasSent, loadSnapshot, loadWakeFacts, lockNightGame, nightNumber, type NightGame, type Rings } from '@/server/nightLoad';
 import { loadPromptHistory, releaseWaiting, writePrompt } from '@/server/nightPhone';
 import { isUuid } from '@/server/sql';
@@ -30,9 +31,9 @@ async function lockPlayingSeat(tx: Db, gameId: string, seatId: string) {
   if (game.status !== 'in_progress' || !phase) throw new AppError('INVALID_STATE', 'The game is not running');
   if (!isUuid(seatId)) throw new AppError('BAD_REQUEST', 'Choose a player in this game');
   const { rows: [seat] } = await tx.query<{
-    channel_key: string; departed_at: string | null; is_traveller: boolean;
+    player_id: string; channel_key: string; departed_at: string | null; is_traveller: boolean;
     current_character_id: string; drunk_shown_character_id: string | null; is_alive: boolean; looks_dead: boolean;
-  }>(`select s.channel_key, s.traveller_departed_at::text as departed_at, s.is_traveller,
+  }>(`select s.player_id, s.channel_key, s.traveller_departed_at::text as departed_at, s.is_traveller,
              s.current_character_id, s.drunk_shown_character_id, s.is_alive, ${appearsDeadSql('s')} as looks_dead
       from seats s where s.game_id = $1 and s.id = $2`, [gameId, seatId]);
   if (!seat) throw new AppError('BAD_REQUEST', 'Choose a player in this game');
@@ -55,7 +56,14 @@ export async function removePlayingSeat(
     await tx.query('update night_prompts set closed_at = now() where game_id = $1 and phase = $2 and seat_id = $3 and closed_at is null',
       [gameId, phase, seatId]);
     if (removed) await releaseWaiting(tx, gameId, phase, removed, snapshot.filter(s => s.seatId !== seatId), 'st');
-    if (seat.is_traveller) await refreshTravellerCount(tx, gameId);
+    // Their answer goes with them: if they return, they answer again.
+    await tx.query(
+      'delete from exile_supports where player_id = $2 and exile_id in (select id from exiles where game_id = $1 and outcome is null)',
+      [gameId, seat.player_id]);
+    if (seat.is_traveller) {
+      await refreshTravellerCount(tx, gameId);
+      await cancelOpenExile(tx, gameId, seat.player_id);
+    }
     if (!isNight) await recomputeBlock(tx, gameId, phase);
     await logEvent(tx, { gameId, phase, actor: 'st', type: seat.is_traveller ? 'traveller_departed' : 'seat_departed', payload: { seatId } });
     return { ring: [seat.channel_key, ...await playingChannels(tx, game)] };

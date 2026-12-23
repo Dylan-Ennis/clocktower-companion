@@ -3,6 +3,7 @@ import { voteClock, voteOrder, type VoteClock } from '@/lib/rules/voteClock';
 import { addNomination, daySeats, everyone, lockDay, nominationsOn, nominationToday, recomputeBlock, seatOf, type DaySeatRow, type NomRow } from '@/server/day';
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
+import { exileIsOpen } from '@/server/exileRows';
 import type { SeatRow } from '@/server/games';
 import { nightNumber, type NightGame, type Rings } from '@/server/night';
 import { isUuid } from '@/server/sql';
@@ -66,6 +67,7 @@ export async function startVote(db: Db, gameId: string, nominationId: string, cl
     if (n.executed) throw new AppError('INVALID_STATE', 'This nomination has already been executed');
     if (n.nominee_departed) throw new AppError('INVALID_STATE', 'The nominated player has left the game');
     if (openVote(await nominationsOn(tx, gameId, phase))) throw new AppError('INVALID_STATE', 'Another vote is still going');
+    if (await exileIsOpen(tx, gameId)) throw new AppError('INVALID_STATE', 'Close the exile first');
     const nominee = seats.find(s => s.playerId === n.nominee_id)!;
     const order = voteOrder(seats.map(s => ({
       seatId: s.seatId, seatNumber: s.seatNumber, eligible: !s.departedAt && (s.publiclyAlive || !s.ghostVoteUsed),

@@ -12,7 +12,9 @@ import { ChatPanel, useChatFeed } from '@/components/chat/ChatPanel';
 import { StorytellerThread } from '@/components/chat/StorytellerThread';
 import { unreadChannels } from '@/lib/client/chatUnread';
 import { SheetHeader } from '@/components/phone/TableSheet';
-import { mayNominate, NominationsSheet, VoteSheet } from '@/components/phone/OnlineDay';
+import { ExileSheet, mayNominate, NominationsSheet, VoteSheet } from '@/components/phone/OnlineDay';
+import { TravellerHelp } from '@/components/phone/TravellerHelp';
+import { hasNewTraveller, markTravellersSeen } from '@/lib/client/travellersSeen';
 import { SharedScreen } from '@/components/phone/SharedScreen';
 import { TableSheet } from '@/components/phone/TableSheet';
 import { phaseKind } from '@/components/phone/phase';
@@ -28,6 +30,13 @@ import type { PhoneView as PlayerView } from '@/server/phone';
 type PhoneView = { channelKey: string } & PlayerView;
 
 const POLL_MS = 4000;
+
+/** The screen the Traveller pop-up may sit on: the waiting screen, or one Traveller's exile. Null on any other. */
+function helpSpot(v: PhoneView): string | null {
+  if (v.screen !== 'waiting' || v.table.online?.vote) return null;
+  const exile = v.table.online?.exile;
+  return exile ? `exile:${exile.travellerSeatNumber}` : 'waiting';
+}
 const isInfoCard = (c: RevealCard | InfoCardData): c is InfoCardData => c.kind === 'info' || c.kind === 'nothing';
 
 export function PlayerPhone() {
@@ -61,6 +70,17 @@ export function PlayerPhone() {
     return () => { delete document.body.dataset.phase; };
   }, [phase]);
 
+  // The Traveller pop-up, by the screen it was opened on (see `helpSpot`). It closes for good when
+  // the phone has something else to show, so it can never cover a vote.
+  const [helpOn, setHelpOn] = useState<string | null>(null);
+  // Why the last thing they tried by day was refused. Unlike `error`, the next check for news doesn't clear it.
+  const [refusal, setRefusal] = useState('');
+  useEffect(() => {
+    if (!refusal) return;
+    const id = window.setTimeout(() => setRefusal(''), 10_000);
+    return () => window.clearTimeout(id);
+  }, [refusal]);
+
   // Only the newest /me answer counts: an older poll landing late is dropped.
   const latest = useRef(0);
   const refresh = useCallback(async () => {
@@ -79,6 +99,7 @@ export function PlayerPhone() {
         const measured = clockOffset(v.table.now, Date.now());
         setOffsetMs(inUse => steadyOffset(inUse, measured));
       }
+      setHelpOn(on => (on === helpSpot(v) ? on : null));
       if (v.screen !== 'waiting') setSheet(open => open === 'storyteller' && 'storyteller' in v ? open : null);
       const displayedId = openPromptId.current;
       if (v.screen === 'waiting' || v.screen === 'ended' || v.screen === 'lobby') setPrompt(null);
@@ -99,7 +120,10 @@ export function PlayerPhone() {
     } catch (err) {
       if (mine !== latest.current) return;
       setReturningFromCard(false);
-      if (err instanceof ApiError && (err.status === 403 || err.status === 404)) setNotSeated(true);
+      if (err instanceof ApiError && (err.status === 403 || err.status === 404)) {
+        setNotSeated(true);
+        setHelpOn(null);
+      }
       else setError(err instanceof ApiError ? err.message : 'Connection trouble…');
     }
   }, [gameId, observeDrawing]);
@@ -204,15 +228,16 @@ export function PlayerPhone() {
   }
 
   // Online games: nominate and vote from the phone.
-  async function dayAction(path: 'nominate' | 'vote', body: Record<string, unknown>) {
+  async function dayAction(path: 'nominate' | 'vote' | 'exile', body: Record<string, unknown>) {
     setBusy(true);
     setError('');
+    setRefusal('');
     try {
       await api(`/api/games/${gameId}/${path}`, { method: 'POST', body });
-      if (path === 'nominate') setSheet(null);
+      if (path !== 'vote') setSheet(null);
       await refresh();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Could not send. Try again.');
+      setRefusal(err instanceof ApiError ? err.message : 'Could not send. Try again.');
       await refresh();
     } finally {
       setBusy(false);
@@ -298,13 +323,28 @@ export function PlayerPhone() {
 
     const waiting = view.screen === 'waiting';
     const online = view.table.online;
+    const travellers = view.table.seats.filter(s => s.travellerRole).map(s => s.seatNumber);
+    const openHelp = () => {
+      markTravellersSeen(gameId, travellers);
+      setHelpOn(helpSpot(view));
+    };
     // A vote going round takes over every waiting phone: it is public, and someone may be up.
     if (waiting && online?.vote) {
       return (
         <>
           <VoteSheet table={view.table} vote={online.vote} mySeatNumber={view.seatNumber} offsetMs={offsetMs ?? 0} busy={busy}
             onVote={yes => dayAction('vote', { yes })} />
-          <ErrorText>{error}</ErrorText>
+          <ErrorText>{refusal || error}</ErrorText>
+        </>
+      );
+    }
+    // An exile does the same, for the dead too.
+    if (waiting && online?.exile) {
+      return (
+        <>
+          <ExileSheet table={view.table} exile={online.exile} mySeatNumber={view.seatNumber} busy={busy}
+            onAnswer={supported => dayAction('exile', { action: 'answer', supported })} onHelp={openHelp} />
+          <ErrorText>{refusal || error}</ErrorText>
         </>
       );
     }
@@ -322,8 +362,9 @@ export function PlayerPhone() {
         <>
           <NominationsSheet table={view.table} online={online} mySeatNumber={view.seatNumber}
             canNominate={mayNominate(view.table, view.seatNumber, view.life.dead)} busy={busy}
-            onNominate={n => dayAction('nominate', { nomineeSeatNumber: n })} onBack={() => setSheet(null)} />
-          <ErrorText>{error}</ErrorText>
+            onNominate={n => dayAction('nominate', { nomineeSeatNumber: n })}
+            onCallExile={n => dayAction('exile', { action: 'call', travellerSeatNumber: n })} onBack={() => setSheet(null)} />
+          <ErrorText>{refusal || error}</ErrorText>
         </>
       );
     }
@@ -342,6 +383,7 @@ export function PlayerPhone() {
     if (waiting && sheet === 'table') {
       return <TableSheet key={`${gameId}:${view.seatNumber}`} gameId={gameId} mySeatNumber={view.seatNumber}
         table={view.table} timer={timer} onBack={() => setSheet(null)} book={drawings.book}
+        onHelp={travellers.length > 0 ? openHelp : undefined}
         onChange={drawings.change} warning={drawings.warning} />;
     }
     if (waiting && sheet === 'characters') {
@@ -362,6 +404,8 @@ export function PlayerPhone() {
           onNotes={waiting ? () => setSheet('notes') : undefined}
           onCharacters={waiting ? () => setSheet('characters') : undefined}
           onNominations={waiting && online && view.phase?.startsWith('D') ? () => setSheet('nominations') : undefined}
+          onTravellers={waiting && travellers.length > 0 ? openHelp : undefined}
+          travellersAlert={hasNewTraveller(gameId, travellers)}
           onChat={waiting && online ? () => setSheet('chat') : undefined}
           chatAlert={newPrivate}
           onStoryteller={storyteller ? () => setSheet('storyteller') : undefined}
@@ -372,5 +416,12 @@ export function PlayerPhone() {
       </>
     );
   })();
-  return <>{sky}{screen}</>;
+  const helpSeats = helpOn && view?.screen === 'waiting' ? view.table.seats : null;
+  return (
+    <>
+      {sky}
+      {screen}
+      {helpSeats?.some(s => s.travellerRole) && <TravellerHelp seats={helpSeats} onClose={() => setHelpOn(null)} />}
+    </>
+  );
 }

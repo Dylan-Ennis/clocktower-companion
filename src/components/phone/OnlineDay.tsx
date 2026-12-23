@@ -6,6 +6,7 @@ import { useCountdown } from '@/components/table/useCountdown';
 import type { TableView } from '@/server/table';
 import { TableCircle } from '@/components/table/TableCircle';
 import { SheetHeader } from './TableSheet';
+import { TravellerHelpButton } from './TravellerHelp';
 
 /**
  * Online games, by day: the nominations and the vote going round the circle. All of it is public
@@ -72,14 +73,49 @@ export function VoteSheet({ table, vote, mySeatNumber, offsetMs, busy, onVote }:
   );
 }
 
+/** A Traveller's exile: every phone answers at once, and can change its answer until the Storyteller closes it. */
+export function ExileSheet({ table, exile, mySeatNumber, busy, onAnswer, onHelp }: {
+  table: TableView; exile: NonNullable<Online['exile']>; mySeatNumber: number; busy: boolean;
+  onAnswer: (supported: boolean) => void; onHelp: () => void;
+}) {
+  const traveller = table.seats.find(s => s.seatNumber === exile.travellerSeatNumber);
+  const who = (n: number) => (n === mySeatNumber ? 'you' : nameOf(table, n));
+  const mine = !exile.answeredSeatNumbers.includes(mySeatNumber) ? null : exile.supportSeatNumbers.includes(mySeatNumber);
+  return (
+    <div className="flex flex-1 flex-col items-center justify-between gap-4 pb-[4dvh] text-center">
+      <SheetHeader phase={table.phase} title="Exile" />
+      <div className="w-full max-w-sm rounded-2xl bg-ink/80 p-5 [overflow-wrap:anywhere]">
+        <h2 className="text-3xl">Exile {nameOf(table, exile.travellerSeatNumber)}{exile.travellerSeatNumber === mySeatNumber ? ' (you)' : ''}?</h2>
+        <div className="mt-1 flex items-center justify-center gap-2">
+          <p className="text-violet-300">{traveller?.travellerRole}</p>
+          <TravellerHelpButton onClick={onHelp} />
+        </div>
+        <p className="text-mist">Called by {exile.calledBySeatNumber === null ? 'the Storyteller' : who(exile.calledBySeatNumber)}</p>
+        <p className="mt-4 text-xl">{exile.supportSeatNumbers.length} support · {exile.needed} needed of {exile.playerCount}</p>
+        <p className="mt-1 min-h-6 text-mist">{exile.supportSeatNumbers.map(who).join(', ')}</p>
+      </div>
+      <div className="w-full">
+        <p className="mb-2 min-h-6 text-parchment">
+          <span className="rounded-full bg-ink/80 px-3 py-1">{mine === null ? 'Do you support it?' : mine ? 'You support it' : "You don't support it"}</span>
+        </p>
+        <div className="grid grid-cols-2 gap-3">
+          <Button variant={mine === false ? 'ghost' : 'primary'} aria-pressed={mine === true} disabled={busy} className="min-h-16" onClick={() => onAnswer(true)}>Support</Button>
+          <Button variant={mine === false ? 'primary' : 'ghost'} aria-pressed={mine === false} disabled={busy} className="min-h-16" onClick={() => onAnswer(false)}>Don&apos;t support</Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /** Today's nominations, and the Nominate list for a player who may still nominate. */
-export function NominationsSheet({ table, online, mySeatNumber, canNominate, busy, onNominate, onBack }: {
+export function NominationsSheet({ table, online, mySeatNumber, canNominate, busy, onNominate, onCallExile, onBack }: {
   table: TableView; online: Online; mySeatNumber: number; canNominate: boolean; busy: boolean;
-  onNominate: (seatNumber: number) => void; onBack: () => void;
+  onNominate: (seatNumber: number) => void; onCallExile: (seatNumber: number) => void; onBack: () => void;
 }) {
   const [picked, setPicked] = useState<number | null>(null);
   const nominated = new Set(online.nominations.map(n => n.nomineeSeatNumber));
   const choices = table.seats.filter(s => !s.travellerRole && !nominated.has(s.seatNumber));
+  const exilable = table.seats.filter(s => s.travellerRole && !s.dead && !online.exiledTodaySeatNumbers.includes(s.seatNumber));
   return (
     <div className="flex flex-1 flex-col items-center justify-between pb-[6dvh]">
       <SheetHeader phase={table.phase} title="Nominations" />
@@ -105,6 +141,18 @@ export function NominationsSheet({ table, online, mySeatNumber, canNominate, bus
                   className={`min-h-12 rounded-xl border px-2 ${picked === s.seatNumber ? 'border-gold bg-gold/25 text-parchment' : 'border-gold/30 bg-dusk/60 text-parchment/80'}`}>
                   {s.seatNumber === mySeatNumber ? `${s.name} (you)` : s.name}
                 </button>
+              ))}
+            </div>
+          </div>
+        )}
+        {exilable.length > 0 && (
+          <div className="mt-6 text-center">
+            <p className="mb-2 text-mist">Call an exile (the dead can too)</p>
+            <div className="flex flex-col gap-2">
+              {exilable.map(s => (
+                <Button key={s.seatNumber} variant="ghost" disabled={busy} onClick={() => onCallExile(s.seatNumber)}>
+                  Exile {s.name} · {s.travellerRole}
+                </Button>
               ))}
             </div>
           </div>

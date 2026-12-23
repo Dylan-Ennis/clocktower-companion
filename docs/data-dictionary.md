@@ -96,6 +96,7 @@ points to `D3`. Match that phase and `game_id` in `phases.csv` for the day's tim
 | `ghost_vote_used` | True if they spent their one vote while dead |
 | `experience_note` | **Never filled in today** |
 | `is_traveller` | True for a Traveller seat. The `traveller_joined` event records its role name |
+| `traveller_type` | The official Traveller's id (`bureaucrat`, `thief`…). Empty for a Custom Traveller, for one added before this was recorded, and for everyone else |
 | `released_at` | Set when the Storyteller reserves a seat, releases it for another phone, or removes its player during play. Claiming the seat clears this timestamp |
 
 ### `phases.csv`: one row per night or day
@@ -190,9 +191,9 @@ single-value fields empty. Real `demon_info` has neither list.
 ### `deaths.csv`
 
 `player_id` died in `phase` of `cause` (`demon_kill`, `execution`, `slayer_shot`,
-`starpass_self_kill`, `virgin_trigger`, `other`, or for more scripts `ability`); `caused_by_player_id` where known.
-`source_character_id` is the character whose ability killed them. It is empty for an execution
-or `other`, and for a Demon kill saved by day when the app could not identify a single other
+`starpass_self_kill`, `virgin_trigger`, `exile`, `other`, or for more scripts `ability`); `caused_by_player_id` where known.
+`source_character_id` is the character whose ability killed them. It is empty for an execution,
+an exile or `other`, and for a Demon kill saved by day when the app could not identify a single other
 living Demon. Older Demon kills and starpass deaths were filled in as `imp`, Slayer shots as
 `slayer` and Virgin triggers as `virgin`. `step_action_id` links to the confirmed step in
 `night_actions.csv` when one wrote the death.
@@ -237,6 +238,23 @@ end of the game, after any later real death or revival.
 `voter_id`, `voted_yes`, `was_ghost_vote`, `voted_at`. In `light` games this file has no rows for
 that game; use `nominations.vote_count`. In online games `voted_at` is when the player tapped;
 it is empty for a turn that ran out (counted as no) and for votes the Storyteller entered.
+
+### `exiles.csv`: one row per call to exile a Traveller
+
+An exile is the whole table's decision. It is not a nomination or an execution, so it never appears in `nominations.csv`.
+
+| Column | Meaning |
+|---|---|
+| `traveller_id`, `called_by_id`, `phase` | Whose exile, who called it, which day. `called_by_id` is empty when the Storyteller called it or didn't say who did |
+| `support_count` | How many supported it |
+| `player_count`, `needed` | Everyone at the table when it was called, alive or dead, and how many had to support it (at least half) |
+| `outcome` | `passed` (they died, see `deaths.csv`), `passed_survived` (an ability kept them alive), `failed`, or `cancelled` (the game ended, or they left or died another way first) |
+| `opened_at`, `closed_at` | When it was called and settled. The same moment for a show of hands |
+
+### `exile_supports.csv`: one row per answer, **online games only**
+
+`exile_id`, `player_id`, `supported`, `answered_at`: each player's last answer. No row means they
+didn't answer, or left the table before it closed; neither counts as support.
 
 ### `chat_messages.csv`: online games, every message
 

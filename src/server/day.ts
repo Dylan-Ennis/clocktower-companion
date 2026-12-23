@@ -11,6 +11,7 @@ import { demonSuccessor, onTheBlock, scriptExtendsGame, virginTrigger, voteThres
 import { loadActiveEffects, publiclyAliveSql, writeEffect } from '@/server/effects';
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
+import { cancelOpenExile, exilesOn, type ExileView } from '@/server/exileRows';
 import { loadNight, loadSnapshot, lockNightGame, nightNumber, type NightGame, type Rings } from '@/server/nightLoad';
 import { syncRevivedPrompts } from '@/server/nightPhone';
 import { isUuid } from '@/server/sql';
@@ -47,6 +48,8 @@ export interface DayView {
   playMode: 'in_person' | 'online';
   diedLastNightSeatIds: string[];
   nominations: NominationView[];
+  /** Today's exiles of Travellers, an open one included. */
+  exiles: ExileView[];
   deathsToday: { deathId: string; seatId: string; cause: string }[];
   executionDone: boolean;
   execution: { needsChoice: 'survives' | null };
@@ -289,6 +292,7 @@ export async function dayView(db: Db, gameId: string): Promise<DayView | null> {
     playMode: game.play_mode,
     diedLastNightSeatIds: [...new Set(diedLastNight)],
     nominations,
+    exiles: await exilesOn(db, gameId, phase),
     deathsToday: deaths.filter(d => d.phase === phase).map(d => ({ deathId: d.id, seatId: seatByPlayer.get(d.player_id)!.seatId, cause: d.cause })),
     executionDone,
     execution: { needsChoice: preview?.needsChoice ?? null },
@@ -464,7 +468,7 @@ export async function setGhostVote(db: Db, gameId: string, seatId: string, used:
  * the game just before the death, and a player whose ability turns it into one that only seems to
  * happen (the Zombuul) gets the effects that say so and stays alive; without it every death is real.
  */
-async function killSeat(
+export async function killSeat(
   tx: Db, gameId: string, phase: string, seat: DaySeatRow, cause: DeathCause, causedByPlayerId: string | null, sourceCharacterId: string | null,
   state?: NightState,
 ): Promise<string[]> {
@@ -482,6 +486,7 @@ async function killSeat(
     return effectIds;
   }
   await tx.query('update seats set is_alive = false, died_in_phase = $2, death_cause = $3 where id = $1', [seat.seatId, phase, cause]);
+  if (cause !== 'exile') await cancelOpenExile(tx, gameId, seat.playerId);
   return [];
 }
 
@@ -710,7 +715,7 @@ export async function undoSlayerShot(db: Db, gameId: string, abilityId: string):
  * the night is undone in the kill box. A death by an ability counts when no night step saved it
  * (the Tinker's own); one a step saved goes with that step.
  */
-export const UNDOABLE_DEATH_SQL = `(d.cause in ('execution', 'slayer_shot', 'virgin_trigger', 'other') or (d.cause = 'demon_kill' and d.phase like 'D%')
+export const UNDOABLE_DEATH_SQL = `(d.cause in ('execution', 'slayer_shot', 'virgin_trigger', 'exile', 'other') or (d.cause = 'demon_kill' and d.phase like 'D%')
   or (d.cause = 'ability' and d.step_action_id is null)
   or (d.cause = 'demon_kill' and d.step_action_id is null and exists (
     select 1 from events e where e.game_id = d.game_id and e.phase = d.phase and e.type = 'storyteller_death'
@@ -886,7 +891,7 @@ export async function undoDeath(db: Db, gameId: string, deathId: string): Promis
  * Puts a seat back as it was before this death, with everything the death set off. A death that
  * only seemed to happen takes its effects with it; a real one after it has to be undone first.
  */
-async function revertDeath(tx: Db, gameId: string, phase: string, d: DeathRow): Promise<void> {
+export async function revertDeath(tx: Db, gameId: string, phase: string, d: DeathRow): Promise<void> {
     const { rows: [seat] } = await tx.query<{ current_character_id: string; is_alive: boolean }>(
       'select current_character_id, is_alive from seats where game_id = $1 and player_id = $2', [gameId, d.player_id]);
     if (d.cause === 'execution') {
@@ -907,6 +912,8 @@ async function revertDeath(tx: Db, gameId: string, phase: string, d: DeathRow): 
       }
     }
     await tx.query('delete from deaths where id = $1', [d.id]);
+    if (d.cause === 'exile') await tx.query(
+      `delete from exiles where game_id = $1 and phase = $2 and traveller_id = $3 and outcome = 'passed'`, [gameId, phase, d.player_id]);
     await settleSeats(tx, gameId, [d.player_id]);
     if (moduleFor(seat.current_character_id).picksWhenDead) await tx.query(
       `delete from day_abilities where game_id = $1 and phase = $2 and player_id = $3 and result = 'moonchild_pick'`, [gameId, phase, d.player_id]);

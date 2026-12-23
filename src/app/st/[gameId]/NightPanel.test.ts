@@ -111,7 +111,7 @@ describe('a player whose own ability can kill them at any moment', () => {
     return renderToStaticMarkup(createElement(ConfirmProvider, null, createElement(panel as typeof DayPanel, { view, act: async () => undefined, offsetMs: 0 })));
   };
   const tinker = row({ seatId: 's2', characterId: 'tinker', actingAs: 'tinker', realPrompt: false, submission: null });
-  const day = { phase: 'D2', playMode: 'in_person', loggingLevel: 'light', aliveCount: 2, threshold: 1, nominations: [], diedLastNightSeatIds: [], deathsToday: [], shotsToday: [], executionDone: false, impairedSeatIds: [], slayerUsedSeatIds: [] };
+  const day = { phase: 'D2', playMode: 'in_person', loggingLevel: 'light', aliveCount: 2, threshold: 1, nominations: [], exiles: [], diedLastNightSeatIds: [], deathsToday: [], shotsToday: [], executionDone: false, impairedSeatIds: [], slayerUsedSeatIds: [] };
   const count = (out: string) => out.split('Bo dies').length - 1;
 
   it('has a button for it, once: on their row by night, on a line of its own when they have none, and by day', () => {

@@ -3,17 +3,23 @@
 import { useState, type FormEvent } from 'react';
 import { Button, Card, Input, Label, Select } from '@/components/ui';
 import { useConfirm } from '@/components/ui/Confirm';
+import { travellersFor } from '@/lib/characters/travellers';
 import { api } from '@/lib/client/api';
 import type { StView } from './types';
 
 export function PlayingPlayers({ view, act }: { view: StView; act: (fn: () => Promise<unknown>) => Promise<void> }) {
   const confirm = useConfirm();
   const [playerName, setPlayerName] = useState('');
+  /** An official Traveller's id, or empty for a Custom one. */
+  const [type, setType] = useState('');
   const [roleName, setRoleName] = useState('');
   const [ability, setAbility] = useState('');
   const [alignment, setAlignment] = useState<'good' | 'evil'>('good');
   const [saving, setSaving] = useState(false);
   const endpoint = `/api/games/${view.game.id}/st/travellers`;
+  const travellers = travellersFor(view.game.scriptId);
+  const official = travellers.find(t => t.id === type);
+  const seated = new Set(view.seats.map(s => s.travellerRole));
   const playersUrl = `/api/games/${view.game.id}/st/players`;
 
   async function add(event: FormEvent<HTMLFormElement>) {
@@ -21,8 +27,9 @@ export function PlayingPlayers({ view, act }: { view: StView; act: (fn: () => Pr
     setSaving(true);
     try {
       await act(async () => {
-        await api(endpoint, { method: 'POST', body: { playerName, roleName, ability, alignment } });
+        await api(endpoint, { method: 'POST', body: official ? { playerName, travellerType: official.id, alignment } : { playerName, roleName, ability, alignment } });
         setPlayerName('');
+        setType('');
         setRoleName('');
         setAbility('');
         setAlignment('good');
@@ -71,15 +78,29 @@ export function PlayingPlayers({ view, act }: { view: StView; act: (fn: () => Pr
       <details className="mt-3 rounded-lg border border-gold/25 p-3">
         <summary className="cursor-pointer text-gold">Add a Traveller</summary>
         <form onSubmit={add} className="mt-4 grid gap-3">
+          <div>
+            <Label htmlFor="traveller-type">Traveller</Label>
+            <Select id="traveller-type" value={type} onChange={event => setType(event.target.value)}>
+              <option value="">Custom</option>
+              {[true, false].map(thisScript => (
+                <optgroup key={String(thisScript)} label={thisScript ? 'This script' : 'Other scripts'}>
+                  {travellers.filter(t => (t.scriptId === view.game.scriptId) === thisScript).map(t => (
+                    <option key={t.id} value={t.id} disabled={seated.has(t.name)}>{t.name}</option>
+                  ))}
+                </optgroup>
+              ))}
+            </Select>
+            {official && <p className="mt-1 text-sm text-mist">{official.ability}</p>}
+          </div>
           <div className="grid gap-3 sm:grid-cols-3">
             <div>
               <Label htmlFor="traveller-player">Player name</Label>
               <Input id="traveller-player" value={playerName} maxLength={24} required onChange={event => setPlayerName(event.target.value)} />
             </div>
-            <div>
+            {!official && <div>
               <Label htmlFor="traveller-role">Traveller role</Label>
               <Input id="traveller-role" value={roleName} maxLength={80} placeholder="Traveller" onChange={event => setRoleName(event.target.value)} />
-            </div>
+            </div>}
             <div>
               <Label htmlFor="traveller-alignment">Private alignment</Label>
               <Select id="traveller-alignment" value={alignment} onChange={event => setAlignment(event.target.value === 'evil' ? 'evil' : 'good')}>
@@ -88,10 +109,10 @@ export function PlayingPlayers({ view, act }: { view: StView; act: (fn: () => Pr
               </Select>
             </div>
           </div>
-          <div>
+          {!official && <div>
             <Label htmlFor="traveller-ability">Public ability note (optional)</Label>
             <Input id="traveller-ability" value={ability} maxLength={500} onChange={event => setAbility(event.target.value)} />
-          </div>
+          </div>}
           <div className="flex flex-wrap items-center gap-3">
             <Button type="submit" block={false} disabled={saving || !playerName.trim()}>Add Traveller</Button>
             <a href="https://wiki.bloodontheclocktower.com/Travellers" target="_blank" rel="noreferrer"

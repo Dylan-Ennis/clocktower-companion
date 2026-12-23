@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { TravellerHelpButton } from './TravellerHelp';
 import type { TableRoleGuess, TableSeatView } from '@/components/table/TableCircle';
 import { roleIconUrl } from '@/lib/characters/roleIcons';
 import { scriptSheet } from '@/lib/characters/sheet';
@@ -29,13 +30,15 @@ export function SheetHeader({ phase, title, timer }: { phase: string | null; tit
 /**
  * Public table facts with this phone's private drawings and role guesses.
  */
-export function TableSheet({ gameId, mySeatNumber, table, timer, onBack, book, onChange, warning }: {
+export function TableSheet({ gameId, mySeatNumber, table, timer, onBack, onHelp, book, onChange, warning }: {
   gameId: string;
   mySeatNumber: number;
   table: { scriptId: string; phase: string | null; seats: TableSeatView[] };
   /** The day timer as text, or null when none is running. */
   timer: string | null;
   onBack: () => void;
+  /** Opens the Traveller pop-up. Given only while a Traveller is at the table. */
+  onHelp?: () => void;
   book: DrawingBook;
   onChange: (day: string, strokes: Stroke[]) => void;
   warning: string;
@@ -81,8 +84,9 @@ export function TableSheet({ gameId, mySeatNumber, table, timer, onBack, book, o
         onSeatPress={seat => setGuessingSeat(seat.seatNumber)} />
       {warning && <p role="alert" className="text-center text-blood-bright">{warning}</p>}
       {guessWarning && <p role="alert" className="text-center text-blood-bright">Your guess could not be saved on this phone.</p>}
-      <div className="flex min-h-16 w-full items-center justify-center">
+      <div className="flex min-h-16 w-full items-center justify-center gap-3">
         <button type="button" className={CHIP} onClick={onBack}>Back</button>
+        {onHelp && <TravellerHelpButton onClick={onHelp} />}
       </div>
       {player && (
         <RoleGuessPicker scriptId={table.scriptId} groups={groups} playerName={player.name}

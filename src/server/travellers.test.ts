@@ -12,6 +12,7 @@ import { stView } from '@/server/stView';
 import { tableView } from '@/server/table';
 import { createTestDb } from '@/server/testDb';
 import { addTraveller, removeTraveller } from '@/server/travellers';
+import { travellerType } from '@/lib/characters/travellers';
 
 const brewing = ['chef', 'empath', 'monk', 'poisoner', 'imp'];
 const guest = { playerName: 'Nora', roleName: 'Wayfarer', ability: 'Ask the Storyteller how to use your mark.', alignment: 'good' } as const;
@@ -120,4 +121,33 @@ it('keeps first-night team information governed by the original game size', asyn
   await openNight(db, game.gameId);
   expect(await loadSnapshot(db, game.gameId, 'N1')).toHaveLength(7);
   await expect(sendTeamInfo(db, game.gameId, 'demon_info')).rejects.toMatchObject({ code: 'INVALID_STATE' });
+});
+
+describe('official Travellers', () => {
+  const saved = async (seatId: string) => (await db.query<{ traveller_type: string | null; traveller_role: string; traveller_ability: string | null }>(
+    'select traveller_type, traveller_role, traveller_ability from seats where id = $1', [seatId])).rows[0];
+
+  it('takes the name and ability from the list, not from what was typed', async () => {
+    const game = await startedGame(db, brewing);
+    const added = await addTraveller(db, game.gameId, { ...guest, travellerType: 'bureaucrat' });
+    expect(await saved(added.seatId)).toEqual({
+      traveller_type: 'bureaucrat', traveller_role: 'Bureaucrat', traveller_ability: travellerType('bureaucrat')!.ability,
+    });
+  });
+
+  it('refuses one already seated and one it does not know', async () => {
+    const game = await startedGame(db, brewing);
+    const first = await addTraveller(db, game.gameId, { ...guest, travellerType: 'thief' });
+    const again = { ...guest, playerName: 'Tess', travellerType: 'thief' };
+    await expect(addTraveller(db, game.gameId, again)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    await expect(addTraveller(db, game.gameId, { ...again, travellerType: 'nobody' })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    await removeTraveller(db, game.gameId, first.seatId);
+    await expect(addTraveller(db, game.gameId, again)).resolves.toMatchObject({ seatId: expect.any(String) });
+  });
+
+  it('keeps a Custom Traveller as typed', async () => {
+    const game = await startedGame(db, brewing);
+    const added = await addTraveller(db, game.gameId, guest);
+    expect(await saved(added.seatId)).toEqual({ traveller_type: null, traveller_role: guest.roleName, traveller_ability: guest.ability });
+  });
 });

@@ -3,6 +3,7 @@ import { normalizeCode } from '@/server/codes';
 import { AppError } from '@/server/errors';
 import { nominationsOn } from '@/server/day';
 import { appearsDeadSql } from '@/server/effects';
+import { exilesOn } from '@/server/exileRows';
 import { voteNow } from '@/server/phoneVote';
 import { isUuid } from '@/server/sql';
 
@@ -45,6 +46,18 @@ export type OnlineTable = {
     turnEndsAt: string | null;
     settled: { seatNumber: number; yes: boolean }[];
   } | null;
+  /** The exile the phones are answering. Support is public, like a raised hand. */
+  exile: {
+    travellerSeatNumber: number;
+    /** Null when the Storyteller called it. */
+    calledBySeatNumber: number | null;
+    needed: number;
+    playerCount: number;
+    supportSeatNumbers: number[];
+    answeredSeatNumbers: number[];
+  } | null;
+  /** Travellers whose exile was already called today. */
+  exiledTodaySeatNumbers: number[];
 };
 
 /**
@@ -110,7 +123,7 @@ export async function tableView(db: Db, gameId: string, opts: { now?: Date } = {
 }
 
 async function onlineTable(db: Db, gameId: string, dayPhase: string | null, now: Date): Promise<OnlineTable> {
-  if (!dayPhase) return { nominations: [], vote: null };
+  if (!dayPhase) return { nominations: [], vote: null, exile: null, exiledTodaySeatNumbers: [] };
   const { rows: seats } = await db.query<{ player_id: string; id: string; seat_number: number }>(
     'select player_id, id, seat_number from seats where game_id = $1', [gameId]);
   const numberOfPlayer = new Map(seats.map(s => [s.player_id, s.seat_number]));
@@ -118,6 +131,9 @@ async function onlineTable(db: Db, gameId: string, dayPhase: string | null, now:
   const noms = await nominationsOn(db, gameId, dayPhase);
   const open = await voteNow(db, gameId, dayPhase, now);
   const openNom = open && noms.find(n => n.id === open.nominationId);
+  const exiles = await exilesOn(db, gameId, dayPhase);
+  const exile = exiles.find(e => e.outcome === null);
+  const number = (seatId: string) => numberOfSeat.get(seatId)!;
   return {
     nominations: noms.map(n => ({
       nominatorSeatNumber: numberOfPlayer.get(n.nominator_id)!,
@@ -136,6 +152,15 @@ async function onlineTable(db: Db, gameId: string, dayPhase: string | null, now:
           settled: open.clock.settled.map(v => ({ seatNumber: numberOfSeat.get(v.seatId)!, yes: v.yes })),
         }
       : null,
+    exile: exile
+      ? {
+          travellerSeatNumber: number(exile.travellerSeatId),
+          calledBySeatNumber: exile.calledBySeatId ? number(exile.calledBySeatId) : null,
+          needed: exile.needed, playerCount: exile.playerCount,
+          supportSeatNumbers: exile.supportSeatIds.map(number), answeredSeatNumbers: exile.answeredSeatIds.map(number),
+        }
+      : null,
+    exiledTodaySeatNumbers: exiles.filter(e => e.outcome !== 'cancelled').map(e => number(e.travellerSeatId)),
   };
 }
 

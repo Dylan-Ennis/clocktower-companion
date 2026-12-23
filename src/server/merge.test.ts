@@ -2,6 +2,8 @@ import { createTestDb } from '@/server/testDb';
 import { addNomination, setLoggingLevel, setVotes } from '@/server/day';
 import { DAY_GAME } from '@/server/dayTestKit';
 import { endGame } from '@/server/endGame';
+import { answerExile, callExile, closeExile } from '@/server/exile';
+import { listSeats } from '@/server/games';
 import { createGroup } from '@/server/groups';
 import { mergePlayers, PLAYER_LIST_REFERENCES, PLAYER_REFERENCES } from '@/server/merge';
 import { dawn, openNight } from '@/server/night';
@@ -10,6 +12,7 @@ import { startedGame, type StartedGame } from '@/server/nightTestKit';
 import { revealNext } from '@/server/phone';
 import { createPlayer } from '@/server/players';
 import { groupStats } from '@/server/stats';
+import { addTraveller } from '@/server/travellers';
 import type { Db } from '@/server/db';
 
 let db: Db;
@@ -53,6 +56,24 @@ describe('mergePlayers', () => {
     expect(events.map(e => e.game_id).sort()).toEqual([g.gameId, g2.gameId].sort());
     const stats = await groupStats(db, g.groupId, { includePractice: false });
     expect(stats.byPlayer.find(p => p.playerId === y)).toMatchObject({ games: 1, gamesAsEvil: 1, gamesAsStoryteller: 1 });
+  });
+
+  it('moves an exile, its caller and its answers', async () => {
+    const g = await startedGame(db, ['chef', 'empath', 'monk', 'poisoner', 'imp'], { isPractice: false, playMode: 'online' });
+    await openNight(db, g.gameId);
+    await dawn(db, g.gameId);
+    const nora = await addTraveller(db, g.gameId, { playerName: 'Nora', travellerType: 'thief', alignment: 'good' });
+    const noraSeat = (await listSeats(db, g.gameId)).find(s => s.id === nora.seatId)!;
+    // Nora calls their own exile and supports it, so they are in all three columns.
+    await callExile(db, g.gameId, nora.seatId, { seatId: nora.seatId });
+    await answerExile(db, noraSeat, true);
+    await closeExile(db, g.gameId, false);
+    await endGame(db, g.gameId, { winningTeam: 'good', winReason: 'other', notes: null });
+    const y = (await createPlayer(db, g.groupId, 'Yolanda')).id;
+    await mergePlayers(db, g.groupId, { fromPlayerId: noraSeat.playerId, keepPlayerId: y });
+    const { rows } = await db.query(
+      'select e.traveller_id, e.called_by_id, x.player_id from exiles e join exile_supports x on x.exile_id = e.id where e.game_id = $1', [g.gameId]);
+    expect(rows).toEqual([{ traveller_id: y, called_by_id: y, player_id: y }]);
   });
 
   it('knows every column that points at a player', async () => {

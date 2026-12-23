@@ -8,6 +8,7 @@ import { daySeats, executedPlayerOn, extraDayOn } from '@/server/day';
 import { stepOrder } from '@/server/effects';
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
+import { cancelOpenExile } from '@/server/exileRows';
 import { loadSnapshot, lockNightGame, nightNumber, placeWithoutStep, usesKillBox, type Rings } from '@/server/nightLoad';
 
 export type { WinReason, WinSuggestion };
@@ -99,6 +100,7 @@ export async function endGame(
                        survived = case when traveller_departed_at is null then is_alive end
        where game_id = $1`, [gameId]);
     await tx.query('update night_prompts set closed_at = now() where game_id = $1 and closed_at is null', [gameId]);
+    await cancelOpenExile(tx, gameId);
     await tx.query('update phases set ended_at = now() where game_id = $1 and ended_at is null', [gameId]);
     await logEvent(tx, { gameId, phase: game.current_phase, actor: 'st', type: 'game_ended', payload: input });
     const { rows } = await tx.query<{ channel_key: string }>('select channel_key from seats where game_id = $1', [gameId]);

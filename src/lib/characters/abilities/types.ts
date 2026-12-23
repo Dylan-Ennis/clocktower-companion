@@ -4,7 +4,7 @@ import type { PlayerPrompt } from '@/lib/rules/prompts';
 
 export type EffectKind = 'poisoned' | 'drunk' | 'protected' | 'safe' | 'master' | 'red_herring'
   | 'appears_dead' | 'grandchild' | 'used' | 'exorcised';
-export type DeathCause = 'demon_kill' | 'execution' | 'slayer_shot' | 'starpass_self_kill' | 'virgin_trigger' | 'ability' | 'other';
+export type DeathCause = 'demon_kill' | 'execution' | 'slayer_shot' | 'starpass_self_kill' | 'virgin_trigger' | 'ability' | 'exile' | 'other';
 
 export interface SeatState {
   seatId: string; seatNumber: number;

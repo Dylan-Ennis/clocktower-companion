@@ -10,6 +10,7 @@ import { extraDayOn } from '@/server/day';
 import { appearsDeadSql, writeEffect } from '@/server/effects';
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
+import { exileIsOpen } from '@/server/exileRows';
 import { autoSendInfoAtDawn, dropInfoForTheDeadAtDawn, recheckInfoAtDawn, tellChoicesAtDawn } from '@/server/nightInfo';
 import { duskWasSent, loadNight, loadSnapshot, loadWakeFacts, lockNightGame, nightNumber, requireNight, type NightGame, type Rings } from '@/server/nightLoad';
 import { HIDDEN_PROMPT, loadPromptHistory, writePrompt } from '@/server/nightPhone';
@@ -49,6 +50,7 @@ export async function openNight(db: Db, gameId: string): Promise<Rings> {
       if (extraDay?.endsOnPhase === game.current_phase) {
         throw new AppError('INVALID_STATE', 'The game ends today: end it on the end-game panel');
       }
+      if (await exileIsOpen(tx, gameId)) throw new AppError('INVALID_STATE', 'Close the exile first');
       phase = `N${nightNumber(game.current_phase) + 1}`;
       await startPhase(tx, gameId, game.current_phase, phase);
       // The day is over, and so is its timer.

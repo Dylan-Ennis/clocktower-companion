@@ -50,3 +50,7 @@ Terms that came up while building this project, one line each.
 - A **pipeline** is a series of steps where each step passes its result to the next. During a night, each step starts with the game state left by the earlier steps.
 - A **pre-fill key** is the saved text of the app's suggested result at confirmation. The app uses it to tell when a confirmed step's suggestion has changed.
 - A **seeded pick** uses a fixed starting value, the seed, to make a random-looking choice. The same seed and the same list in the same order give the same choice on reload.
+- **Traveller:** a Blood on the Clocktower player who joins late or may leave early. Everyone knows their character, but not which side they're on.
+- **Exile:** the table's way to remove a Traveller. Everyone may support it, the dead too, and half of all players is enough. It isn't an execution.
+- **Partial unique index:** a database rule that allows only one row of a kind, but only among rows that match a condition (one *open* exile per game, any number of closed ones). It holds even when two phones tap at the same moment.
+- **Race condition:** a bug that appears only when two things happen at nearly the same time, such as two players calling an exile at once.

@@ -17,6 +17,7 @@ export async function POST(req: Request, ctx: Context) {
         playerName: str(o, 'playerName', 24),
         roleName: optStr(o, 'roleName', 80),
         ability: optStr(o, 'ability', 500),
+        travellerType: optStr(o, 'travellerType', 40),
         alignment: oneOf(o, 'alignment', ['good', 'evil'] as const),
       };
     });

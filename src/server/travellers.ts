@@ -1,4 +1,5 @@
 import { TRAVELLER_ID, type Alignment } from '@/lib/characters';
+import { travellerType } from '@/lib/characters/travellers';
 import { DECOY_PROMPT } from '@/lib/rules/prompts';
 import { cleanName, hashSecret, newChannelKey, newSecret } from '@/server/codes';
 import type { Db } from '@/server/db';
@@ -16,11 +17,15 @@ function runningPhase(game: NightGame): string {
 
 /** Adds a seat after the original circle. The named player can claim it using the room's usual join flow. */
 export async function addTraveller(
-  db: Db, gameId: string, input: { playerName: string; roleName?: string | null; ability?: string | null; alignment: Alignment },
+  db: Db, gameId: string,
+  /** `travellerType`: an official Traveller's id, whose name and ability then win over anything typed. */
+  input: { playerName: string; roleName?: string | null; ability?: string | null; travellerType?: string | null; alignment: Alignment },
 ): Promise<Rings & { seatId: string; playerId: string }> {
   const playerName = cleanName(input.playerName);
-  const roleName = input.roleName?.trim() || 'Traveller';
-  const ability = input.ability?.trim() || null;
+  const official = input.travellerType ? travellerType(input.travellerType) : null;
+  if (input.travellerType && !official) throw new AppError('BAD_REQUEST', 'Choose a Traveller from the list');
+  const roleName = official?.name ?? (input.roleName?.trim() || 'Traveller');
+  const ability = official?.ability ?? (input.ability?.trim() || null);
   if (roleName.length > 80) throw new AppError('BAD_REQUEST', 'Enter a Traveller role name of up to 80 characters');
   if (ability && ability.length > 500) throw new AppError('BAD_REQUEST', 'Keep the ability note to 500 characters');
   return db.transaction(async tx => {
@@ -34,14 +39,19 @@ export async function addTraveller(
     if (existing || player.id === group.storyteller_player_id) {
       throw new AppError('ALREADY_SEATED', 'That name already has a place in this game');
     }
+    if (official) {
+      const { rows: [taken] } = await tx.query(
+        'select id from seats where game_id = $1 and traveller_type = $2 and traveller_departed_at is null', [gameId, official.id]);
+      if (taken) throw new AppError('BAD_REQUEST', `The ${official.name} is already in this game`);
+    }
 
     const { rows: [seat] } = await tx.query<{ id: string }>(
       `insert into seats (game_id, player_id, seat_number, seat_token_hash, channel_key,
                           starting_character_id, starting_alignment, current_character_id, current_alignment,
-                          is_traveller, traveller_role, traveller_ability, released_at)
-       select $1, $2, coalesce(max(seat_number), 0) + 1, $3, $4, $5, $6, $5, $6, true, $7, $8, now()
+                          is_traveller, traveller_role, traveller_ability, traveller_type, released_at)
+       select $1, $2, coalesce(max(seat_number), 0) + 1, $3, $4, $5, $6, $5, $6, true, $7, $8, $9, now()
        from seats where game_id = $1 returning id`,
-      [gameId, player.id, hashSecret(newSecret()), newChannelKey(), TRAVELLER_ID, input.alignment, roleName, ability],
+      [gameId, player.id, hashSecret(newSecret()), newChannelKey(), TRAVELLER_ID, input.alignment, roleName, ability, official?.id ?? null],
     );
     const { rows: [demon] } = input.alignment === 'evil'
       ? await tx.query<{ player_id: string; display_name: string }>(

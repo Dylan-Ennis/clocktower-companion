@@ -2,9 +2,12 @@ import { strFromU8, unzipSync } from 'fflate';
 import { createTestDb } from '@/server/testDb';
 import { csvCell, exportGroup, toCsv, zipFiles } from '@/server/export';
 import { endGame } from '@/server/endGame';
+import { answerExile, callExile, closeExile } from '@/server/exile';
 import { createGroup } from '@/server/groups';
+import { dawn, openNight } from '@/server/night';
 import { startedGame } from '@/server/nightTestKit';
 import { createPlayer } from '@/server/players';
+import { addTraveller } from '@/server/travellers';
 import type { Db } from '@/server/db';
 
 describe('csvCell (Review Focus 3)', () => {
@@ -63,7 +66,7 @@ describe('exportGroup (Review Focus 1)', () => {
       'night_actions.csv', 'night_prompts.csv', 'nominations.csv', 'phases.csv', 'players.csv', 'role_changes.csv', 'script_characters.csv', 'scripts.csv',
       'seats.csv', 'status_effects.csv', 'suspicion_picks.csv', 'votes.csv', 'README.txt', 'player_games.csv',
       'conversations.csv', 'conversation_members.csv', 'chat_messages.csv',
-      'game_characters.csv', 'revivals.csv',
+      'game_characters.csv', 'revivals.csv', 'exiles.csv', 'exile_supports.csv',
     ].sort());
     expect(files['README.txt']).toMatch(/finished games/);
     expect(files['README.txt']).toMatch(/apostrophe/);
@@ -152,6 +155,29 @@ describe('export across scripts (Task 11)', () => {
     expect(header[col - 1]).toBe('starting_alignment');
     const bySeat = rows.map(r => r[header.indexOf('starting_edition')]);
     expect(bySeat).toEqual(['tb', 'tb', 'tb', 'tb', '']);
+  });
+
+  it('carries the exiles of ended games only', async () => {
+    const db = await createTestDb();
+    const play = async (groupId?: string, names?: string[]) => {
+      const g = await startedGame(db, ['chef', 'empath', 'monk', 'poisoner', 'imp'], { isPractice: false, playMode: 'online', groupId, names });
+      await openNight(db, g.gameId);
+      await dawn(db, g.gameId);
+      const nora = await addTraveller(db, g.gameId, { playerName: `Nora ${g.gameId.slice(0, 4)}`, travellerType: 'thief', alignment: 'good' });
+      await callExile(db, g.gameId, nora.seatId, 'st');
+      await answerExile(db, g.seatOf('chef'), true);
+      return g;
+    };
+    const done = await play();
+    await closeExile(db, done.gameId, false);
+    await endGame(db, done.gameId, { winningTeam: 'good', winReason: 'other', notes: null });
+    const running = await play(done.groupId, ['Q', 'R', 'S', 'T', 'U']);
+    const files = await exportGroup(db, done.groupId);
+    const lines = (f: string) => files[f].trimEnd().split('\r\n');
+    expect(lines('exiles.csv')).toHaveLength(1 + 1);
+    expect(files['exiles.csv']).toContain('failed');
+    expect(files['exiles.csv']).not.toContain(running.gameId);
+    expect(lines('exile_supports.csv')).toHaveLength(1 + 1);
   });
 
   it('the zip carries game_characters.csv and revivals.csv', async () => {

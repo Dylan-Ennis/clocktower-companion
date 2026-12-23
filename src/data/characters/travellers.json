@@ -1,0 +1,17 @@
+[
+  {"id": "scapegoat", "name": "Scapegoat", "scriptId": "trouble-brewing", "ability": "If someone on your side is about to be executed, you might be executed instead."},
+  {"id": "gunslinger", "name": "Gunslinger", "scriptId": "trouble-brewing", "ability": "Once a day, after the first vote is counted, you may pick one of its voters to die."},
+  {"id": "beggar", "name": "Beggar", "scriptId": "trouble-brewing", "ability": "You need a vote token to vote. A dead player may give you theirs, and you learn their side. You can't be drunk or poisoned."},
+  {"id": "bureaucrat", "name": "Bureaucrat", "scriptId": "trouble-brewing", "ability": "Each night, pick someone else. Tomorrow their vote counts as three."},
+  {"id": "thief", "name": "Thief", "scriptId": "trouble-brewing", "ability": "Each night, pick someone else. Tomorrow their vote counts as minus one."},
+  {"id": "apprentice", "name": "Apprentice", "scriptId": "bad-moon-rising", "ability": "On your first night you gain a Townsfolk ability if good, or a Minion ability if evil."},
+  {"id": "matron", "name": "Matron", "scriptId": "bad-moon-rising", "ability": "Each day, you may make up to three pairs of players swap seats. Nobody may leave their seat to talk privately."},
+  {"id": "judge", "name": "Judge", "scriptId": "bad-moon-rising", "ability": "Once per game, when someone else has nominated, you may decide whether that execution goes ahead."},
+  {"id": "voudon", "name": "Voudon", "scriptId": "bad-moon-rising", "ability": "Only you and the dead may vote. They need no vote token, and the most votes wins without a majority."},
+  {"id": "bishop", "name": "Bishop", "scriptId": "bad-moon-rising", "ability": "Only the Storyteller nominates, and each day includes at least one player from the side against you."},
+  {"id": "barista", "name": "Barista", "scriptId": "sects-and-violets", "ability": "Each night, someone is either made sober, healthy and truthfully informed, or able to use their ability twice, until dusk. They learn which."},
+  {"id": "harlot", "name": "Harlot", "scriptId": "sects-and-violets", "ability": "Each night except the first, pick a living player. If they agree, you learn their character, but you might both die."},
+  {"id": "butcher", "name": "Butcher", "scriptId": "sects-and-violets", "ability": "After the day's first execution, you may nominate once more, even if you already have."},
+  {"id": "bonecollector", "name": "Bone Collector", "scriptId": "sects-and-violets", "ability": "Once per game, on any night but the first, pick a dead player. They regain their ability until dusk."},
+  {"id": "deviant", "name": "Deviant", "scriptId": "sects-and-violets", "ability": "If the Storyteller says you were funny today, exile can't kill you."}
+]

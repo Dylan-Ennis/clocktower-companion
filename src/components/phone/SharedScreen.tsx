@@ -10,6 +10,7 @@ import { CHIP } from './TableSheet';
  */
 export function SharedScreen({
   name, onReveal, busy, life, phase, timer, onTable, onNotes, onCharacters, onNominations, onChat, chatAlert = false,
+  onTravellers, travellersAlert = false,
   onStoryteller, storytellerAlert = false,
 }: {
   name: string;
@@ -26,6 +27,9 @@ export function SharedScreen({
   onNotes?: () => void;
   /** The script's characters and what they do. */
   onCharacters?: () => void;
+  /** What the Travellers at the table do; lit up when one is new to this phone. */
+  onTravellers?: () => void;
+  travellersAlert?: boolean;
   /** Online games, by day: every phone gets it, so it gives nothing away. */
   onNominations?: () => void;
   /** Online games: the town square and private chats. */
@@ -66,6 +70,13 @@ export function SharedScreen({
             {onTable && <button type="button" className={CHIP} onClick={onTable}>Table</button>}
             {onNotes && <button type="button" className={CHIP} onClick={onNotes}>Notes</button>}
             {onCharacters && <button type="button" className={CHIP} onClick={onCharacters}>Characters</button>}
+            {onTravellers && (
+              <button type="button" onClick={onTravellers} aria-label={travellersAlert ? 'Travellers, someone new' : 'Travellers'}
+                className={travellersAlert ? `${CHIP} relative !border-gold !bg-blood/80 shadow-[0_0_16px_rgba(212,175,55,0.85)]` : CHIP}>
+                Travellers
+                {travellersAlert && <span className="absolute -right-0.5 -top-0.5 h-3 w-3 rounded-full bg-gold" aria-hidden />}
+              </button>
+            )}
             {onChat && (
               <button type="button" onClick={onChat} aria-label={chatAlert ? 'Chat, new private message' : 'Chat'}
                 className={chatAlert ? `${CHIP} relative !border-gold !bg-blood/80 shadow-[0_0_16px_rgba(212,175,55,0.85)]` : CHIP}>

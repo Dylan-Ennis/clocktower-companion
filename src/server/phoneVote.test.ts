@@ -150,6 +150,8 @@ describe('the table, online', () => {
     expect((await tableView(db, g.gameId)).online).toEqual({
       nominations: [{ nominatorSeatNumber: 4, nomineeSeatNumber: 8, voteCount: null, onTheBlock: false }],
       vote: null,
+      exile: null,
+      exiledTodaySeatNumbers: [],
     });
   });
 

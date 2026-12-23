@@ -7,6 +7,7 @@ import { moduleOrNull } from '@/lib/characters/abilities/registry';
 import { slayerShooter, slayerShot, type DaySeat } from '@/lib/rules/day';
 import { api } from '@/lib/client/api';
 import { DayTimer } from './DayTimer';
+import { ExileBox } from './ExileBox';
 import { OwnDeathButton } from './NightPanel';
 import { characterForSeat, daySeatsOf, swFor as scarletWomanFor, takeoverLabel } from './scarlet';
 import type { DayView, NominationView, StView } from './types';
@@ -14,7 +15,7 @@ import type { DayView, NominationView, StView } from './types';
 type Act = (fn: () => Promise<unknown>) => Promise<void>;
 
 const CAUSE: Record<string, string> = {
-  execution: 'executed', other: 'died',
+  execution: 'executed', other: 'died', exile: 'exiled',
   demon_kill: 'killed by the Demon (marked late)', ability: 'died by their own ability',
 };
 
@@ -101,6 +102,12 @@ export function DayPanel({ view, act, offsetMs }: { view: StView; act: Act; offs
           onExecute={(sw, survives) => act(() => post('/execute', { nominationId: block.id, scarletWomanTakesOver: sw, survives }))} />
       )}
       {day.executionDone && <p className="mt-3 text-mist">Today&apos;s execution is done.</p>}
+
+      <ExileBox view={view} day={day} nameOf={nameOf} onExile={async body => {
+        let saved = false;
+        await act(async () => { await post('/exile', body); saved = true; });
+        return saved;
+      }} />
 
       {day.gossipStatements?.map(({ seatId, result }) => {
         const label = `${characterForSeat(view, seatId)?.name ?? 'Public'} statement`;
