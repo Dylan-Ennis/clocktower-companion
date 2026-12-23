@@ -98,7 +98,8 @@ export async function loadPromptHistory(tx: Db, gameId: string, phase: string): 
        ) as since_role_change
      from night_prompts np
      join seats s on s.id = np.seat_id
-     join night_actions a on a.game_id = np.game_id and a.phase = np.phase and a.player_id = s.player_id and a.character_id_used = np.acting_character_id
+     join night_actions a on a.game_id = np.game_id and (a.phase = np.phase or a.repeat_phase = np.phase)
+                         and a.player_id = s.player_id and a.character_id_used = np.acting_character_id
      left join seats t1 on t1.game_id = np.game_id and t1.player_id = a.target_1_id
      left join seats t2 on t2.game_id = np.game_id and t2.player_id = a.target_2_id
      left join seats t3 on t3.game_id = np.game_id and t3.player_id = a.target_3_id
@@ -204,7 +205,7 @@ export async function syncRevivedPrompts(tx: Db, gameId: string, phase: string):
 
     if (!real) {
       // A confirmed later step remains available to undo. A choice without a confirmation no longer has a turn to act in.
-      await tx.query('delete from night_actions where game_id = $1 and phase = $2 and player_id = $3 and outcome is null',
+      await tx.query('delete from night_actions where game_id = $1 and (phase = $2 or repeat_phase = $2) and player_id = $3 and outcome is null',
         [gameId, phase, seat.playerId]);
       await dropOwnNightInfo(tx, gameId, phase, seat, 'revival_reversed');
     }
@@ -348,12 +349,15 @@ export async function submitPrompt(db: Db, seat: SeatRow, input: {
     if (p.record_as === 'night_action') {
       // There is an action already if the Storyteller confirmed what happens whatever they choose
       // (`actsUnanswered`). The choice goes into it, and that step is then out of date if it changes it.
+      const repeat = p.kind === 'repeat';
+      const phaseColumn = repeat ? 'repeat_phase' : 'phase';
+      const indexPredicate = repeat ? ' where repeat_phase is not null' : '';
       await tx.query(
-        `insert into night_actions (game_id, phase, player_id, character_id_used, target_1_id, target_2_id, target_3_id, target_character_id, ability_repeat)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-         on conflict (game_id, phase, player_id, ability_repeat) do update set target_1_id = excluded.target_1_id, target_2_id = excluded.target_2_id,
+        `insert into night_actions (game_id, ${phaseColumn}, player_id, character_id_used, target_1_id, target_2_id, target_3_id, target_character_id)
+         values ($1, $2, $3, $4, $5, $6, $7, $8)
+         on conflict (game_id, ${phaseColumn}, player_id)${indexPredicate} do update set target_1_id = excluded.target_1_id, target_2_id = excluded.target_2_id,
            target_3_id = excluded.target_3_id, target_character_id = excluded.target_character_id, submitted_at = excluded.submitted_at`,
-        [seat.gameId, p.phase, seat.playerId, p.acting_character_id, t1 ?? null, t2 ?? null, t3 ?? null, characterId, p.kind === 'repeat'],
+        [seat.gameId, p.phase, seat.playerId, p.acting_character_id, t1 ?? null, t2 ?? null, t3 ?? null, characterId],
       );
       // The one exception to "all info at dawn": the Ravenkeeper's preset answer shows at once.
       const kind = infoKindFor(p.acting_character_id);

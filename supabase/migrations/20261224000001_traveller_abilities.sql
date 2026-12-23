@@ -28,9 +28,14 @@ alter type effect add value if not exists 'sober';
 alter table night_prompts drop constraint night_prompts_kind_check,
   add constraint night_prompts_kind_check check (kind in ('dusk', 'triggered', 'repeat'));
 
-alter table night_actions drop constraint night_actions_game_id_phase_player_id_key,
-  add column ability_repeat boolean not null default false,
-  add unique (game_id, phase, player_id, ability_repeat);
+-- Keep the three-column key used by the deployed phone upsert. Store repeat turns
+-- under their own phase column and key so they can coexist with ordinary turns.
+alter table night_actions
+  add column repeat_phase phase_label,
+  alter column phase drop not null,
+  add constraint night_actions_one_phase check ((phase is null) <> (repeat_phase is null));
+create unique index night_actions_repeat_by_player on night_actions (game_id, repeat_phase, player_id)
+  where repeat_phase is not null;
 
 alter table info_given add column ability_repeat boolean not null default false;
 

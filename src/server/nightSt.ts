@@ -343,16 +343,17 @@ export async function reopenPrompt(db: Db, gameId: string, seatId: string, kind:
         [gameId, phase, seat.playerId]);
     }
     if (p.record_as === 'night_action') {
+      const phaseColumn = kind === 'repeat' ? 'repeat_phase' : 'phase';
       const { rows: [a] } = await tx.query<{ id: string; outcome: string | null }>(
-        'select id, outcome from night_actions where game_id = $1 and phase = $2 and player_id = $3 and ability_repeat = $4',
-        [gameId, phase, seat.playerId, kind === 'repeat']);
+        `select id, outcome from night_actions where game_id = $1 and ${phaseColumn} = $2 and player_id = $3`,
+        [gameId, phase, seat.playerId]);
       if (a?.outcome) {
         // The Imp chooses again: the confirmed kill goes with the old choice.
         await requireKillUnlocked(tx, gameId, phase);
         await undoStep(tx, gameId, phase, a.id);
       }
-      await tx.query('delete from night_actions where game_id = $1 and phase = $2 and player_id = $3 and character_id_used = $4 and ability_repeat = $5',
-        [gameId, phase, seat.playerId, p.acting_character_id, kind === 'repeat']);
+      await tx.query(`delete from night_actions where game_id = $1 and ${phaseColumn} = $2 and player_id = $3 and character_id_used = $4`,
+        [gameId, phase, seat.playerId, p.acting_character_id]);
     } else {
       await tx.query('delete from suspicion_picks where game_id = $1 and phase = $2 and player_id = $3', [gameId, phase, seat.playerId]);
     }

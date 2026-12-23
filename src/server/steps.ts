@@ -32,7 +32,8 @@ const OLD_KILL_CHANGES = `step_action_id is null and cause = 'starpass'`;
 /** The step's night action, or null if it is gone. */
 async function stepAction(tx: Db, gameId: string, phase: string, stepActionId: string): Promise<{ player_id: string; character_id_used: string } | null> {
   const { rows: [a] } = await tx.query<{ player_id: string; character_id_used: string }>(
-    'select player_id, character_id_used from night_actions where id = $1 and game_id = $2 and phase = $3', [stepActionId, gameId, phase]);
+    'select player_id, character_id_used from night_actions where id = $1 and game_id = $2 and (phase = $3 or repeat_phase = $3)',
+    [stepActionId, gameId, phase]);
   return a ?? null;
 }
 
@@ -431,9 +432,10 @@ export async function confirmStep(db: Db, gameId: string, input: { seatId: strin
       await undoStep(tx, gameId, phase, actionId);
     } else {
       // The player chose nothing (a step the Storyteller runs alone, or a choice still open), so it has no action yet.
+      const phaseColumn = input.repeat ? 'repeat_phase' : 'phase';
       const { rows: [made] } = await tx.query<{ id: string }>(
-        'insert into night_actions (game_id, phase, player_id, character_id_used, ability_repeat) values ($1, $2, $3, $4, $5) returning id',
-        [gameId, phase, playerId, found.step.actingAs, !!input.repeat]);
+        `insert into night_actions (game_id, ${phaseColumn}, player_id, character_id_used) values ($1, $2, $3, $4) returning id`,
+        [gameId, phase, playerId, found.step.actingAs]);
       actionId = made.id;
     }
 

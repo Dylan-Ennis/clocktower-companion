@@ -135,11 +135,13 @@ export async function loadFacts(
     id: string; phase: string; was_exorcised: boolean; player_id: string; character_id_used: string; target_1_id: string | null; target_2_id: string | null; target_3_id: string | null;
     target_character_id: string | null; submitted_at: string; outcome: string | null; ability_worked: boolean | null; blocked_by_character_id: string | null; prefill_key: string | null; ability_repeat: boolean;
   }>(
-    `select a.id, a.phase, a.player_id, a.character_id_used, a.target_1_id, a.target_2_id, a.target_3_id, a.target_character_id,
-            a.submitted_at::text as submitted_at, a.outcome::text as outcome, a.ability_worked, a.blocked_by_character_id, a.prefill_key, a.ability_repeat,
-            exists (select 1 from status_effects e where e.game_id = a.game_id and e.player_id = a.player_id and e.phase = a.phase
+    `select a.id, coalesce(a.phase, a.repeat_phase) as phase, a.player_id, a.character_id_used, a.target_1_id, a.target_2_id, a.target_3_id, a.target_character_id,
+            a.submitted_at::text as submitted_at, a.outcome::text as outcome, a.ability_worked, a.blocked_by_character_id, a.prefill_key,
+            a.repeat_phase is not null as ability_repeat,
+            exists (select 1 from status_effects e where e.game_id = a.game_id and e.player_id = a.player_id
+                    and e.phase = coalesce(a.phase, a.repeat_phase)
                     and e.effect = 'exorcised') as was_exorcised
-     from night_actions a where a.game_id = $1 and a.phase in ($2, $3) order by a.submitted_at`,
+     from night_actions a where a.game_id = $1 and (a.phase in ($2, $3) or a.repeat_phase in ($2, $3)) order by a.submitted_at`,
     [gameId, phase, `N${nightNumber(phase) - 1}`],
   );
   const targetPlayersOf = (r: (typeof rows)[number]) =>

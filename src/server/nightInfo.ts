@@ -78,10 +78,10 @@ export async function loadInfoGrimoire(tx: Db, gameId: string, phase: string, lo
 
   // Each seat's own choice tonight, under the character they act as.
   const { rows: choices } = await tx.query<{ seat_id: string; target_1_id: string | null; target_2_id: string | null; target_3_id: string | null; ability_repeat: boolean }>(
-    `select np.seat_id, a.target_1_id, a.target_2_id, a.target_3_id, a.ability_repeat
+    `select np.seat_id, a.target_1_id, a.target_2_id, a.target_3_id, a.repeat_phase is not null as ability_repeat
      from night_prompts np
      join seats s on s.id = np.seat_id
-     join night_actions a on a.game_id = np.game_id and a.phase = np.phase and a.player_id = s.player_id
+     join night_actions a on a.game_id = np.game_id and (a.phase = np.phase or a.repeat_phase = np.phase) and a.player_id = s.player_id
                          and a.character_id_used = np.acting_character_id
      where np.game_id = $1 and np.phase = $2 and np.kind = 'dusk'
      order by a.submitted_at`,
