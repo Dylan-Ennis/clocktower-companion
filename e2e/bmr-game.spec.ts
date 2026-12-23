@@ -106,7 +106,8 @@ test('a seven-player Bad Moon Rising game ends with good winning', async ({ brow
 
     await expectCharacterPdf(phones.Ann, 'Bad Moon Rising',
       'https://img1.wsimg.com/blobby/go/6e24f0b1-27e8-4247-8677-8dc20ee179f9/Bad%20Moon%20Rising%20script%20only.pdf', {
-        name: "Devil's Advocate", rulesUrl: "https://wiki.bloodontheclocktower.com/Devil's_Advocate#Summary", scriptSize: 25,
+        name: "Devil's Advocate", scriptSize: 25,
+        scriptId: 'bad-moon-rising', travellerEdition: 'bmr',
       });
 
     const row = (who: string) => stPage.getByRole('listitem').filter({ hasText: who });

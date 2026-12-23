@@ -257,7 +257,8 @@ test('the table, the timer and notes', async ({ browser }) => {
   // ---------------------------------------------------------------- the character sheet
   await expectCharacterPdf(di, 'Trouble Brewing',
     'https://img1.wsimg.com/blobby/go/6e24f0b1-27e8-4247-8677-8dc20ee179f9/Trouble%20is%20Brewing%20script%20only-bf3ceab.pdf', {
-      name: 'Fortune Teller', rulesUrl: 'https://wiki.bloodontheclocktower.com/Fortune_Teller#Summary', scriptSize: 22,
+      name: 'Fortune Teller', scriptSize: 22,
+      scriptId: 'trouble-brewing', travellerEdition: 'tb',
     });
   await expect(di.getByText('Waiting for the Storyteller…')).toBeVisible();
 

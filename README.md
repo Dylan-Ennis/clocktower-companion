@@ -4,7 +4,7 @@ A phone-first companion for running in-person **Blood on the Clocktower** games.
 
 The Storyteller always makes the calls. The app carries information privately and records it.
 
-> Fan-made and unofficial. Not affiliated with The Pandemonium Institute. Role guess icons are from [The Pandemonium Institute’s toolmaker library](https://release.botc.app/resources/#character-icons).
+> Fan-made and unofficial. Not affiliated with The Pandemonium Institute. Character icons are from [The Pandemonium Institute’s toolmaker library](https://release.botc.app/resources/#character-icons).
 
 ## What works today
 
