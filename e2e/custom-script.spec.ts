@@ -1,7 +1,7 @@
 import { devices, expect, test, type BrowserContext } from '@playwright/test';
 
 test('a mixed Custom script stays with the lobby and drives the player reference and Traveller picker', async ({ browser }) => {
-  const storyteller = await browser.newContext({ viewport: { width: 420, height: 920 } });
+  const storyteller = await browser.newContext({ viewport: { width: 1366, height: 768 } });
   const phones: BrowserContext[] = [];
   try {
     const groupResponse = await storyteller.request.post('/api/groups', { data: { name: `Custom lobby ${Date.now()}` } });
@@ -15,6 +15,12 @@ test('a mixed Custom script stays with the lobby and drives the player reference
     await page.goto('/st');
     await page.getByLabel('Script', { exact: true }).selectOption('custom');
     const customRoles = page.getByRole('group', { name: 'Custom script roles' });
+    expect((await page.getByRole('main').boundingBox())!.width).toBeGreaterThan(1200);
+    const [rolePicker, nameField] = await Promise.all([
+      customRoles.boundingBox(),
+      page.getByLabel('Your name (Storyteller)', { exact: true }).boundingBox(),
+    ]);
+    expect(nameField!.x).toBeGreaterThan(rolePicker!.x + rolePicker!.width);
     await expect(customRoles.getByRole('checkbox', { name: 'Vortox', exact: true })).toHaveCount(1);
     await expect(customRoles.getByRole('region', { name: 'Travellers', exact: true }).getByRole('checkbox')).toHaveCount(15);
 
@@ -50,6 +56,12 @@ test('a mixed Custom script stays with the lobby and drives the player reference
     await expect(page.getByText('5 / 5 seated', { exact: true })).toBeVisible();
     await expect(customRoles.getByRole('checkbox', { name: 'Judge', exact: true })).toBeChecked();
     await expect(page.getByText(roomCode, { exact: true }).first()).toBeVisible();
+    const [scriptPanel, setupPanel] = await Promise.all([
+      page.getByText('Game script', { exact: true }).locator('xpath=ancestor::section[1]').boundingBox(),
+      page.getByRole('heading', { name: 'Setup', exact: true }).locator('xpath=ancestor::section[1]').boundingBox(),
+    ]);
+    expect(setupPanel!.x).toBeGreaterThan(scriptPanel!.x + scriptPanel!.width);
+    expect(Math.abs(setupPanel!.y - scriptPanel!.y)).toBeLessThan(2);
     const seat = page.getByLabel('Character for Ann', { exact: true });
     await expect(seat.locator('option')).toHaveCount(6);
     await expect(seat.locator('option[value="artist"]')).toHaveCount(1);
@@ -58,6 +70,23 @@ test('a mixed Custom script stays with the lobby and drives the player reference
     await expect(seat).not.toHaveValue('');
     await page.getByRole('button', { name: 'Start the game', exact: true }).click();
     await page.getByRole('button', { name: 'Start', exact: true }).click();
+    const phase = page.getByRole('heading', { name: 'Night 1', exact: true });
+    const grimoire = page.getByRole('heading', { name: 'Grimoire', exact: true });
+    await expect(phase).toBeVisible();
+    await expect(grimoire).toBeVisible();
+    const [phaseDesktop, grimoireDesktop] = await Promise.all([
+      phase.locator('xpath=ancestor::section[1]').boundingBox(),
+      grimoire.locator('xpath=ancestor::section[1]').boundingBox(),
+    ]);
+    expect(grimoireDesktop!.x).toBeGreaterThan(phaseDesktop!.x + phaseDesktop!.width);
+    expect(grimoireDesktop!.y).toBeLessThan(phaseDesktop!.y + 40);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    const [phaseMobile, grimoireMobile] = await Promise.all([phase.boundingBox(), grimoire.boundingBox()]);
+    expect(Math.abs(grimoireMobile!.x - phaseMobile!.x)).toBeLessThan(2);
+    expect(grimoireMobile!.y).toBeGreaterThan(phaseMobile!.y + phaseMobile!.height);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await page.setViewportSize({ width: 1366, height: 768 });
 
     const player = await phones[0].newPage();
     await player.goto(`/play/${gameId}`);

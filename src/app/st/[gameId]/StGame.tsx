@@ -135,32 +135,40 @@ export function StGame() {
       )}
       <ErrorText>{error}</ErrorText>
 
-      {preGame && <LobbyScriptPicker key={`${game.scriptId}:${game.customRoleIds?.join(',') ?? ''}`} game={game} act={act} />}
       {preGame ? (
-        <div className="grid gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-          <LobbyPlayers view={view} act={act} />
+        <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+          <div className="grid min-w-0 gap-5">
+            <LobbyScriptPicker key={`${game.scriptId}:${game.customRoleIds?.join(',') ?? ''}`} game={game} act={act} />
+            <LobbyPlayers view={view} act={act} />
+          </div>
           <SetupPanel key={`${game.scriptId}:${game.playerCount}:${game.customRoleIds?.join(',') ?? ''}`} view={view} act={act} />
         </div>
       ) : (
-        <>
-          <EndGamePanel view={view} act={act} />
-          {game.status === 'in_progress' && <TravellerAbilitiesPanel view={view} act={act} />}
-          {view.night && <NightPanel view={view} act={act} />}
-          {view.day && <DayPanel view={view} act={act} offsetMs={offsetMs ?? 0} />}
-          {view.storytellerRulings && <RulingsPanel view={view} act={act} />}
-          {game.status === 'in_progress' && <PlayingPlayers view={view} act={act} />}
-          {game.playMode === 'online' && game.status === 'in_progress' && (
-            <Card>
-              <h2 className="text-lg">Town square</h2>
-              <p className="mb-2 text-sm text-mist">Everyone reads this. You never see what is said in private chats, only that they happen.</p>
-              <StChat view={view} />
-            </Card>
-          )}
-          <Grimoire view={view} act={act} />
-        </>
+        <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+          <div className="grid min-w-0 gap-5">
+            <EndGamePanel view={view} act={act} />
+            {game.status === 'in_progress' && <TravellerAbilitiesPanel view={view} act={act} />}
+            {view.night && <NightPanel view={view} act={act} />}
+            {view.day && <DayPanel view={view} act={act} offsetMs={offsetMs ?? 0} />}
+            {view.storytellerRulings && <RulingsPanel view={view} act={act} />}
+            {game.playMode === 'online' && game.status === 'in_progress' && (
+              <Card>
+                <h2 className="text-lg">Town square</h2>
+                <p className="mb-2 text-sm text-mist">Everyone reads this. You never see what is said in private chats, only that they happen.</p>
+                <StChat view={view} />
+              </Card>
+            )}
+          </div>
+          <aside aria-label="Grimoire and players" className="grid min-w-0 gap-5">
+            <Grimoire view={view} act={act} />
+            {game.status === 'in_progress' && <PlayingPlayers view={view} act={act} />}
+          </aside>
+        </div>
       )}
-      <TableLink roomCode={game.roomCode} />
-      <DeviceLink gameId={game.id} />
+      <div className="grid gap-5 lg:grid-cols-2">
+        <TableLink roomCode={game.roomCode} />
+        <DeviceLink gameId={game.id} />
+      </div>
     </div>
   );
 }
@@ -542,7 +550,7 @@ function Grimoire({ view, act }: { view: StView; act: (fn: () => Promise<unknown
           <p className={revealed === view.seats.length ? 'text-mist' : 'text-ember'}>{revealed} / {view.seats.length} have seen their role</p>
         )}
       </div>
-      <ul className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+      <ul className="mt-3 grid grid-cols-[repeat(auto-fit,minmax(min(100%,13rem),1fr))] gap-2">
         {view.seats.map((s: StSeat) => {
           const c = s.currentCharacterId ? byId.get(s.currentCharacterId) : undefined;
           const shown = s.drunkShownCharacterId ? byId.get(s.drunkShownCharacterId) : undefined;
@@ -566,12 +574,12 @@ function Grimoire({ view, act }: { view: StView; act: (fn: () => Promise<unknown
                   </span>
                 )}
               </div>
-              <p className="mt-1">
-                <span className={`font-display ${s.travellerRole ? teamStyle.traveller : c ? teamStyle[c.team] : ''}`}>{s.travellerRole ?? c?.name ?? '—'}</span>
-                {s.travellerRole && <span className="ml-2 text-sm text-mist">Traveller · {s.alignment}</span>}
-                {c && <span className="ml-2 text-sm text-mist">{teamLabel[c.team]}</span>}
-                {c && s.alignment && s.alignment !== c.defaultAlignment && <span className="ml-2 text-sm text-ember">now {s.alignment}</span>}
-                {shown && <span className="block text-sm text-mist">(thinks {shown.name})</span>}
+              <p className="mt-1 flex flex-wrap items-baseline gap-x-2">
+                <span className={`min-w-0 font-display [overflow-wrap:anywhere] ${s.travellerRole ? teamStyle.traveller : c ? teamStyle[c.team] : ''}`}>{s.travellerRole ?? c?.name ?? '—'}</span>
+                {s.travellerRole && <span className="text-sm text-mist">Traveller · {s.alignment}</span>}
+                {c && <span className="text-sm text-mist">{teamLabel[c.team]}</span>}
+                {c && s.alignment && s.alignment !== c.defaultAlignment && <span className="text-sm text-ember">now {s.alignment}</span>}
+                {shown && <span className="basis-full text-sm text-mist">(thinks {shown.name})</span>}
               </p>
               {note && <p className="mt-1 whitespace-pre-wrap break-words text-sm text-mist">{note}</p>}
               {view.game.status === 'in_progress' && <div className="mt-2 flex flex-wrap gap-2">

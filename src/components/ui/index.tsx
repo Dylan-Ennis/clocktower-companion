@@ -2,10 +2,14 @@ import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAt
 
 const cx = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(' ');
 
-/** A centred, phone-width column with safe padding. */
-export function Screen({ children, wide = false }: { children: ReactNode; wide?: boolean }) {
+/** A centred screen with safe-area padding. */
+export function Screen({ children, wide = false, className }: { children: ReactNode; wide?: boolean; className?: string }) {
   return (
-    <main className={cx('mx-auto flex min-h-dvh w-full flex-col px-4 pt-[max(1.5rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))]', wide ? 'max-w-5xl' : 'max-w-md')}>
+    <main className={cx(
+      'mx-auto flex min-h-dvh w-full flex-col px-4 pt-[max(1.5rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))]',
+      wide ? 'max-w-5xl' : 'max-w-md',
+      className,
+    )}>
       {children}
     </main>
   );

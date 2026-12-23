@@ -88,16 +88,16 @@ function StHomeScreen() {
           router.push(`/st/${gameId}`);
         }} />
       ) : (
-        <>
+        <div className="grid items-start gap-5 lg:grid-cols-2">
           <CreateGroup onCreated={(g, codes) => { opened(g); setNewCodes(codes); }} />
           <OpenGroup onOpened={opened} />
-        </>
+        </div>
       )}
 
       {recent.length > 0 && (
         <Card>
           <h2 className="text-base text-gold">Recent games on this device</h2>
-          <ul className="mt-2 flex flex-col gap-2">
+          <ul className="mt-2 grid gap-2 lg:grid-cols-2">
             {recent.map(g => (
               <li key={g.gameId}>
                 <Link href={`/st/${g.gameId}`} className="flex min-h-12 items-center justify-between rounded-xl border border-gold/20 bg-dusk/40 px-4 hover:border-gold/60">
@@ -266,51 +266,59 @@ function NewGame({ group, after, onCreated }: {
       {after?.roomCode
         ? <p className="mb-3 text-mist">Same room code: <span className="font-display tracking-[0.25em] text-gold">{after.roomCode}</span>. Players from the last game tap &ldquo;Join the next game&rdquo;; anyone new joins with the code.</p>
         : <div className="mb-3" />}
-      <form onSubmit={submit} className="flex flex-col gap-4">
-        <div>
-          <Label htmlFor="script">Script</Label>
-          <Select id="script" value={scriptId} onChange={e => setScriptId(e.target.value)}>
-            {SCRIPT_IDS.map(id => <option key={id} value={id}>{getScript(id).name}</option>)}
-          </Select>
+      <form onSubmit={submit} className={`grid items-start gap-4 lg:gap-x-6 ${custom ? 'lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]' : 'lg:grid-cols-2'}`}>
+        <div className="grid min-w-0 gap-4">
+          <div>
+            <Label htmlFor="script">Script</Label>
+            <Select id="script" value={scriptId} onChange={e => setScriptId(e.target.value)}>
+              {SCRIPT_IDS.map(id => <option key={id} value={id}>{getScript(id).name}</option>)}
+            </Select>
+          </div>
+          {custom && <CustomScriptPicker selected={customRoleIds} onSelect={setCustomRoleIds} disabled={busy} />}
         </div>
-        {custom && <CustomScriptPicker selected={customRoleIds} onSelect={setCustomRoleIds} disabled={busy} />}
-        <div>
-          <Label>Players</Label>
-          <div className="flex items-center gap-3">
-            <Button type="button" variant="ghost" block={false} className="w-14 font-body text-2xl" disabled={count <= MIN_PLAYERS} onClick={() => setCount(c => Math.max(MIN_PLAYERS, c - 1))} aria-label="Fewer players">−</Button>
-            <span className="flex-1 text-center font-display text-3xl">{count}</span>
-            <Button type="button" variant="ghost" block={false} className="w-14 font-body text-2xl" disabled={count >= MAX_PLAYERS} onClick={() => setCount(c => Math.min(MAX_PLAYERS, c + 1))} aria-label="More players">+</Button>
+        <div className={custom ? 'grid min-w-0 gap-4' : 'contents'}>
+          <div>
+            <Label>Players</Label>
+            <div className="flex items-center gap-3">
+              <Button type="button" variant="ghost" block={false} className="w-14 font-body text-2xl" disabled={count <= MIN_PLAYERS} onClick={() => setCount(c => Math.max(MIN_PLAYERS, c - 1))} aria-label="Fewer players">−</Button>
+              <span className="flex-1 text-center font-display text-3xl">{count}</span>
+              <Button type="button" variant="ghost" block={false} className="w-14 font-body text-2xl" disabled={count >= MAX_PLAYERS} onClick={() => setCount(c => Math.min(MAX_PLAYERS, c + 1))} aria-label="More players">+</Button>
+            </div>
+          </div>
+          <div>
+            <Label>How you&apos;re playing</Label>
+            <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="How you're playing">
+              {([['in_person', 'In person'], ['online', 'Online']] as const).map(([value, label]) => (
+                <button key={value} type="button" role="radio" aria-checked={playMode === value} onClick={() => setPlayMode(value)}
+                  className={`min-h-12 rounded-xl border text-lg ${playMode === value ? 'border-gold bg-gold/20 text-parchment' : 'border-gold/30 text-mist'}`}>
+                  {label}
+                </button>
+              ))}
+            </div>
+            <p className="mt-1 text-sm text-mist">
+              {playMode === 'online' ? 'Everyone votes on their phone and talks in the app’s chat.'
+                : playMode === 'in_person' ? 'Talking and voting happen out loud.' : 'Same as the last game unless you pick one.'}
+            </p>
+          </div>
+          <div className="min-w-0">
+            <Label htmlFor="stname">Your name (Storyteller)</Label>
+            <Input id="stname" value={stName} onChange={e => setStName(e.target.value)} list="known-players" maxLength={24} autoComplete="off" />
+            <datalist id="known-players">{players.map(p => <option key={p.id} value={p.displayName} />)}</datalist>
+            {stName.trim() && <p className="mt-1 text-sm text-mist">{existing ? `Using ${existing.displayName} from this group.` : 'A new name will be added to the group.'}</p>}
+          </div>
+          <div>
+            <label className="flex min-h-12 items-center gap-3 text-lg">
+              <input type="checkbox" checked={practice} disabled={small || unreleased} onChange={e => setPractice(e.target.checked)} className="h-5 w-5 accent-blood-bright" />
+              Practice game (left out of stats)
+            </label>
+            {small && <p className="text-sm text-mist">Under 5 players isn&apos;t an official game size, so it&apos;s saved as practice.</p>}
+            {unreleased && !small && <p className="text-sm text-mist">This script isn&apos;t released yet, so the game is saved as practice.</p>}
+          </div>
+          <div className="space-y-2">
+            <ErrorText>{error}</ErrorText>
+            <Button type="submit" disabled={!stName.trim() || !hasRoles || busy}>Create game</Button>
           </div>
         </div>
-        <div>
-          <Label>How you&apos;re playing</Label>
-          <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="How you're playing">
-            {([['in_person', 'In person'], ['online', 'Online']] as const).map(([value, label]) => (
-              <button key={value} type="button" role="radio" aria-checked={playMode === value} onClick={() => setPlayMode(value)}
-                className={`min-h-12 rounded-xl border text-lg ${playMode === value ? 'border-gold bg-gold/20 text-parchment' : 'border-gold/30 text-mist'}`}>
-                {label}
-              </button>
-            ))}
-          </div>
-          <p className="mt-1 text-sm text-mist">
-            {playMode === 'online' ? 'Everyone votes on their phone and talks in the app’s chat.'
-              : playMode === 'in_person' ? 'Talking and voting happen out loud.' : 'Same as the last game unless you pick one.'}
-          </p>
-        </div>
-        <div>
-          <Label htmlFor="stname">Your name (Storyteller)</Label>
-          <Input id="stname" value={stName} onChange={e => setStName(e.target.value)} list="known-players" maxLength={24} autoComplete="off" />
-          <datalist id="known-players">{players.map(p => <option key={p.id} value={p.displayName} />)}</datalist>
-          {stName.trim() && <p className="mt-1 text-sm text-mist">{existing ? `Using ${existing.displayName} from this group.` : 'A new name will be added to the group.'}</p>}
-        </div>
-        <label className="flex min-h-12 items-center gap-3 text-lg">
-          <input type="checkbox" checked={practice} disabled={small || unreleased} onChange={e => setPractice(e.target.checked)} className="h-5 w-5 accent-blood-bright" />
-          Practice game (left out of stats)
-        </label>
-        {small && <p className="-mt-3 text-sm text-mist">Under 5 players isn&apos;t an official game size, so it&apos;s saved as practice.</p>}
-        {unreleased && !small && <p className="-mt-3 text-sm text-mist">This script isn&apos;t released yet, so the game is saved as practice.</p>}
-        <ErrorText>{error}</ErrorText>
-        <Button type="submit" disabled={!stName.trim() || !hasRoles || busy}>Create game</Button>
       </form>
     </Card>
   );

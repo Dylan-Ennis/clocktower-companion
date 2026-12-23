@@ -46,7 +46,7 @@ export function PlayingPlayers({ view, act }: { view: StView; act: (fn: () => Pr
       <h2 className="text-lg">Players</h2>
       <p className="mt-1 text-sm text-mist">New arrivals join as Travellers. Returning players can claim their original seat by name in room {view.game.roomCode}.</p>
       {view.seats.length > 0 && (
-        <ul aria-label="Players in the game" className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+        <ul aria-label="Players in the game" className="mt-3 grid grid-cols-[repeat(auto-fit,minmax(min(100%,13rem),1fr))] gap-2">
           {view.seats.map(seat => (
             <li key={seat.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-violet-300/25 px-3 py-2">
               <div className="min-w-0">
@@ -66,7 +66,7 @@ export function PlayingPlayers({ view, act }: { view: StView; act: (fn: () => Pr
       {!!view.departedSeats?.length && (
         <div className="mt-4">
           <h3 className="text-sm text-mist">Removed players</h3>
-          <ul className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          <ul className="mt-2 grid grid-cols-[repeat(auto-fit,minmax(min(100%,13rem),1fr))] gap-2">
             {view.departedSeats.map(seat => (
               <li key={seat.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-mist/20 px-3 py-2">
                 <span className="min-w-0 break-words">{seat.displayName}</span>
@@ -98,7 +98,7 @@ export function PlayingPlayers({ view, act }: { view: StView; act: (fn: () => Pr
             </Select>
             {official && <p className="mt-1 text-sm text-mist">{official.ability}</p>}
           </div>
-          <div className="grid gap-3 sm:grid-cols-3">
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] gap-3">
             <div>
               <Label htmlFor="traveller-player">Player name</Label>
               <Input id="traveller-player" value={playerName} maxLength={24} required onChange={event => setPlayerName(event.target.value)} />
