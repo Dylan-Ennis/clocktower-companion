@@ -105,7 +105,8 @@ test('Sects & Violets plays as a regular game through a secret swap, executions 
 
     await expectCharacterPdf(phone('Ada'), 'Sects & Violets',
       'https://img1.wsimg.com/blobby/go/6e24f0b1-27e8-4247-8677-8dc20ee179f9/Sects%20%26%20Violets%20script%20only.pdf', {
-        name: 'Mathematician', rulesUrl: 'https://wiki.bloodontheclocktower.com/Mathematician#Summary', scriptSize: 25,
+        name: 'Mathematician', scriptSize: 25,
+        scriptId: 'sects-and-violets', travellerEdition: 'snv',
       });
 
     await confirm(page, 'Dusk: send prompts');
