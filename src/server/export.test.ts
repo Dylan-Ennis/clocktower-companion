@@ -66,7 +66,7 @@ describe('exportGroup (Review Focus 1)', () => {
       'night_actions.csv', 'night_prompts.csv', 'nominations.csv', 'phases.csv', 'players.csv', 'role_changes.csv', 'script_characters.csv', 'scripts.csv',
       'seats.csv', 'status_effects.csv', 'suspicion_picks.csv', 'votes.csv', 'README.txt', 'player_games.csv',
       'conversations.csv', 'conversation_members.csv', 'chat_messages.csv',
-      'game_characters.csv', 'revivals.csv', 'exiles.csv', 'exile_supports.csv', 'traveller_ability_actions.csv',
+      'game_characters.csv', 'revivals.csv', 'exiles.csv', 'exile_supports.csv', 'traveller_ability_actions.csv', 'ability_outcomes.csv',
     ].sort());
     expect(files['README.txt']).toMatch(/finished games/);
     expect(files['README.txt']).toMatch(/apostrophe/);
@@ -242,8 +242,8 @@ describe('export coverage (review)', () => {
     const { rows } = await db.query<{ table_name: string }>(
       `select table_name from information_schema.tables
        where table_schema = 'public' and table_type = 'BASE TABLE' and table_name <> 'game_setup_drafts'`);
-    // player_games.csv is made from several tables (for Tableau), not a table of its own.
-    expect(Object.keys(files).filter(f => f.endsWith('.csv') && f !== 'player_games.csv').sort()).toEqual(rows.map(r => `${r.table_name}.csv`).sort());
+    const derivedFiles = new Set(['player_games.csv', 'ability_outcomes.csv']);
+    expect(Object.keys(files).filter(f => f.endsWith('.csv') && !derivedFiles.has(f)).sort()).toEqual(rows.map(r => `${r.table_name}.csv`).sort());
   });
 
   it('never exports a column that looks secret', async () => {

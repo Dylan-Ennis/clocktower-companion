@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Button, Card, ErrorText, Select, Sigil, teamStyle } from '@/components/ui';
 import { useConfirm } from '@/components/ui/Confirm';
 import { api, ApiError } from '@/lib/client/api';
+import type { AbilityOutcomeNames, AbilityOutcomeTotals } from '@/server/abilityOutcomes';
 
 interface WinCount { games: number; goodWins: number; evilWins: number }
 interface Stats {
@@ -22,6 +23,8 @@ interface Stats {
   scripts: Record<string, string>;
   scriptId: string | null;
   availableScriptIds: string[];
+  abilityOutcomes: AbilityOutcomeTotals;
+  abilityOutcomeNames: AbilityOutcomeNames;
 }
 
 /** "{pct}% ({wins} of {games})", or "—" with no games. */
@@ -123,6 +126,7 @@ export function StatsPage() {
               const c = stats.characters[r.characterId];
               return [<span key="n" className={`font-display ${teamStyle[c?.team ?? ''] ?? ''}`}>{c?.name ?? r.characterId}</span>, r.games, rate(r.wins, r.games)];
             })} />
+          {stats.abilityOutcomes?.games > 0 && <AbilityOutcomes outcomes={stats.abilityOutcomes} names={stats.abilityOutcomeNames} />}
           <Table title="Players" head={['Player', 'Games', 'Won as good', 'Won as evil', 'Storyteller']}
             rows={stats.byPlayer.map(p => [name(p.playerId), p.games, rate(p.winsAsGood, p.gamesAsGood), rate(p.winsAsEvil, p.gamesAsEvil), p.gamesAsStoryteller])} />
         </>
@@ -149,6 +153,19 @@ function Tile({ label, value, tone = 'text-parchment' }: { label: string; value:
       <p className={`mt-1 font-display text-2xl ${tone}`}>{value}</p>
     </Card>
   );
+}
+
+function AbilityOutcomes({ outcomes: a, names }: { outcomes: AbilityOutcomeTotals; names: AbilityOutcomeNames }) {
+  const count = (n: number, singular: string, plural = `${singular}s`) => `${n} ${n === 1 ? singular : plural}`;
+  return <Table title="Trouble Brewing ability outcomes" head={['Ability', 'Recorded outcomes']} rows={[
+    [names.monk, `${count(a.monk_choices, 'choice')} · ${count(a.monk_protections, 'protection')} applied · ${count(a.monk_kills_blocked, 'kill')} stopped · ${count(a.monk_poisoned_choices, 'choice')} while poisoned`],
+    [names.slayer, `${count(a.slayer_shots, 'shot')} from ${count(a.slayers_dealt, names.slayer)} · ${count(a.slayer_hits, 'hit')} · ${count(a.slayer_other_shots, 'shot')} by other roles`],
+    [names.poisoner, `${count(a.poisons_applied, 'poison')} applied from ${count(a.poisoner_choices, 'choice')} · ${count(a.poisoned_actions_disabled, 'action')} disabled`],
+    [names.virgin, count(a.virgin_executions, 'execution')],
+    [names.ravenkeeper, `${count(a.ravenkeeper_readings, 'reading')} from ${count(a.ravenkeepers_dealt, names.ravenkeeper)} · ${a.ravenkeeper_true_readings} truthful`],
+    [names.imp, count(a.imp_starpasses, 'role pass by self-kill', 'role passes by self-kill')],
+    [names.scarletWoman, count(a.scarlet_woman_takeovers, 'takeover')],
+  ]} />;
 }
 
 function Table({ title, head, rows }: { title: string; head: string[]; rows: ReactNode[][] }) {

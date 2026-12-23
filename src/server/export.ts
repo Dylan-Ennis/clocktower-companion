@@ -1,5 +1,6 @@
 import { strToU8, zipSync } from 'fflate';
 import type { Db } from '@/server/db';
+import { ABILITY_OUTCOME_COLUMNS, abilityOutcomeRows } from '@/server/abilityOutcomes';
 
 /** Columns never exported: they are secrets, not game data. */
 const SECRET_COLUMNS = new Set(['seat_token_hash', 'channel_key', 'st_code_hash', 'st_channel_key', 'table_channel_key', 'admin_code_hash']);
@@ -88,6 +89,7 @@ export async function exportGroup(db: Db, groupId: string): Promise<Record<strin
     files[`${table}.csv`] = toCsv(columns, rows);
   }
   files['player_games.csv'] = await playerGamesCsv(db, groupId);
+  files['ability_outcomes.csv'] = toCsv(ABILITY_OUTCOME_COLUMNS, await abilityOutcomeRows(db, gameIds));
   files['README.txt'] = EXPORT_README;
   return files;
 }
@@ -140,6 +142,11 @@ const EXPORT_README = [
   'One CSV file per database table, for this group only, and only for finished games',
   '(a game still being played is never included). Practice games are included, marked in',
   'games.csv by the is_practice column.',
+  '',
+  'ability_outcomes.csv reports ability choices and outcomes for each finished Trouble Brewing game.',
+  'A Monk protection is counted when it took effect. A blocked kill uses the recorded Imp outcome.',
+  'Slayer shots by players with another starting role have their own column.',
+  'Poisoned actions disabled counts failed night actions on seats poisoned by the Poisoner that night.',
   '',
   'player_games.csv is the easy one to start with (for Tableau, Excel or Python): one row per player',
   'per finished game, already joined: the game (numbered in the order games ended), the player, their',
