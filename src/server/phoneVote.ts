@@ -8,6 +8,8 @@ import type { SeatRow } from '@/server/games';
 import { nightNumber, type NightGame, type Rings } from '@/server/night';
 import { isUuid } from '@/server/sql';
 import { normalizeCode } from '@/server/codes';
+import { activeTraveller, mayCastBallot } from '@/server/travellerAbilityState';
+import { voteThreshold } from '@/lib/rules/day';
 
 /**
  * Online games: nominating and voting from the phone. Voting goes around the circle, one turn
@@ -44,10 +46,11 @@ async function closeVote(tx: Db, gameId: string, phase: string, n: NomRow, clock
   for (const v of clock.settled.filter(v => v.at === null)) {
     await tx.query('insert into votes (nomination_id, voter_id, voted_yes) values ($1, $2, false)', [n.id, playerOfSeat.get(v.seatId)]);
   }
-  const yes = clock.settled.filter(v => v.yes).length;
-  await tx.query('update nominations set vote_count = $2, voting_closed_at = $3 where id = $1', [n.id, yes, now]);
+  const { rows: [{ count }] } = await tx.query<{ count: number }>(
+    'select coalesce(sum(weight) filter (where voted_yes), 0)::int as count from votes where nomination_id = $1', [n.id]);
+  await tx.query('update nominations set vote_count = $2, voting_closed_at = $3, tallied_at = $3 where id = $1', [n.id, count, now]);
   await recomputeBlock(tx, gameId, phase);
-  await logEvent(tx, { gameId, phase, actor: 'system', type: 'phone_vote_closed', payload: { nominationId: n.id, voteCount: yes } });
+  await logEvent(tx, { gameId, phase, actor: 'system', type: 'phone_vote_closed', payload: { nominationId: n.id, voteCount: count } });
 }
 
 export async function nominateFromPhone(db: Db, seat: SeatRow, nomineeSeatId: string): Promise<Rings> {
@@ -64,16 +67,18 @@ export async function startVote(db: Db, gameId: string, nominationId: string, cl
     requireOnline(game);
     const n = await nominationToday(tx, gameId, phase, nominationId);
     if (n.voting_started_at) throw new AppError('INVALID_STATE', 'This vote has already happened');
-    if (n.executed) throw new AppError('INVALID_STATE', 'This nomination has already been executed');
+    if (n.executed || n.judgment) throw new AppError('INVALID_STATE', 'This nomination has already been decided');
     if (n.nominee_departed) throw new AppError('INVALID_STATE', 'The nominated player has left the game');
     if (openVote(await nominationsOn(tx, gameId, phase))) throw new AppError('INVALID_STATE', 'Another vote is still going');
     if (await exileIsOpen(tx, gameId)) throw new AppError('INVALID_STATE', 'Close the exile first');
     const nominee = seats.find(s => s.playerId === n.nominee_id)!;
+    const voudon = activeTraveller(seats, 'voudon')?.seatId;
     const order = voteOrder(seats.map(s => ({
-      seatId: s.seatId, seatNumber: s.seatNumber, eligible: !s.departedAt && (s.publiclyAlive || !s.ghostVoteUsed),
+      seatId: s.seatId, seatNumber: s.seatNumber, eligible: mayCastBallot(s, voudon),
     })), nominee.seatId);
     await tx.query('delete from votes where nomination_id = $1', [n.id]);
-    await tx.query('update nominations set voting_started_at = $2, voting_order = $3, vote_count = 0 where id = $1', [n.id, now, order]);
+    await tx.query('update nominations set voting_started_at = $2, voting_order = $3, vote_count = 0, threshold_needed = $4 where id = $1',
+      [n.id, now, order, voudon ? 1 : voteThreshold(n.alive_count)]);
     await logEvent(tx, { gameId, phase, actor: 'st', type: 'phone_vote_started', payload: { nominationId: n.id, order } });
     return { ring: everyone(game, seats) };
   });
@@ -90,10 +95,14 @@ export async function castVote(db: Db, seat: SeatRow, nominationId: string, yes:
     const before = await clockOf(tx, n, seats, now);
     if (before.currentSeatId !== seat.id) throw new AppError('BAD_REQUEST', "It isn't your turn");
     const me = seatOf(seats, seat.id);
-    const ghost = yes && !me.publiclyAlive;
+    const voudon = activeTraveller(seats, 'voudon')?.seatId;
+    if (yes && !mayCastBallot(me, voudon)) throw new AppError('BAD_REQUEST', 'This seat cannot vote on this nomination');
+    const ghost = yes && !me.publiclyAlive && !voudon;
+    const beggar = yes && me.publiclyAlive && me.beggarTokens !== undefined;
     await tx.query(
-      'insert into votes (nomination_id, voter_id, voted_yes, was_ghost_vote, voted_at) values ($1, $2, $3, $4, $5)',
-      [n.id, me.playerId, yes, ghost, now]);
+      `insert into votes (nomination_id, voter_id, voted_yes, was_ghost_vote, voted_at, weight, beggar_spent_at)
+       values ($1, $2, $3, $4, $5::timestamptz, $6, case when $7::boolean then $5::timestamptz end)`,
+      [n.id, me.playerId, yes, ghost, now, me.voteWeight ?? 1, beggar]);
     if (ghost) await tx.query('update seats set ghost_vote_used = true where id = $1', [me.seatId]);
     const after = await clockOf(tx, n, seats, now);
     if (after.done) await closeVote(tx, seat.gameId, phase, n, after, seats, now);

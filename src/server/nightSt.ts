@@ -34,6 +34,7 @@ export interface NightRowCharacter {
   seatId: string;
   characterId: string;
   actingAs: string;
+  repeat?: boolean;
   isDrunk: boolean;
   hints: string[];
   /** The character whose ability poisoned this seat, 'storyteller' for the ST's own call, or null. */
@@ -103,7 +104,7 @@ export interface NightView {
 export { KILL_OUTCOMES, type KillOutcome, type KillSuggestion };
 
 interface PromptState {
-  seat_id: string; kind: 'dusk' | 'triggered'; record_as: string; submitted_at: string | null; closed_at: string | null; preset: RavenPreset | null;
+  seat_id: string; kind: 'dusk' | 'triggered' | 'repeat'; record_as: string; submitted_at: string | null; closed_at: string | null; preset: RavenPreset | null;
   waits_for_seat_id: string | null; released_at: string | null;
 }
 
@@ -176,11 +177,11 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
     snapshot.find(s => moduleFor(s.characterId).registersAs?.alignment === alignment)?.seatId ?? null;
 
   const contextFor = await loadInfoGrimoire(db, gameId, phase, tonight);
-  const infoPanel = (seatId: string, kind: InfoKind, revivalActionId: string | null): InfoPanel => {
-    const ctx = contextFor(seatId);
+  const infoPanel = (seatId: string, kind: InfoKind, revivalActionId: string | null, repeat?: boolean): InfoPanel => {
+    const ctx = contextFor(seatId, repeat);
     const suggestion = suggestInfo(kind, ctx);
     const seesGrimoire = getCharacter(kind).actionType === 'see_grimoire';
-    const mine = (sentInfo.get(seatId) ?? []).filter(i => (i.revivalActionId ?? null) === revivalActionId
+    const mine = (sentInfo.get(seatId) ?? []).filter(i => (i.revivalActionId ?? null) === revivalActionId && !!i.repeat === !!repeat
       && (seesGrimoire ? i.infoType === 'grimoire' : !(onTeam(seatId) && ['minion_info', 'demon_info'].includes(i.infoType))));
     return {
       kind,
@@ -206,12 +207,12 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
     const revivalActionId = infoKind ? startingInfoRevival(tonight, step.seatId) : null;
     // What was told at Start belongs to who they really are (the Lunatic acts as a Demon).
     const startInfoKind = night === 1 ? startInfoKindFor(step.characterId) : null;
-    const dusk = prompts.find(p => p.seat_id === step.seatId && p.kind === 'dusk');
+    const dusk = prompts.find(p => p.seat_id === step.seatId && p.kind === (step.repeat ? 'repeat' : 'dusk'));
     const realPrompt = dusk?.record_as === 'night_action';
-    const own = actions.find(a => a.seatId === step.seatId && a.kind === 'dusk');
-    const index = tonight.steps.findIndex(s => s.seatId === step.seatId && s.actingAs === step.actingAs);
+    const own = actions.find(a => a.seatId === step.seatId && a.kind === (step.repeat ? 'repeat' : 'dusk'));
+    const index = tonight.steps.findIndex(s => s.seatId === step.seatId && s.actingAs === step.actingAs && !!s.repeat === !!step.repeat);
     const generic = genericStep(tonight, index);
-    const isImpRow = usesKillBox(step.actingAs) && night > 1 && realPrompt;
+    const isImpRow = !step.repeat && usesKillBox(step.actingAs) && night > 1 && realPrompt;
     let trigger: NightRowCharacter['trigger'] = null;
     if (getCharacter(step.actingAs).wake === 'triggered') {
       const tp = prompts.find(p => p.seat_id === step.seatId && p.kind === 'triggered');
@@ -224,6 +225,7 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
       seatId: step.seatId,
       characterId: step.characterId,
       actingAs: step.actingAs,
+      ...(step.repeat ? { repeat: true } : {}),
       isDrunk: step.isDrunk,
       hints: step.hints,
       poisonedBy: standing.poisonedBy,
@@ -252,11 +254,12 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
       diedTonight: diedTonight.has(step.seatId),
       // The dead learn nothing: no box to fill in (dawn drops any answer saved before they died).
       // Nothing for a character with no info tonight (the Godfather after the first night).
-      info: stillDead.has(step.seatId) ? null
+      info: stillDead.has(step.seatId) && !seatIn(snapshot, step.seatId).regainedAbility ? null
         : startInfoKind ? toldPanel(step.seatId, startInfoKind)
-          : infoKind && !answersOnTrigger(infoKind) && (infoGivenOnNight(infoKind, night) || revivalActionId !== null)
+          : infoKind && !answersOnTrigger(infoKind) && (infoGivenOnNight(infoKind, night) || revivalActionId !== null
+            || seatIn(snapshot, step.seatId).gainedTonight || seatIn(snapshot, step.seatId).regainedAbility)
             && hasInfoTurn(tonight, seatIn(snapshot, step.seatId))
-            ? infoPanel(step.seatId, infoKind, revivalActionId) : null,
+            ? infoPanel(step.seatId, infoKind, revivalActionId, step.repeat) : null,
       raven: answersOnTrigger(infoKind)
         ? (() => {
             const answer = (sentInfo.get(step.seatId) ?? []).find(i => i.infoType === 'character');
@@ -314,7 +317,7 @@ export async function setPoisonOverride(db: Db, gameId: string, seatId: string, 
 }
 
 /** Lets a player choose again (a mis-tap, a phone that died). */
-export async function reopenPrompt(db: Db, gameId: string, seatId: string, kind: 'dusk' | 'triggered'): Promise<Rings> {
+export async function reopenPrompt(db: Db, gameId: string, seatId: string, kind: 'dusk' | 'triggered' | 'repeat'): Promise<Rings> {
   return db.transaction(async tx => {
     const game = await lockNightGame(tx, gameId);
     const phase = requireNight(game);
@@ -340,14 +343,16 @@ export async function reopenPrompt(db: Db, gameId: string, seatId: string, kind:
         [gameId, phase, seat.playerId]);
     }
     if (p.record_as === 'night_action') {
+      const phaseColumn = kind === 'repeat' ? 'repeat_phase' : 'phase';
       const { rows: [a] } = await tx.query<{ id: string; outcome: string | null }>(
-        'select id, outcome from night_actions where game_id = $1 and phase = $2 and player_id = $3', [gameId, phase, seat.playerId]);
+        `select id, outcome from night_actions where game_id = $1 and ${phaseColumn} = $2 and player_id = $3`,
+        [gameId, phase, seat.playerId]);
       if (a?.outcome) {
         // The Imp chooses again: the confirmed kill goes with the old choice.
         await requireKillUnlocked(tx, gameId, phase);
         await undoStep(tx, gameId, phase, a.id);
       }
-      await tx.query('delete from night_actions where game_id = $1 and phase = $2 and player_id = $3 and character_id_used = $4',
+      await tx.query(`delete from night_actions where game_id = $1 and ${phaseColumn} = $2 and player_id = $3 and character_id_used = $4`,
         [gameId, phase, seat.playerId, p.acting_character_id]);
     } else {
       await tx.query('delete from suspicion_picks where game_id = $1 and phase = $2 and player_id = $3', [gameId, phase, seat.playerId]);

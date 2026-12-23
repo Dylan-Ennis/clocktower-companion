@@ -14,6 +14,7 @@ import { unreadChannels } from '@/lib/client/chatUnread';
 import { SheetHeader } from '@/components/phone/TableSheet';
 import { ExileSheet, mayNominate, NominationsSheet, VoteSheet } from '@/components/phone/OnlineDay';
 import { TravellerHelp } from '@/components/phone/TravellerHelp';
+import { TravellerChoice } from '@/components/phone/TravellerChoice';
 import { hasNewTraveller, markTravellersSeen } from '@/lib/client/travellersSeen';
 import { SharedScreen } from '@/components/phone/SharedScreen';
 import { TableSheet } from '@/components/phone/TableSheet';
@@ -53,7 +54,7 @@ export function PlayerPhone() {
   const [busy, setBusy] = useState(false);
   const [returningFromCard, setReturningFromCard] = useState(false);
   // The table or the notes, opened from the waiting screen. Anything private arriving closes it.
-  const [sheet, setSheet] = useState<'table' | 'notes' | 'characters' | 'nominations' | 'chat' | 'storyteller' | null>(null);
+  const [sheet, setSheet] = useState<'table' | 'notes' | 'characters' | 'nominations' | 'chat' | 'storyteller' | 'traveller-ability' | null>(null);
   // Bumped on every answer (each poll or doorbell), so an open chat fetches straight away.
   const [pulse, setPulse] = useState(0);
   // The gap to the server's clock, measured as each answer arrives (for the day timer).
@@ -228,7 +229,7 @@ export function PlayerPhone() {
   }
 
   // Online games: nominate and vote from the phone.
-  async function dayAction(path: 'nominate' | 'vote' | 'exile', body: Record<string, unknown>) {
+  async function dayAction(path: 'nominate' | 'vote' | 'exile' | 'traveller-ability', body: Record<string, unknown>) {
     setBusy(true);
     setError('');
     setRefusal('');
@@ -348,6 +349,15 @@ export function PlayerPhone() {
         </>
       );
     }
+    if (waiting && view.travellerAction && sheet === 'traveller-ability') {
+      return (
+        <>
+          <TravellerChoice key={view.phase + ':' + view.travellerAction.kind} choice={view.travellerAction} phase={view.phase} busy={busy}
+            back={() => setSheet(null)} send={action => dayAction('traveller-ability', action)} />
+          <ErrorText>{refusal || error}</ErrorText>
+        </>
+      );
+    }
     if (storyteller && sheet === 'storyteller') {
       return (
         <div className="flex flex-1 flex-col items-center gap-4 pb-[3dvh]">
@@ -405,6 +415,7 @@ export function PlayerPhone() {
           onCharacters={waiting ? () => setSheet('characters') : undefined}
           onNominations={waiting && online && view.phase?.startsWith('D') ? () => setSheet('nominations') : undefined}
           onTravellers={waiting && travellers.length > 0 ? openHelp : undefined}
+          onTravellerAction={waiting && view.travellerAction ? () => setSheet('traveller-ability') : undefined}
           travellersAlert={hasNewTraveller(gameId, travellers)}
           onChat={waiting && online ? () => setSheet('chat') : undefined}
           chatAlert={newPrivate}
@@ -412,7 +423,7 @@ export function PlayerPhone() {
           storytellerAlert={storytellerAlert}
           busy={busy || returningFromCard}
         />
-        <ErrorText>{error}</ErrorText>
+        <ErrorText>{refusal || error}</ErrorText>
       </>
     );
   })();

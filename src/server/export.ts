@@ -43,6 +43,7 @@ const TABLES: { table: string; where: string }[] = [
   { table: 'votes', where: 'nomination_id in (select id from nominations where game_id = any($2))' },
   { table: 'exiles', where: 'game_id = any($2)' },
   { table: 'exile_supports', where: 'exile_id in (select id from exiles where game_id = any($2))' },
+  { table: 'traveller_ability_actions', where: 'game_id = any($2)' },
   { table: 'day_abilities', where: 'game_id = any($2)' },
   { table: 'suspicion_picks', where: 'game_id = any($2)' },
   { table: 'events', where: 'game_id = any($2)' },
@@ -72,7 +73,16 @@ export async function exportGroup(db: Db, groupId: string): Promise<Record<strin
     const usesGroup = where.includes('$1');
     const usesGames = where.includes('$2');
     // Table and column names come from the fixed list above and the database catalogue, never from input.
-    const sql = `select ${columns.map(c => `"${c}"`).join(', ')} from ${table} where ${usesGroup ? where : where.replaceAll('$2', '$1')}`;
+    const select = columns.map(c => `"${c}"`);
+    if (table === 'night_actions') {
+      // Both ordinary and repeat actions export the night in the same column.
+      const phase = columns.indexOf('phase');
+      const repeatPhase = columns.indexOf('repeat_phase');
+      select[phase] = 'coalesce(phase, repeat_phase) as phase';
+      columns[repeatPhase] = 'ability_repeat';
+      select[repeatPhase] = 'repeat_phase is not null as ability_repeat';
+    }
+    const sql = `select ${select.join(', ')} from ${table} where ${usesGroup ? where : where.replaceAll('$2', '$1')}`;
     const params = usesGroup && usesGames ? [groupId, gameIds] : usesGroup ? [groupId] : usesGames ? [gameIds] : [];
     const { rows } = await db.query<Record<string, unknown>>(sql, params);
     files[`${table}.csv`] = toCsv(columns, rows);

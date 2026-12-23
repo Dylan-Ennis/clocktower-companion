@@ -1,11 +1,12 @@
 import type { Db } from '@/server/db';
 import { normalizeCode } from '@/server/codes';
 import { AppError } from '@/server/errors';
-import { nominationsOn } from '@/server/day';
+import { daySeats, executionDoneOn, nominationsOn } from '@/server/day';
 import { appearsDeadSql } from '@/server/effects';
 import { exilesOn } from '@/server/exileRows';
 import { voteNow } from '@/server/phoneVote';
 import { isUuid } from '@/server/sql';
+import { activeTraveller } from '@/server/travellerAbilityState';
 
 /**
  * The table: what everyone in the room may know, right now. It is shown on a shared screen and on
@@ -35,10 +36,10 @@ export type TableView = {
 };
 
 export type OnlineTable = {
-  nominations: { nominatorSeatNumber: number; nomineeSeatNumber: number; voteCount: number | null; onTheBlock: boolean }[];
+  nominations: { nominatorSeatNumber: number | null; nomineeSeatNumber: number; voteCount: number | null; onTheBlock: boolean; additionalExecution?: boolean }[];
   vote: {
     nomineeSeatNumber: number;
-    nominatorSeatNumber: number;
+    nominatorSeatNumber: number | null;
     /** Everyone who votes, in turn: clockwise from the seat after the nominee, nominee last. */
     order: number[];
     /** Whose turn it is; null once every turn is over (the vote closes on the next look). */
@@ -46,6 +47,8 @@ export type OnlineTable = {
     turnEndsAt: string | null;
     settled: { seatNumber: number; yes: boolean }[];
   } | null;
+  bishop?: boolean;
+  butcherSeatNumber?: number;
   /** The exile the phones are answering. Support is public, like a raised hand. */
   exile: {
     travellerSeatNumber: number;
@@ -124,8 +127,8 @@ export async function tableView(db: Db, gameId: string, opts: { now?: Date } = {
 
 async function onlineTable(db: Db, gameId: string, dayPhase: string | null, now: Date): Promise<OnlineTable> {
   if (!dayPhase) return { nominations: [], vote: null, exile: null, exiledTodaySeatNumbers: [] };
-  const { rows: seats } = await db.query<{ player_id: string; id: string; seat_number: number }>(
-    'select player_id, id, seat_number from seats where game_id = $1', [gameId]);
+  const { rows: seats } = await db.query<{ player_id: string; id: string; seat_number: number; traveller_type: string | null }>(
+    'select player_id, id, seat_number, traveller_type from seats where game_id = $1', [gameId]);
   const numberOfPlayer = new Map(seats.map(s => [s.player_id, s.seat_number]));
   const numberOfSeat = new Map(seats.map(s => [s.id, s.seat_number]));
   const noms = await nominationsOn(db, gameId, dayPhase);
@@ -134,18 +137,24 @@ async function onlineTable(db: Db, gameId: string, dayPhase: string | null, now:
   const exiles = await exilesOn(db, gameId, dayPhase);
   const exile = exiles.find(e => e.outcome === null);
   const number = (seatId: string) => numberOfSeat.get(seatId)!;
+  const travellers = seats.some(s => s.traveller_type === 'bishop' || s.traveller_type === 'butcher')
+    ? await daySeats(db, gameId, Number(dayPhase.slice(1))) : [];
+  const bishop = !!activeTraveller(travellers, 'bishop');
+  const butcher = activeTraveller(travellers, 'butcher');
+  const canNominateAgain = butcher && !noms.some(n => n.additional_execution) && await executionDoneOn(db, gameId, dayPhase);
   return {
     nominations: noms.map(n => ({
-      nominatorSeatNumber: numberOfPlayer.get(n.nominator_id)!,
+      nominatorSeatNumber: n.nominator_id ? numberOfPlayer.get(n.nominator_id) ?? null : null,
       nomineeSeatNumber: numberOfPlayer.get(n.nominee_id)!,
       // A count only once it is final: after the phones voted, or when the Storyteller entered one.
-      voteCount: n.voting_closed_at || (!n.voting_started_at && n.vote_count > 0) ? n.vote_count : null,
+      voteCount: n.tallied_at || n.voting_closed_at || (!n.voting_started_at && n.vote_count !== 0) ? n.vote_count : null,
       onTheBlock: n.on_the_block,
+      ...(n.additional_execution ? { additionalExecution: true } : {}),
     })),
     vote: open && openNom
       ? {
           nomineeSeatNumber: numberOfPlayer.get(openNom.nominee_id)!,
-          nominatorSeatNumber: numberOfPlayer.get(openNom.nominator_id)!,
+          nominatorSeatNumber: openNom.nominator_id ? numberOfPlayer.get(openNom.nominator_id) ?? null : null,
           order: (openNom.voting_order ?? []).map(id => numberOfSeat.get(id)!),
           currentSeatNumber: open.clock.currentSeatId ? numberOfSeat.get(open.clock.currentSeatId)! : null,
           turnEndsAt: open.clock.turnEndsAt === null ? null : new Date(open.clock.turnEndsAt).toISOString(),
@@ -161,6 +170,8 @@ async function onlineTable(db: Db, gameId: string, dayPhase: string | null, now:
         }
       : null,
     exiledTodaySeatNumbers: exiles.filter(e => e.outcome !== 'cancelled').map(e => number(e.travellerSeatId)),
+    ...(bishop ? { bishop: true } : {}),
+    ...(canNominateAgain ? { butcherSeatNumber: butcher.seatNumber } : {}),
   };
 }
 

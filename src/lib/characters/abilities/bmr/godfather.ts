@@ -24,7 +24,7 @@ export const godfather: CharacterModule = {
   info: {
     firstNightOnly: true,
     /** First night: the real Outsiders in play, in seat order (the Drunk shows as the Drunk). Empty when there are none. */
-    suggest: ctx => (ctx.night === 1 ? { type: 'characters', characterIds: outsidersInPlay(ctx) } : null),
+    suggest: ctx => (ctx.night === 1 || ctx.startsKnowingAgain ? { type: 'characters', characterIds: outsidersInPlay(ctx) } : null),
     check: (draft, ctx) => checkDraft(draft, ctx, {
       characters: ids => {
         const real = outsidersInPlay(ctx);
@@ -32,7 +32,7 @@ export const godfather: CharacterModule = {
         return infoResult(ids.length === real.length && ids.every(id => real.includes(id)), ctx.seats.filter(registers));
       },
     }),
-    valid: (draft, ctx) => ctx.night === 1 && validCharacterList(draft, ctx),
+    valid: (draft, ctx) => (ctx.night === 1 || !!ctx.startsKnowingAgain) && validCharacterList(draft, ctx),
     render: (draft, ctx) => renderDraft(draft, ctx, {
       characters: ids => (ids.length ? `The Outsiders in play: ${listNames(ids.map(charName))}.` : 'There are no Outsiders in play.'),
     }),

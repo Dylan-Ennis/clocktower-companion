@@ -89,9 +89,9 @@ export function excludedPromptSeats(
  */
 export function duskPromptFor(seat: NightSeat, night: number, becameDemonTodaySeatId: string | null, history?: PromptHistory): PlayerPrompt {
   if (!Number.isInteger(night) || night < 1) throw new RangeError(`Night numbers start at 1 (got ${night})`);
-  if (!seat.aliveAtDusk) return DECOY_PROMPT;
+  if (!seat.aliveAtDusk && !seat.regainedAbility) return DECOY_PROMPT;
   const acting = actingCharacterFor(seat);
-  if (acting.promptOnce && history?.used) return DECOY_PROMPT;
+  if (acting.promptOnce && history?.used && !seat.regainedAbility && !seat.repeatAbility) return DECOY_PROMPT;
   const at = history?.seats.findIndex(s => s.seatId === seat.seatId) ?? 0;
   const me = asSeat(seat, at);
   if (!choosesByPrompt(acting) || !wakesTonight(acting, me, night, { executedToday: false, ...history, becameDemonTodaySeatId }, history?.seats)) return DECOY_PROMPT;
@@ -99,7 +99,8 @@ export function duskPromptFor(seat: NightSeat, night: number, becameDemonTodaySe
   const base = basePrompt(acting);
   const ask = moduleFor(acting.id).prompt;
   const prompt = ask ? ask(base, {
-    night, seat: me, lastNight: history?.lastNight ?? null, lastActed: history?.lastActed ?? null, used: history?.used ?? false,
+    night, seat: me, lastNight: history?.lastNight ?? null, lastActed: history?.lastActed ?? null,
+    used: (history?.used ?? false) && !seat.repeatAbility && !seat.regainedAbility,
   }) : base;
   if (!prompt) return DECOY_PROMPT;
   const rules = { ...prompt, notSeatIds: excludedPromptSeats(acting, prompt.notSeatIds, history?.seats ?? []) };

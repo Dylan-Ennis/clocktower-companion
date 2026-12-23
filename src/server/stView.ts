@@ -1,14 +1,16 @@
 import type { Db } from '@/server/db';
 import { charactersForScript, getScript, type Character } from '@/lib/characters';
 import { moduleFor } from '@/lib/characters/abilities/registry';
+import { effectCounts, liveEffects } from '@/lib/characters/abilities/health';
 import type { SetupDraft } from '@/lib/rules/validateSetup';
 import { AppError } from '@/server/errors';
-import { appearsDeadSql } from '@/server/effects';
+import { appearsDeadSql, loadActiveEffects } from '@/server/effects';
 import { dayView, UNDOABLE_DEATH_SQL, type DayView } from '@/server/day';
 import { winSuggestion, type WinReason, type WinSuggestion } from '@/server/endGame';
 import { nightView, type NightView } from '@/server/nightSt';
 import { isUuid } from '@/server/sql';
 import { storytellerRulingsView, type RulingsView } from '@/server/storytellerRulings';
+import { travellerGrants } from '@/server/travellerAbilityState';
 
 export interface StSeat {
   id: string;
@@ -16,6 +18,11 @@ export interface StSeat {
   seatNumber: number;
   displayName: string;
   travellerRole?: string;
+  travellerType?: string;
+  abilityCharacterId?: string;
+  regainedAbility?: boolean;
+  repeatAbility?: boolean;
+  baristaTruth?: boolean;
   released: boolean;
   currentCharacterId: string | null;
   drunkShownCharacterId: string | null;
@@ -30,6 +37,8 @@ export interface StSeat {
   /** Their own ability can kill them at any moment (the Tinker): the Storyteller has a button for it. */
   diesAnytime: boolean;
 }
+
+export type StCharacter = Pick<Character, 'id' | 'name' | 'team' | 'defaultAlignment' | 'abilityText'>;
 
 export interface StView {
   game: {
@@ -49,8 +58,9 @@ export interface StView {
   end: { suggestion: WinSuggestion | null; mayorHint: boolean; result: { team: 'good' | 'evil'; reason: WinReason; notes: string | null } | null };
   setup: { bluffs: (string | null)[]; redHerringSeatId: string | null; drunkShownCharacterId: string | null; baronInPlay: boolean } | null;
   setupDraft?: SetupDraft;
-  characters: Pick<Character, 'id' | 'name' | 'team' | 'defaultAlignment' | 'abilityText'>[];
+  characters: StCharacter[];
   storytellerRulings?: RulingsView;
+  travellerUses?: { seatId: string; ability: string; phase: string; targetSeatId: string | null; detail: { accepts?: boolean; resolved?: boolean } }[];
 }
 
 /** The grimoire: the only view that carries characters. Callers must check requireStoryteller first. */
@@ -72,11 +82,11 @@ export async function stView(db: Db, gameId: string): Promise<StView> {
     id: string; player_id: string; seat_number: number; display_name: string; released_at: string | null;
     current_character_id: string | null; drunk_shown_character_id: string | null; current_alignment: 'good' | 'evil' | null;
     is_alive: boolean; looks_dead: boolean; ghost_vote_used: boolean; revealed_role: boolean; undoable_death_id: string | null;
-    traveller_role: string | null; departed: boolean;
+    traveller_role: string | null; traveller_type: string | null; departed: boolean;
   }>(
     `select s.id, s.player_id, s.seat_number, p.display_name, s.released_at, s.current_character_id,
             s.drunk_shown_character_id, s.current_alignment, s.is_alive, ${appearsDeadSql('s')} as looks_dead, s.ghost_vote_used,
-            s.traveller_role, s.traveller_departed_at is not null as departed,
+            s.traveller_role, s.traveller_type, s.traveller_departed_at is not null as departed,
             exists (select 1 from info_given i where i.game_id = s.game_id and i.player_id = s.player_id
                     and i.info_type = 'role' and i.viewed_at is not null) as revealed_role,
             (select d.id from deaths d where d.game_id = s.game_id and d.player_id = s.player_id and d.phase = $2
@@ -95,6 +105,17 @@ export async function stView(db: Db, gameId: string): Promise<StView> {
   const storytellerRulings = g.status === 'in_progress' && g.current_phase && getScript(g.script_id).storytellerRulings
     ? await storytellerRulingsView(db, g.id, g.current_phase)
     : null;
+  const hasTravellers = g.status === 'in_progress' && g.current_phase && seatRows.some(seat => seat.traveller_type && !seat.departed);
+  const grants = hasTravellers ? await travellerGrants(db, gameId, g.current_phase!) : new Map();
+  const effects = hasTravellers && seatRows.some(seat => !seat.departed && seat.traveller_type === 'barista')
+    ? liveEffects(await loadActiveEffects(db, gameId, g.current_phase!), seatRows.map(seat => ({
+      seatId: seat.id, characterId: seat.current_character_id ?? '', alive: seat.is_alive && !seat.departed, ...grants.get(seat.id),
+    }))) : [];
+  const truthful = new Set(effects.filter(e => e.effect === 'sober' && e.sourceSeatId !== e.seatId && effectCounts(e, effects)).map(e => e.seatId));
+  const uses = hasTravellers ? (await db.query<NonNullable<StView['travellerUses']>[number]>(
+    `select seat_id as "seatId", ability, phase, target_seat_id as "targetSeatId", detail
+     from traveller_ability_actions where game_id = $1 and (phase = $2 or ability in ('apprentice', 'bonecollector', 'judge'))
+     order by created_at`, [gameId, g.current_phase])).rows : undefined;
 
   return {
     game: {
@@ -118,9 +139,13 @@ export async function stView(db: Db, gameId: string): Promise<StView> {
       alignment: r.current_alignment, isAlive: r.is_alive, looksDead: r.looks_dead, ghostVoteUsed: r.ghost_vote_used, revealedRole: r.revealed_role,
       undoableDeathId: r.undoable_death_id, diesAnytime: r.current_character_id !== null && !!moduleFor(r.current_character_id).diesAnytime,
       ...(r.traveller_role ? { travellerRole: r.traveller_role } : {}),
+      ...(r.traveller_type ? { travellerType: r.traveller_type } : {}),
+      ...(truthful.has(r.id) ? { baristaTruth: true } : {}),
+      ...grants.get(r.id),
     })),
     ...(departedSeats.length ? { departedSeats } : {}),
     ...(storytellerRulings ? { storytellerRulings } : {}),
+    ...(uses ? { travellerUses: uses } : {}),
     ...(g.setup_draft ? { setupDraft: g.setup_draft } : {}),
     setup: s
       ? {

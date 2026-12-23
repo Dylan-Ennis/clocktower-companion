@@ -4,6 +4,8 @@ import { AppError } from '@/server/errors';
 import type { SeatRow } from '@/server/games';
 import { lockNightGame, type Rings } from '@/server/night';
 import { isUuid } from '@/server/sql';
+import { daySeats } from '@/server/day';
+import { activeTraveller } from '@/server/travellerAbilityState';
 
 /**
  * Online games: the town square (everyone) and private chats (2 or 3 players). Messages are plain
@@ -36,6 +38,21 @@ async function requirePresentTraveller(tx: Db, seat: SeatRow): Promise<void> {
   if (!present) throw new AppError('FORBIDDEN', 'This Traveller has left the game');
 }
 
+async function requireMatronNeighbors(tx: Db, gameId: string, phase: string | null, players: string[]): Promise<void> {
+  if (!phase?.startsWith('D')) return;
+  const { rows } = await tx.query(
+    "select 1 from seats where game_id = $1 and traveller_type = 'matron' and is_alive and traveller_departed_at is null", [gameId]);
+  if (!rows.length) return;
+  const seats = await daySeats(tx, gameId, Number(phase.slice(1)));
+  if (!activeTraveller(seats, 'matron')) return;
+  const circle = seats.filter(s => !s.departedAt).map(s => s.playerId);
+  const first = circle.indexOf(players[0]);
+  const next = circle.indexOf(players[1]);
+  if (players.length !== 2 || first < 0 || next < 0 || ![1, circle.length - 1].includes(Math.abs(first - next))) {
+    throw new AppError('INVALID_STATE', 'The Matron allows private chats only between neighbors');
+  }
+}
+
 /** Posts a message to the town square (conversationId null) or a private chat. */
 export async function postMessage(
   db: Db, gameId: string, sender: Viewer, input: { conversationId: string | null; body: string }, clock: Clock = {},
@@ -62,6 +79,7 @@ export async function postMessage(
       if (sender === 'st' || !members.some(m => m.playerId === sender.seat.playerId)) {
         throw new AppError('FORBIDDEN', 'Only its members can write in a private chat');
       }
+      await requireMatronNeighbors(tx, gameId, game.current_phase, members.map(m => m.playerId));
       // The first private word of the day is seen by the whole town, but not what was said.
       const { rows: today } = await tx.query(
         'select 1 from chat_messages where conversation_id = $1 and phase = $2 limit 1', [input.conversationId, game.current_phase]);
@@ -110,6 +128,7 @@ export async function openConversation(db: Db, gameId: string, seat: SeatRow, ot
       'select player_id from seats where game_id = $1 and id = any($2::uuid[]) and traveller_departed_at is null', [gameId, others]);
     if (found.length !== others.length) throw new AppError('BAD_REQUEST', 'That player is not in this game');
     const players = [seat.playerId, ...found.map(f => f.player_id)].sort();
+    await requireMatronNeighbors(tx, gameId, game.current_phase, players);
     // The same people keep one chat.
     const { rows: [same] } = await tx.query<{ id: string }>(
       `select c.id from conversations c join conversation_members m on m.conversation_id = c.id

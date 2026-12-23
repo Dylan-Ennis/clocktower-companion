@@ -100,7 +100,7 @@ function InfoForm({ row, start, view, act, post }: { row: NightRowCharacter; sta
   const [queue] = useState(() => createSaveQueue(body => act(async () => {
     try {
       setRefused(null);
-      await post('info', { seatId: row.seatId, ...JSON.parse(body) });
+      await post('info', { seatId: row.seatId, repeat: row.repeat, ...JSON.parse(body) });
     } catch (err) {
       setRefused(body);
       throw err;

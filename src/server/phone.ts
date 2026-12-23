@@ -3,6 +3,7 @@ import { getCharacter, getScript, TRAVELLER_ID, type Team } from '@/lib/characte
 import type { SeatRow } from '@/server/games';
 import { hasOpenPrompt } from '@/server/nightPhone';
 import { PUBLIC_LIFE_SQL, publiclyAlive, tableView, type PublicLifeRow, type TableView } from '@/server/table';
+import { travellerPhoneAction, type TravellerPhoneAction } from '@/server/travellerAbilityView';
 
 /**
  * Everything a player's phone may know, right now. It never carries role or info content:
@@ -18,6 +19,7 @@ export type Life = { dead: boolean; ghostVoteUsed: boolean };
 type InGame = {
   displayName: string; life: Life; phase: string | null; table: TableView; seatNumber: number;
   storyteller?: { latestMessageId: string | null };
+  travellerAction?: TravellerPhoneAction;
 };
 
 export type PhoneView =
@@ -58,6 +60,8 @@ export async function phoneView(db: Db, seat: SeatRow): Promise<PhoneView> {
     [seat.gameId, seat.playerId],
   );
   const inGame: InGame = { displayName: seat.displayName, life, phase, table: await tableView(db, seat.gameId), seatNumber: seat.seatNumber };
+  const travellerAction = await travellerPhoneAction(db, seat, inGame.table, life.dead, life.ghostVoteUsed);
+  if (travellerAction) inGame.travellerAction = travellerAction;
   if (getScript(game.script_id).storytellerRulings) {
     const { rows: [message] } = await db.query<{ id: string }>(
       `select id::text from events where game_id = $1 and type = 'storyteller_message' and actor = 'st'

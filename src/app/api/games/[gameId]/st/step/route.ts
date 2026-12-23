@@ -37,7 +37,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ gameId: string
     await requireStoryteller(db, req, gameId);
     const input = await readJson(req, v => {
       const o = obj(v);
-      return { seatId: str(o, 'seatId', 64), result: stepResult(o.result) };
+      return { seatId: str(o, 'seatId', 64), result: stepResult(o.result), repeat: bool(o, 'repeat') };
     });
     const r = await confirmStep(db, gameId, input);
     await ring(r.ring);

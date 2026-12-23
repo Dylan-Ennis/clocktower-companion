@@ -9,6 +9,7 @@ export function daySeatsOf(view: StView): DaySeat[] {
   const effects = impaired.map(storytellerPoison);
   return view.seats.flatMap(s => s.currentCharacterId ? [{
     seatId: s.id, seatNumber: s.seatNumber, characterId: s.currentCharacterId, alive: s.isAlive,
+    abilityCharacterId: s.abilityCharacterId, regainedAbility: s.regainedAbility,
     impaired: impaired.includes(s.id), effects,
   }] : []);
 }

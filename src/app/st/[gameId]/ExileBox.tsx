@@ -30,6 +30,10 @@ export function ExileBox({ view, day, nameOf, onExile }: {
   const players = view.seats.length;
   const needed = open?.needed ?? exileNeeded(players);
   const passes = (open?.supportCount ?? count) >= needed;
+  const subject = open?.travellerSeatId ?? traveller;
+  const protectedToday = !day.impairedSeatIds.includes(subject) && !!view.travellerUses?.some(use =>
+    use.seatId === subject && use.ability === 'deviant' && use.phase === day.phase);
+  const passingLabel = passes && (survives || protectedToday) ? 'survives exile' : 'exiled';
   const send = async (body: Record<string, unknown>) => {
     setBusy(true);
     const saved = await onExile(body);
@@ -41,12 +45,12 @@ export function ExileBox({ view, day, nameOf, onExile }: {
     setCount(0);
     setSurvives(false);
   };
-  const livesOn = passes && (
+  const livesOn = passes && (protectedToday ? <p className="text-sm text-mist">The Deviant is protected today.</p> : (
     <label className="flex min-h-12 items-center gap-2 text-sm">
       <input type="checkbox" className="h-5 w-5 accent-gold" checked={survives} onChange={e => setSurvives(e.target.checked)} />
       An ability keeps them alive
     </label>
-  );
+  ));
 
   return (
     <section aria-label="Exile" className="mt-4 rounded-lg border border-violet-300/30 p-3">
@@ -60,7 +64,7 @@ export function ExileBox({ view, day, nameOf, onExile }: {
           {open.supportSeatIds.length > 0 && <p className="text-sm text-mist">{open.supportSeatIds.map(nameOf).join(', ')}</p>}
           {livesOn}
           <Button className="mt-1" block={false} disabled={busy} onClick={() => send({ action: 'close', passes, survives: passes && survives })}>
-            Close: {passes ? 'exiled' : 'not exiled'}
+            Close: {passes ? passingLabel : 'not exiled'}
           </Button>
         </div>
       ) : choices.length > 0 && (
@@ -87,7 +91,7 @@ export function ExileBox({ view, day, nameOf, onExile }: {
               {livesOn}
               <Button block={false} disabled={busy} onClick={() => send({
                 action: 'record', travellerSeatId: traveller, calledBySeatId: caller || null, supportCount: count, survives: passes && survives,
-              })}>{exileSaveLabel(count, needed)}</Button>
+              })}>{passes && passingLabel !== 'exiled' ? `Save: ${passingLabel}` : exileSaveLabel(count, needed)}</Button>
             </>
           )}
         </div>

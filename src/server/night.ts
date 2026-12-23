@@ -6,14 +6,15 @@ import { getCharacter, getScript } from '@/lib/characters';
 import { moduleFor } from '@/lib/characters/abilities/registry';
 import { actingCharacterFor, type NightSeat } from '@/lib/rules/nightChecklist';
 import { duskPromptFor } from '@/lib/rules/prompts';
-import { extraDayOn } from '@/server/day';
+import { bishopNeedsNominee, daySeats, extraDayOn, nominationsOn } from '@/server/day';
 import { appearsDeadSql, writeEffect } from '@/server/effects';
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
 import { exileIsOpen } from '@/server/exileRows';
+import { grantsAbility, travellerGrants } from '@/server/travellerAbilityState';
 import { autoSendInfoAtDawn, dropInfoForTheDeadAtDawn, recheckInfoAtDawn, tellChoicesAtDawn } from '@/server/nightInfo';
 import { duskWasSent, loadNight, loadSnapshot, loadWakeFacts, lockNightGame, nightNumber, requireNight, type NightGame, type Rings } from '@/server/nightLoad';
-import { HIDDEN_PROMPT, loadPromptHistory, writePrompt } from '@/server/nightPhone';
+import { HIDDEN_PROMPT, loadPromptHistory, writePrompt, writeRepeatPrompt } from '@/server/nightPhone';
 import { genericStep, hasOutOfDateStep } from '@/server/steps';
 
 // The rest of the server reads these from here.
@@ -51,6 +52,10 @@ export async function openNight(db: Db, gameId: string): Promise<Rings> {
         throw new AppError('INVALID_STATE', 'The game ends today: end it on the end-game panel');
       }
       if (await exileIsOpen(tx, gameId)) throw new AppError('INVALID_STATE', 'Close the exile first');
+      if (bishopNeedsNominee(await daySeats(tx, gameId, nightNumber(game.current_phase)),
+        await nominationsOn(tx, gameId, game.current_phase))) {
+        throw new AppError('INVALID_STATE', 'The Bishop needs a nomination from the Storyteller for a player on the opposite side');
+      }
       phase = `N${nightNumber(game.current_phase) + 1}`;
       await startPhase(tx, gameId, game.current_phase, phase);
       // The day is over, and so is its timer.
@@ -63,15 +68,16 @@ export async function openNight(db: Db, gameId: string): Promise<Rings> {
     const wakeFacts = await loadWakeFacts(tx, gameId, night);
 
     const { rows } = await tx.query<{
-      id: string; current_character_id: string; drunk_shown_character_id: string | null; is_alive: boolean; looks_dead: boolean;
+      id: string; current_character_id: string; drunk_shown_character_id: string | null; is_alive: boolean; looks_dead: boolean; traveller_type: string | null;
     }>(
-      `select s.id, s.current_character_id, s.drunk_shown_character_id, s.is_alive, ${appearsDeadSql('s', 'at_dusk')} as looks_dead
+      `select s.id, s.current_character_id, s.drunk_shown_character_id, s.is_alive, s.traveller_type, ${appearsDeadSql('s', 'at_dusk')} as looks_dead
        from seats s where s.game_id = $1 and s.traveller_departed_at is null order by s.seat_number`,
       [gameId],
     );
+    const grants = rows.some(s => grantsAbility(s.traveller_type)) ? await travellerGrants(tx, gameId, phase) : undefined;
     const seats = rows.map((s): NightSeat => ({
       seatId: s.id, characterId: s.current_character_id, drunkShownCharacterId: s.drunk_shown_character_id, aliveAtDusk: s.is_alive,
-      looksDead: s.looks_dead,
+      looksDead: s.looks_dead, ...grants?.get(s.id),
     }));
     const historyOf = await loadPromptHistory(tx, gameId, phase);
     const asked = seats.map(seat => ({ seat, prompt: duskPromptFor(seat, night, wakeFacts.becameDemonTodaySeatId, { seats, ...historyOf(seat), ...wakeFacts }) }));
@@ -84,6 +90,7 @@ export async function openNight(db: Db, gameId: string): Promise<Rings> {
         gameId, phase, seatId: seat.seatId, kind: 'dusk', characterId: seat.characterId, actingCharacterId: actingCharacterFor(seat).id,
         aliveAtDusk: seat.aliveAtDusk, prompt, waitsForSeatId: waits ? demonWaitsFor : null,
       });
+      await writeRepeatPrompt(tx, gameId, phase, seat, prompt, historyOf(seat).used);
     }
     await logEvent(tx, { gameId, phase, actor: 'st', type: 'night_opened' });
     return { ring: await everyone(tx, game) };

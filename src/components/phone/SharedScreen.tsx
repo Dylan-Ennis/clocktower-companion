@@ -10,7 +10,7 @@ import { CHIP } from './TableSheet';
  */
 export function SharedScreen({
   name, onReveal, busy, life, phase, timer, onTable, onNotes, onCharacters, onNominations, onChat, chatAlert = false,
-  onTravellers, travellersAlert = false,
+  onTravellers, travellersAlert = false, onTravellerAction,
   onStoryteller, storytellerAlert = false,
 }: {
   name: string;
@@ -29,6 +29,7 @@ export function SharedScreen({
   onCharacters?: () => void;
   /** What the Travellers at the table do; lit up when one is new to this phone. */
   onTravellers?: () => void;
+  onTravellerAction?: () => void;
   travellersAlert?: boolean;
   /** Online games, by day: every phone gets it, so it gives nothing away. */
   onNominations?: () => void;
@@ -85,6 +86,7 @@ export function SharedScreen({
               </button>
             )}
             {onNominations && <button type="button" className={CHIP} onClick={onNominations}>Nominations</button>}
+            {onTravellerAction && <button type="button" className={CHIP} onClick={onTravellerAction}>Traveller action</button>}
           </div>
         ) : (
           <div className="min-h-16" aria-hidden />

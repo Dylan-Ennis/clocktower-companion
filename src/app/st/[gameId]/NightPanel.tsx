@@ -103,7 +103,7 @@ export function NightPanel({ view, act }: { view: StView; act: Act }) {
                 )}
               </li>
             ) : (
-              <CharacterRow key={`${row.seatId}-${row.actingAs}`} row={row} nameOf={nameOf} charName={charName}
+              <CharacterRow key={`${row.seatId}-${row.actingAs}-${!!row.repeat}`} row={row} nameOf={nameOf} charName={charName}
                 teamOf={id => view.characters.find(c => c.id === id)?.team ?? ''} post={post} act={act} view={view} />
             ),
           )}
@@ -141,6 +141,7 @@ function CharacterRow({ row, nameOf, charName, teamOf, post, act, view }: {
           </span>
           {row.isDrunk && shown && <span className="text-sm text-mist"> (thinks {charName(shown)})</span>}
           <span className="text-mist"> · {nameOf(row.seatId)}</span>
+          {row.repeat && <span className="text-sm text-gold"> · Second use</span>}
         </p>
         <PoisonControl row={row} onSet={poisoned => act(() => post('poison', { seatId: row.seatId, poisoned }))} />
       </div>
@@ -159,7 +160,9 @@ function CharacterRow({ row, nameOf, charName, teamOf, post, act, view }: {
               <button className="min-h-12 text-sm text-mist underline-offset-4 hover:text-parchment hover:underline"
                 onClick={async () => {
                   const undo = row.kill?.confirmed ? ' This also undoes the confirmed kill.' : row.step?.confirmed ? ' This also undoes the confirmed result.' : '';
-                  if (await confirm(`Let ${nameOf(row.seatId)} choose again?${undo}`)) act(() => post('reopen', { seatId: row.seatId, kind: 'dusk' }));
+                  if (await confirm(`Let ${nameOf(row.seatId)} choose again?${undo}`)) {
+                    act(() => post('reopen', { seatId: row.seatId, kind: row.repeat ? 'repeat' : 'dusk' }));
+                  }
                 }}>
                 Reopen
               </button>

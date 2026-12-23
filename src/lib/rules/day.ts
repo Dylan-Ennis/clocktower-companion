@@ -13,6 +13,8 @@ export interface DaySeat {
   seatNumber: number;
   /** The real character. */
   characterId: string;
+  abilityCharacterId?: string;
+  regainedAbility?: boolean;
   alive: boolean;
   /** Poisoned or drunk today (poison lasts from last night through the day). Health is read from `effects`. */
   impaired: boolean;
@@ -67,6 +69,7 @@ const team = (s: DaySeat) => getCharacter(s.characterId).team;
 /** A day seat as the character modules read it ("alive at dusk" is alive now). */
 const asSeat = (s: DaySeat): SeatState => ({
   seatId: s.seatId, seatNumber: s.seatNumber, characterId: s.characterId, shownCharacterId: null,
+  abilityCharacterId: s.abilityCharacterId, regainedAbility: s.regainedAbility,
   alignment: getCharacter(s.characterId).defaultAlignment, aliveAtDusk: s.alive, alive: s.alive,
 });
 /** Not poisoned or drunk today, and not a character whose ability never works (the Drunk). */
@@ -104,13 +107,15 @@ export function slayerShooter(
 
 /** A public day shot: the shooter's real character decides (the Slayer hits only the Demon, if healthy and unused). */
 export function slayerShot(shooter: DaySeat, target: DaySeat, slayerUsed: boolean): { hit: boolean; registrationPossible: boolean } {
-  const shot = moduleFor(shooter.characterId).dayShot?.(asSeat(shooter), asSeat(target), healthy(shooter), slayerUsed);
+  const shot = moduleFor(shooter.abilityCharacterId ?? shooter.characterId)
+    .dayShot?.({ ...asSeat(shooter), alive: shooter.alive || shooter.regainedAbility === true }, asSeat(target), healthy(shooter), slayerUsed);
   return shot ?? { hit: false, registrationPossible: false };
 }
 
 /** A nomination of a character with a nomination ability (the Virgin): whether the nominator is executed. */
 export function virginTrigger(virgin: DaySeat, nominator: DaySeat, virginNominatedBefore: boolean): { triggers: boolean; registrationPossible: boolean } {
-  const r = moduleFor(virgin.characterId).onNominated?.(asSeat(virgin), asSeat(nominator), healthy(virgin), virginNominatedBefore) ?? null;
+  const r = moduleFor(virgin.abilityCharacterId ?? virgin.characterId)
+    .onNominated?.({ ...asSeat(virgin), alive: virgin.alive || virgin.regainedAbility === true }, asSeat(nominator), healthy(virgin), virginNominatedBefore) ?? null;
   return { triggers: r?.nominatorExecuted ?? false, registrationPossible: r?.registrationPossible ?? false };
 }
 

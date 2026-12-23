@@ -42,7 +42,7 @@ export interface PromptView {
 interface PromptRow {
   id: string;
   phase: string;
-  kind: 'dusk' | 'triggered';
+  kind: 'dusk' | 'triggered' | 'repeat';
   acting_character_id: string;
   title: string;
   header: string | null;
@@ -64,6 +64,11 @@ const PROMPT_COLUMNS = ['id', 'phase', 'kind', 'acting_character_id', 'title', '
  * the phone until it is released: the phone gets exactly what a phone with nothing open gets.
  */
 const IS_OPEN = 'np.submitted_at is null and np.closed_at is null and (np.waits_for_seat_id is null or np.released_at is not null)';
+const AFTER_FIRST_USE = `(np.kind <> 'repeat' or not exists (
+  select 1 from night_prompts first_use where first_use.game_id = np.game_id and first_use.phase = np.phase
+    and first_use.seat_id = np.seat_id and first_use.kind = 'dusk'
+    and first_use.submitted_at is null and first_use.closed_at is null
+))`;
 
 /**
  * A prompt still hidden because it waits for another player. Dawn waits for it: the Demon must not
@@ -74,7 +79,7 @@ export const HIDDEN_PROMPT = 'np.waits_for_seat_id is not null and np.released_a
 const OPEN_PROMPT = `
   select ${PROMPT_COLUMNS}, g.script_id
   from night_prompts np join games g on g.id = np.game_id
-  where np.game_id = $1 and np.seat_id = $2 and np.phase = g.current_phase and ${IS_OPEN}`;
+  where np.game_id = $1 and np.seat_id = $2 and np.phase = g.current_phase and ${IS_OPEN} and ${AFTER_FIRST_USE}`;
 
 /**
  * What each seat's prompt depends on from before tonight: the choice it made last night, the last
@@ -93,7 +98,8 @@ export async function loadPromptHistory(tx: Db, gameId: string, phase: string): 
        ) as since_role_change
      from night_prompts np
      join seats s on s.id = np.seat_id
-     join night_actions a on a.game_id = np.game_id and a.phase = np.phase and a.player_id = s.player_id and a.character_id_used = np.acting_character_id
+     join night_actions a on a.game_id = np.game_id and (a.phase = np.phase or a.repeat_phase = np.phase)
+                         and a.player_id = s.player_id and a.character_id_used = np.acting_character_id
      left join seats t1 on t1.game_id = np.game_id and t1.player_id = a.target_1_id
      left join seats t2 on t2.game_id = np.game_id and t2.player_id = a.target_2_id
      left join seats t3 on t3.game_id = np.game_id and t3.player_id = a.target_3_id
@@ -125,7 +131,7 @@ export async function loadPromptHistory(tx: Db, gameId: string, phase: string): 
 
 /** Sends a seat its prompt. With `waitsForSeatId` it stays hidden until that seat has chosen (see `releaseWaiting`). */
 export async function writePrompt(tx: Db, p: {
-  gameId: string; phase: string; seatId: string; kind: 'dusk' | 'triggered'; characterId: string; actingCharacterId: string; aliveAtDusk: boolean;
+  gameId: string; phase: string; seatId: string; kind: 'dusk' | 'triggered' | 'repeat'; characterId: string; actingCharacterId: string; aliveAtDusk: boolean;
   prompt: PlayerPrompt; waitsForSeatId?: string | null;
 }): Promise<void> {
   const { prompt } = p;
@@ -135,6 +141,40 @@ export async function writePrompt(tx: Db, p: {
      values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::uuid[], $17)`,
     [p.gameId, p.phase, p.seatId, p.kind, p.characterId, p.actingCharacterId, p.aliveAtDusk, prompt.title, prompt.header, prompt.count,
       prompt.allowSelf, prompt.recordAs, prompt.optional, prompt.chooseCharacter, prompt.targets, prompt.notSeatIds, p.waitsForSeatId ?? null]);
+}
+
+export async function writeRepeatPrompt(
+  tx: Db, gameId: string, phase: string, seat: NightSeat, prompt: PlayerPrompt, previouslyUsed: boolean,
+): Promise<void> {
+  if (!seat.repeatAbility || previouslyUsed || prompt.recordAs !== 'night_action') return;
+  const { rows } = await tx.query("select 1 from night_prompts where game_id = $1 and phase = $2 and seat_id = $3 and kind = 'repeat'",
+    [gameId, phase, seat.seatId]);
+  if (rows.length) return;
+  await writePrompt(tx, {
+    gameId, phase, seatId: seat.seatId, kind: 'repeat', characterId: seat.characterId, actingCharacterId: actingCharacterFor(seat).id,
+    aliveAtDusk: seat.aliveAtDusk, prompt: { ...prompt, header: 'Use your ability a second time.' },
+  });
+}
+
+/** Give a borrowed or restored ability its normal prompt while preserving the physical dusk snapshot. */
+export async function refreshGrantedPrompt(tx: Db, gameId: string, phase: string, seatId: string): Promise<void> {
+  const snapshot = await loadSnapshot(tx, gameId, phase);
+  const seat = snapshot.find(s => s.seatId === seatId);
+  if (!seat) return; // The ordinary Dusk flow reads grants made before the night opens.
+  const acting = actingCharacterFor(seat);
+  const wakeFacts = await loadWakeFacts(tx, gameId, nightNumber(phase));
+  const historyOf = await loadPromptHistory(tx, gameId, phase);
+  const prompt = duskPromptFor(seat, nightNumber(phase), wakeFacts.becameDemonTodaySeatId,
+    { ...wakeFacts, ...historyOf(seat), seats: snapshot });
+  await writeRepeatPrompt(tx, gameId, phase, seat, prompt, historyOf(seat).used);
+  if (seat.realPrompt && seat.answered) return;
+  await tx.query(
+    `update night_prompts set id = gen_random_uuid(), acting_character_id = $4, title = $5, header = $6,
+         choose_count = $7, allow_self = $8, record_as = $9, optional = $10, choose_character = $11,
+         targets_must_be = $12, not_seat_ids = $13::uuid[], sent_at = now(), submitted_at = null
+     where game_id = $1 and phase = $2 and seat_id = $3 and kind = 'dusk'`,
+    [gameId, phase, seatId, acting.id, prompt.title, seat.abilityCharacterId ? 'You have the ' + acting.name + ' ability.' : prompt.header,
+      prompt.count, prompt.allowSelf, prompt.recordAs, prompt.optional, prompt.chooseCharacter, prompt.targets, prompt.notSeatIds]);
 }
 
 /** Replace a dead seat's decoy when a revival gives them a turn, and restore it if that turn is undone. */
@@ -155,7 +195,7 @@ export async function syncRevivedPrompts(tx: Db, gameId: string, phase: string):
   for (const seat of deadAtDusk) {
     const index = night.steps.findIndex(s => s.seatId === seat.seatId && s.actingAs === seat.actingAs);
     const atTurn = index < 0 ? null : buildNightState(night, index);
-    const alive = atTurn?.seats.some(s => s.seatId === seat.seatId && s.alive);
+    const alive = atTurn?.seats.some(s => s.seatId === seat.seatId && (s.alive || s.regainedAbility));
     const prompt = atTurn && alive ? duskPromptFor({ ...seat, aliveAtDusk: true }, night.night, wakeFacts.becameDemonTodaySeatId, {
       ...wakeFacts, ...historyOf(seat), seats: snapshot,
       used: atTurn.effects.some(e => e.seatId === seat.seatId && e.effect === 'used' && e.sourceCharacterId === seat.actingAs),
@@ -165,7 +205,7 @@ export async function syncRevivedPrompts(tx: Db, gameId: string, phase: string):
 
     if (!real) {
       // A confirmed later step remains available to undo. A choice without a confirmation no longer has a turn to act in.
-      await tx.query('delete from night_actions where game_id = $1 and phase = $2 and player_id = $3 and outcome is null',
+      await tx.query('delete from night_actions where game_id = $1 and (phase = $2 or repeat_phase = $2) and player_id = $3 and outcome is null',
         [gameId, phase, seat.playerId]);
       await dropOwnNightInfo(tx, gameId, phase, seat, 'revival_reversed');
     }
@@ -241,7 +281,7 @@ function targetRules(p: PromptRow, snapshot: SnapshotSeat[]) {
 
 /** The oldest open prompt for this seat tonight, or null. */
 export async function openPrompt(db: Db, seat: SeatRow): Promise<PromptView | null> {
-  const { rows } = await db.query<PromptRow & { script_id: string }>(`${OPEN_PROMPT} order by np.sent_at, np.kind limit 1`, [seat.gameId, seat.id]);
+  const { rows } = await db.query<PromptRow & { script_id: string }>(`${OPEN_PROMPT} order by np.kind = 'repeat', np.sent_at, np.kind limit 1`, [seat.gameId, seat.id]);
   const p = rows[0];
   if (!p) return null;
   const snapshot = await loadSnapshot(db, seat.gameId, p.phase);
@@ -284,7 +324,7 @@ export async function submitPrompt(db: Db, seat: SeatRow, input: {
     // Claim the prompt first: a second or racing submission finds nothing left to claim.
     const { rows } = await tx.query<PromptRow>(
       `update night_prompts np set submitted_at = now()
-       where np.id = $1 and np.seat_id = $2 and np.game_id = $3 and np.phase = $4 and ${IS_OPEN}
+       where np.id = $1 and np.seat_id = $2 and np.game_id = $3 and np.phase = $4 and ${IS_OPEN} and ${AFTER_FIRST_USE}
        returning ${PROMPT_COLUMNS}`,
       [input.promptId, seat.id, seat.gameId, game.current_phase],
     );
@@ -309,10 +349,13 @@ export async function submitPrompt(db: Db, seat: SeatRow, input: {
     if (p.record_as === 'night_action') {
       // There is an action already if the Storyteller confirmed what happens whatever they choose
       // (`actsUnanswered`). The choice goes into it, and that step is then out of date if it changes it.
+      const repeat = p.kind === 'repeat';
+      const phaseColumn = repeat ? 'repeat_phase' : 'phase';
+      const indexPredicate = repeat ? ' where repeat_phase is not null' : '';
       await tx.query(
-        `insert into night_actions (game_id, phase, player_id, character_id_used, target_1_id, target_2_id, target_3_id, target_character_id)
+        `insert into night_actions (game_id, ${phaseColumn}, player_id, character_id_used, target_1_id, target_2_id, target_3_id, target_character_id)
          values ($1, $2, $3, $4, $5, $6, $7, $8)
-         on conflict (game_id, phase, player_id) do update set target_1_id = excluded.target_1_id, target_2_id = excluded.target_2_id,
+         on conflict (game_id, ${phaseColumn}, player_id)${indexPredicate} do update set target_1_id = excluded.target_1_id, target_2_id = excluded.target_2_id,
            target_3_id = excluded.target_3_id, target_character_id = excluded.target_character_id, submitted_at = excluded.submitted_at`,
         [seat.gameId, p.phase, seat.playerId, p.acting_character_id, t1 ?? null, t2 ?? null, t3 ?? null, characterId],
       );

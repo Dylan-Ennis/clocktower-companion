@@ -11,6 +11,10 @@ export interface NightSeat {
   aliveAtDusk: boolean;
   /** Really alive, but dead for everyone at the table since before this night (the Zombuul after its first death). */
   looksDead?: boolean;
+  abilityCharacterId?: string;
+  gainedTonight?: boolean;
+  regainedAbility?: boolean;
+  repeatAbility?: boolean;
 }
 
 /**
@@ -37,6 +41,7 @@ export type ChecklistStep =
       seatId: string;
       characterId: string;
       actingAs: string;
+      repeat?: boolean;
       isDrunk: boolean;
       trigger: Trigger | null;
       hints: string[];
@@ -47,6 +52,7 @@ const showsAnother = (seat: NightSeat) => moduleFor(seat.characterId).showsAs !=
 
 /** The character whose ability a seat uses at night (the Drunk uses their shown Townsfolk, the Lunatic their shown Demon). */
 export function actingCharacterFor(seat: NightSeat): Character {
+  if (seat.abilityCharacterId) return getCharacter(seat.abilityCharacterId);
   if (showsAnother(seat)) {
     if (!seat.drunkShownCharacterId) throw new Error(`${getCharacter(seat.characterId).name} seat ${seat.seatId} needs a shown character`);
     return getCharacter(seat.drunkShownCharacterId);
@@ -66,6 +72,7 @@ export function nightOrderFor(realCharacterId: string, acting: Character, night:
 /** The seat as the character modules read it (seat order stands in for the seat number; alignment is the character's own). */
 export const asSeat = (seat: NightSeat, index: number): SeatState => ({
   seatId: seat.seatId, seatNumber: index + 1, characterId: seat.characterId, shownCharacterId: seat.drunkShownCharacterId,
+  abilityCharacterId: seat.abilityCharacterId, regainedAbility: seat.regainedAbility,
   alignment: getCharacter(seat.characterId).defaultAlignment, aliveAtDusk: seat.aliveAtDusk, alive: seat.aliveAtDusk,
 });
 
@@ -112,7 +119,7 @@ export function buildNightChecklist(ctx: NightContext): ChecklistStep[] {
   ctx.seats.forEach((seat, index) => {
     const revived = !!ctx.revivedBeforeTurn?.has(seat.seatId);
     const alive = seat.aliveAtDusk || revived;
-    const canAct = alive || !!moduleFor(seat.characterId).actsWhenDead;
+    const canAct = alive || seat.regainedAbility === true || !!moduleFor(seat.characterId).actsWhenDead;
     const confirmed = ctx.confirmed?.filter(s => s.seatId === seat.seatId) ?? [];
     if (!canAct && !confirmed.length) return;
     const acting = actingCharacterFor(seat);
@@ -122,10 +129,15 @@ export function buildNightChecklist(ctx: NightContext): ChecklistStep[] {
       for (const c of takesOver) if (c.id !== acting.id && wakes(c)) entries.push({ order: orderOf(c)!, step: characterStep(seat, c) });
     }
     // Told something at Start (the Lunatic): on the first night they have a row even if the Demon they think they are does nothing then.
-    const order = nightOrderFor(seat.characterId, acting, ctx.night);
+    const newStartingInfo = (seat.gainedTonight || seat.regainedAbility) && moduleFor(acting.id).info?.firstNightOnly;
+    const order = nightOrderFor(seat.characterId, acting, ctx.night) ?? (newStartingInfo ? acting.firstNightOrder : null);
     const toldAtStart = firstNight && !!moduleFor(seat.characterId).info?.atStart;
     const startingInfoAgain = revived && moduleFor(acting.id).info?.repeatOnRevival;
-    if (order !== null && (wakes(acting) || toldAtStart || startingInfoAgain)) entries.push({ order, step: characterStep(seat, acting) });
+    if (order !== null && (wakes(acting) || toldAtStart || startingInfoAgain || newStartingInfo)) {
+      const step = characterStep(seat, acting);
+      entries.push({ order, step });
+      if (step.kind === 'character' && seat.repeatAbility && acting.wake === 'dusk') entries.push({ order, step: { ...step, repeat: true } });
+    }
   });
 
   // Array.prototype.sort is stable, so equal orders keep seat order.
