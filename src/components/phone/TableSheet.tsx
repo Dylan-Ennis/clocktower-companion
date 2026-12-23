@@ -33,7 +33,7 @@ export function SheetHeader({ phase, title, timer }: { phase: string | null; tit
 export function TableSheet({ gameId, mySeatNumber, table, timer, onBack, onHelp, book, onChange, warning }: {
   gameId: string;
   mySeatNumber: number;
-  table: { scriptId: string; phase: string | null; seats: TableSeatView[] };
+  table: { scriptId: string; customRoleIds?: readonly string[]; phase: string | null; seats: TableSeatView[] };
   /** The day timer as text, or null when none is running. */
   timer: string | null;
   onBack: () => void;
@@ -48,7 +48,7 @@ export function TableSheet({ gameId, mySeatNumber, table, timer, onBack, onHelp,
   const [guessingSeat, setGuessingSeat] = useState<number | null>(null);
   const [guessWarning, setGuessWarning] = useState(false);
   const player = table.seats.find(seat => seat.seatNumber === guessingSeat);
-  const groups = scriptSheet(table.scriptId);
+  const groups = scriptSheet(table.scriptId, table.customRoleIds);
   const roles = new Map(groups.flatMap(group => group.characters.map(role => [role.id, role])));
   const markers = new Map<number, TableRoleGuess>();
   for (const seat of table.seats) {

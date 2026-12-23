@@ -5,7 +5,7 @@ import { distributionFor, outsiderShiftsFor, shownTeamOf, type Distribution } fr
 import { needsRedHerring, shownCharacterOf, validateSetup, type SetupDraft, type SetupInput } from '@/lib/rules/validateSetup';
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
-import { listSeats, type SeatRow } from '@/server/games';
+import { customRosterFor, listSeats, type SeatRow } from '@/server/games';
 import type { InfoDraft } from '@/lib/rules/info';
 import { writeTeamInfoAtStart } from '@/server/nightInfo';
 import { isUuid } from '@/server/sql';
@@ -13,6 +13,7 @@ import { isUuid } from '@/server/sql';
 interface GameState {
   id: string;
   script_id: string;
+  custom_role_ids: string[] | null;
   player_count: number;
   status: string;
   current_phase: string | null;
@@ -25,7 +26,7 @@ type SetupRequest = (SetupInput | { draft: SetupDraft }) & { pool?: string[] | n
 async function lockGame(tx: Db, gameId: string): Promise<GameState> {
   if (!isUuid(gameId)) throw new AppError('NOT_FOUND', 'Game not found');
   const { rows } = await tx.query<GameState>(
-    `select id, script_id, player_count, status, current_phase, st_channel_key, table_channel_key
+    `select id, script_id, custom_role_ids, player_count, status, current_phase, st_channel_key, table_channel_key
      from games where id = $1 for update`,
     [gameId],
   );
@@ -34,14 +35,15 @@ async function lockGame(tx: Db, gameId: string): Promise<GameState> {
 }
 
 /** A script change discards the character setup while keeping the room and every seat. */
-export async function changeGameScript(db: Db, gameId: string, scriptId: string): Promise<{ ring: string[] }> {
+export async function changeGameScript(db: Db, gameId: string, scriptId: string, roleIds?: string[]): Promise<{ ring: string[] }> {
   const script = getScript(scriptId);
+  const customRoleIds = customRosterFor(scriptId, roleIds);
   return db.transaction(async tx => {
     const game = await lockGame(tx, gameId);
     if (game.status !== 'lobby' && game.status !== 'setup') {
       throw new AppError('INVALID_STATE', 'Change the script before starting the game');
     }
-    if (scriptId === game.script_id) return { ring: [] };
+    if (scriptId === game.script_id && customRoleIds?.join(',') === game.custom_role_ids?.join(',')) return { ring: [] };
 
     await tx.query(
       `update seats set starting_character_id = null, current_character_id = null,
@@ -52,12 +54,13 @@ export async function changeGameScript(db: Db, gameId: string, scriptId: string)
     await tx.query('delete from game_setup_drafts where game_id = $1', [gameId]);
     await tx.query('delete from game_characters where game_id = $1', [gameId]);
     await tx.query(
-      `update games set script_id = $2, status = 'lobby', is_practice = is_practice or $3,
+      `update games set script_id = $2, status = 'lobby', is_practice = is_practice or $3, custom_role_ids = $4,
          townsfolk_count = null, outsider_count = null, minion_count = null, demon_count = null
-       where id = $1`, [gameId, scriptId, !script.playable],
+       where id = $1`, [gameId, scriptId, !script.playable, customRoleIds],
     );
     await logEvent(tx, {
-      gameId, phase: null, actor: 'st', type: 'script_changed', payload: { previousScriptId: game.script_id, scriptId },
+      gameId, phase: null, actor: 'st', type: 'script_changed',
+      payload: { previousScriptId: game.script_id, scriptId, ...(customRoleIds ? { customRoleIds } : {}) },
     });
     const seats = await listSeats(tx, gameId);
     return { ring: [game.st_channel_key, game.table_channel_key, ...seats.map(seat => seat.channelKey)] };
@@ -67,8 +70,8 @@ export async function changeGameScript(db: Db, gameId: string, scriptId: string)
 function validateDraft(game: GameState, draft: SetupDraft): void {
   if (draft.scriptId !== game.script_id) throw new AppError('INVALID_STATE', 'The game script changed. Refresh the setup.');
   if (draft.characterIds.length !== game.player_count) throw new AppError('BAD_REQUEST', 'List a character or an empty choice for each seat');
-  const allowed = new Set(getScript(game.script_id).characterIds);
-  if ([...draft.characterIds, ...draft.bluffs, draft.drunkShownCharacterId].some(id => id && !allowed.has(id))) {
+  const allowed = new Set(charactersForScript(game.script_id, game.custom_role_ids).map(role => role.id));
+  if ([...draft.characterIds, ...draft.bluffs, draft.drunkShownCharacterId, draft.lunaticShownCharacterId].some(id => id && !allowed.has(id))) {
     throw new AppError('BAD_REQUEST', 'Use characters from the current script');
   }
   const redHerring = draft.redHerringSeatNumber;
@@ -109,6 +112,7 @@ function setupForSeats(game: GameState, seats: SeatRow[], request: SetupRequest)
   return {
     assignments: seats.map(seat => ({ seatId: seat.id, characterId: draft.characterIds[seat.seatNumber - 1] })),
     drunkShownCharacterId: draft.characterIds.some(showsAnother) ? draft.drunkShownCharacterId : null,
+    ...(draft.lunaticShownCharacterId === undefined ? {} : { lunaticShownCharacterId: draft.lunaticShownCharacterId }),
     bluffs: draft.bluffs.filter(Boolean),
     redHerringSeatId: seats.find(seat => seat.seatNumber === draft.redHerringSeatNumber)?.id ?? null,
     ...(pool ? { pool } : {}),
@@ -141,7 +145,7 @@ export async function saveSetup(db: Db, gameId: string, request: SetupRequest): 
     const seats = await listSeats(tx, gameId);
     const input = setupForSeats(game, seats, request);
     const seatIds = new Set(seats.map(s => s.id));
-    const errors = validateSetup(game.script_id, game.player_count, input);
+    const errors = validateSetup(game.script_id, game.player_count, input, game.custom_role_ids);
     if (seats.length !== game.player_count || input.assignments.some(a => !seatIds.has(a.seatId))) {
       if (!errors.includes('Every seat needs exactly one character')) errors.unshift('Every seat needs exactly one character');
     }
@@ -167,7 +171,8 @@ export async function saveSetup(db: Db, gameId: string, request: SetupRequest): 
     const outsiderShift = outsiderShiftOf(game.player_count, characterIds, counts);
     // baron_in_play predates outsider_shift: whether a character that moves Outsiders (the Baron) is in play.
     const baronInPlay = characterIds.some(id => moduleFor(id).outsiderShifts?.some(s => s !== 0) ?? false);
-    const shown = characterIds.some(showsAnother) ? input.drunkShownCharacterId : null;
+    const shownRole = characterIds.find(id => shownTeamOf(id) === 'townsfolk') ?? characterIds.find(showsAnother);
+    const shown = shownRole ? shownCharacterOf(shownRole, input) : null;
     await tx.query(
       `insert into game_setup (game_id, demon_bluff_1, demon_bluff_2, demon_bluff_3, red_herring_player_id, drunk_shown_character_id, baron_in_play, outsider_shift)
        values ($1, $2, $3, $4, $5, $6, $7, $8)
@@ -179,11 +184,11 @@ export async function saveSetup(db: Db, gameId: string, request: SetupRequest): 
     );
     // One row per character of the script: in the ticked pool or not, or unknown when no pool was used.
     const pool = input.pool ? new Set(input.pool) : null;
-    for (const c of charactersForScript(game.script_id)) {
+    for (const c of charactersForScript(game.script_id, game.custom_role_ids)) {
       await tx.query(
         `insert into game_characters (game_id, character_id, in_pool) values ($1, $2, $3)
          on conflict (game_id, character_id) do update set in_pool = excluded.in_pool`,
-        [gameId, c.id, pool ? pool.has(c.id) : null],
+        [gameId, c.id, pool ? pool.has(c.id) : game.custom_role_ids ? true : null],
       );
     }
     await tx.query(

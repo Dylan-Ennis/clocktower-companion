@@ -122,7 +122,7 @@ async function changeRoles(tx: Db, game: NightGame, phase: string, changes: Role
   if (new Set(changes.map(change => change.seatId)).size !== changes.length) {
     throw new AppError('BAD_REQUEST', 'Only one change per seat can be made at a time');
   }
-  const allowed = new Set(charactersForScript(scriptId).map(character => character.id));
+  const allowed = new Set(charactersForScript(scriptId, game.custom_role_ids).map(character => character.id));
   const assigned = [];
   for (const change of changes) {
     const seat = await rulingSeat(tx, gameId, change.seatId);

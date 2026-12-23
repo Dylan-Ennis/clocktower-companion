@@ -180,7 +180,7 @@ export async function applyTravellerAbility(
         await requireUnused(tx, gameId, actor.seatId, 'apprentice', phase);
         if (actor.abilityCharacterId) throw new AppError('INVALID_STATE', 'The Apprentice already gained an ability');
         const team = actor.alignment === 'good' ? 'townsfolk' : 'minion';
-        const character = charactersForScript(game.script_id).find(c => c.id === input.characterId && c.team === team);
+        const character = charactersForScript(game.script_id, game.custom_role_ids).find(c => c.id === input.characterId && c.team === team);
         if (!character) throw new AppError('BAD_REQUEST', 'Choose an ability on this script that suits the Apprentice’s alignment');
         const state = await stateNow(tx, gameId, phase, seats);
         const worked = isHealthy(actor, state.effects);
@@ -256,7 +256,7 @@ export async function applyTravellerAbility(
         const state = await stateNow(tx, gameId, phase, seats);
         const healthy = isHealthy(actor, state.effects);
         if (choice.accepts) {
-          const shown = input.shownCharacterId ? charactersForScript(game.script_id).find(c => c.id === input.shownCharacterId) : undefined;
+          const shown = input.shownCharacterId ? charactersForScript(game.script_id, game.custom_role_ids).find(c => c.id === input.shownCharacterId) : undefined;
           if (input.shownCharacterId && (!shown || healthy)) throw new AppError('BAD_REQUEST', 'This information must match the chosen player');
           const { rows: [player] } = await tx.query<{ display_name: string; traveller_role: string | null }>(
             'select p.display_name, s.traveller_role from seats s join players p on p.id = s.player_id where s.id = $1', [target.seatId]);

@@ -397,7 +397,7 @@ export function PlayerPhone() {
         onChange={drawings.change} warning={drawings.warning} />;
     }
     if (waiting && sheet === 'characters') {
-      return <CharacterSheet phase={view.phase} scriptId={view.table.scriptId} onBack={() => setSheet(null)} />;
+      return <CharacterSheet phase={view.phase} scriptId={view.table.scriptId} customRoleIds={view.table.customRoleIds} onBack={() => setSheet(null)} />;
     }
     if (waiting && sheet === 'notes') {
       return <NotesSheet gameId={gameId} table={view.table} mySeatNumber={view.seatNumber} onBack={() => setSheet(null)} />;

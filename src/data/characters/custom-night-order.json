@@ -1,0 +1,19 @@
+{
+  "firstNight": [
+    "dusk", "philosopher", "minion_info", "lunatic", "demon_info", "sailor", "poisoner",
+    "courtier", "snakecharmer", "godfather", "devilsadvocate", "eviltwin", "witch",
+    "cerenovus", "pukka", "washerwoman", "librarian", "investigator", "chef", "empath",
+    "fortuneteller", "butler", "grandmother", "clockmaker", "dreamer", "seamstress",
+    "spy", "chambermaid", "mathematician", "dawn"
+  ],
+  "otherNights": [
+    "dusk", "philosopher", "sailor", "poisoner", "courtier", "innkeeper", "gambler",
+    "snakecharmer", "monk", "devilsadvocate", "witch", "cerenovus", "pithag",
+    "scarletwoman", "lunatic", "exorcist", "imp", "zombuul", "pukka", "shabaloth",
+    "po", "fanggu", "nodashii", "vortox", "vigormortis", "assassin", "godfather",
+    "gossip", "barber", "sweetheart", "sage", "professor", "tinker", "moonchild",
+    "grandmother", "ravenkeeper", "empath", "fortuneteller", "undertaker", "dreamer",
+    "flowergirl", "towncrier", "oracle", "seamstress", "juggler", "butler", "spy",
+    "chambermaid", "mathematician", "dawn"
+  ]
+}

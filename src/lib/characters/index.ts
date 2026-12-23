@@ -1,7 +1,8 @@
 import troubleBrewing from '@/data/characters/trouble-brewing.json';
 import badMoonRising from '@/data/characters/bad-moon-rising.json';
 import sectsAndViolets from '@/data/characters/sects-and-violets.json';
-import type { Character, Edition, ScriptData } from './types';
+import customNightOrder from '@/data/characters/custom-night-order.json';
+import type { Character, Edition, ScriptData, SpecialStep, SpecialStepKind } from './types';
 
 export type * from './types';
 
@@ -12,6 +13,22 @@ interface ScriptFile {
 
 /** Bundled script files. Later scripts are appended here. */
 const files: ScriptFile[] = [troubleBrewing as ScriptFile, badMoonRising as ScriptFile, sectsAndViolets as ScriptFile];
+
+export const CUSTOM_SCRIPT_ID = 'custom';
+export const customCharacters = files.flatMap(file => file.script.playable ? file.characters : []);
+
+// The published combined nightsheet ranks roles across editions. Each bundled script retains its own order.
+// https://release.botc.app/resources/data/nightsheet.json
+const mixedOrder = {
+  firstNight: new Map(customNightOrder.firstNight.map((id, index) => [id, index + 1])),
+  otherNights: new Map(customNightOrder.otherNights.map((id, index) => [id, index + 1])),
+};
+
+function mixedSpecialSteps(night: keyof typeof mixedOrder, kinds: SpecialStepKind[]): SpecialStep[] {
+  return kinds.map(kind => ({
+    kind, order: mixedOrder[night].get(kind)!, minPlayers: kind.endsWith('_info') ? 7 : null,
+  }));
+}
 
 export const TRAVELLER_ID = 'traveller';
 const traveller: Character = {
@@ -36,6 +53,12 @@ function addFile(file: ScriptFile): void {
 }
 
 files.forEach(addFile);
+scripts.set(CUSTOM_SCRIPT_ID, {
+  id: CUSTOM_SCRIPT_ID, name: 'Custom', playable: true, isOfficial: false, storytellerRulings: true,
+  characterIds: [],
+  firstNight: mixedSpecialSteps('firstNight', ['dusk', 'minion_info', 'demon_info', 'dawn']),
+  otherNights: mixedSpecialSteps('otherNights', ['dusk', 'dawn']),
+});
 
 /** Adds a script file at runtime (tests, later custom scripts). */
 export function registerScriptFile(file: ScriptFile): void {
@@ -58,8 +81,23 @@ export function regularPlayerCount(seats: readonly { characterId: string }[]): n
   return seats.filter(seat => getCharacter(seat.characterId).team !== 'traveller').length;
 }
 
-export function charactersForScript(scriptId: string): Character[] {
+export function charactersForScript(scriptId: string, customRoleIds?: readonly string[] | null): Character[] {
+  if (scriptId === CUSTOM_SCRIPT_ID) {
+    const selected = new Set(customRoleIds);
+    return customCharacters.filter(role => selected.has(role.id));
+  }
   return getScript(scriptId).characterIds.map(getCharacter);
+}
+
+export function sourceScriptForCharacter(characterId: string): ScriptData | undefined {
+  return files.find(file => file.script.characterIds.includes(characterId))?.script;
+}
+
+export function characterNightOrder(character: Character, night: number, scriptId?: string): number | null {
+  if (scriptId === CUSTOM_SCRIPT_ID) {
+    return mixedOrder[night === 1 ? 'firstNight' : 'otherNights'].get(character.id) ?? null;
+  }
+  return night === 1 ? character.firstNightOrder : character.otherNightOrder;
 }
 
 export function scriptsList(): ScriptData[] {

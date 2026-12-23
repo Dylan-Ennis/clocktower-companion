@@ -1,4 +1,4 @@
-import { TRAVELLER_ID, type Alignment } from '@/lib/characters';
+import { CUSTOM_SCRIPT_ID, TRAVELLER_ID, type Alignment } from '@/lib/characters';
 import { travellerType } from '@/lib/characters/travellers';
 import { DECOY_PROMPT } from '@/lib/rules/prompts';
 import { cleanName, hashSecret, newChannelKey, newSecret } from '@/server/codes';
@@ -31,6 +31,9 @@ export async function addTraveller(
   return db.transaction(async tx => {
     const game = await lockNightGame(tx, gameId);
     const phase = runningPhase(game);
+    if (game.script_id === CUSTOM_SCRIPT_ID && (!official || !game.custom_role_ids?.includes(official.id))) {
+      throw new AppError('BAD_REQUEST', 'Choose a Traveller from this Custom script');
+    }
     const { rows: [group] } = await tx.query<{ group_id: string; storyteller_player_id: string | null }>(
       'select group_id, storyteller_player_id from games where id = $1', [gameId],
     );

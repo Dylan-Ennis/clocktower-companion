@@ -1,4 +1,4 @@
-import { getCharacter, getScript, type Character, type SpecialStepKind, type Trigger } from '@/lib/characters';
+import { characterNightOrder, charactersForScript, getCharacter, getScript, type Character, type SpecialStepKind, type Trigger } from '@/lib/characters';
 import { moduleFor } from '@/lib/characters/abilities/registry';
 import type { SeatState, WakeContext } from '@/lib/characters/abilities/types';
 
@@ -25,6 +25,7 @@ export type WakeFacts = Pick<WakeContext, 'executedToday' | 'becameDemonTodaySea
 
 export interface NightContext extends WakeFacts {
   scriptId: string;
+  customRoleIds?: readonly string[] | null;
   night: number;
   playerCount: number;
   seats: NightSeat[];
@@ -64,8 +65,8 @@ export function actingCharacterFor(seat: NightSeat): Character {
  * Where a seat that acts as this character stands in the night, or null if nowhere: at that
  * character's place, or at its real character's own (the Lunatic).
  */
-export function nightOrderFor(realCharacterId: string, acting: Character, night: number): number | null {
-  const orderOf = (c: Character) => (night === 1 ? c.firstNightOrder : c.otherNightOrder);
+export function nightOrderFor(realCharacterId: string, acting: Character, night: number, scriptId?: string): number | null {
+  const orderOf = (c: Character) => characterNightOrder(c, night, scriptId);
   return (moduleFor(realCharacterId).wakesAtOwnOrder ? orderOf(getCharacter(realCharacterId)) : null) ?? orderOf(acting);
 }
 
@@ -94,7 +95,7 @@ export function buildNightChecklist(ctx: NightContext): ChecklistStep[] {
   if (!Number.isInteger(ctx.night) || ctx.night < 1) throw new RangeError(`Night numbers start at 1 (got ${ctx.night})`);
   const script = getScript(ctx.scriptId);
   const firstNight = ctx.night === 1;
-  const orderOf = (c: Character) => (firstNight ? c.firstNightOrder : c.otherNightOrder);
+  const orderOf = (c: Character) => characterNightOrder(c, ctx.night, ctx.scriptId);
   const entries: { order: number; step: ChecklistStep }[] = [];
 
   for (const special of firstNight ? script.firstNight : script.otherNights) {
@@ -114,7 +115,7 @@ export function buildNightChecklist(ctx: NightContext): ChecklistStep[] {
     hints: showsAnother(seat) ? [...acting.hints, ...getCharacter(seat.characterId).hints] : acting.hints,
   });
   // A character that can make someone the Demon by day (the Scarlet Woman) wakes them that night under its own name.
-  const takesOver = firstNight ? [] : script.characterIds.map(getCharacter).filter(c => moduleFor(c.id).onDemonDeath);
+  const takesOver = firstNight ? [] : charactersForScript(ctx.scriptId, ctx.customRoleIds).filter(c => moduleFor(c.id).onDemonDeath);
 
   ctx.seats.forEach((seat, index) => {
     const revived = !!ctx.revivedBeforeTurn?.has(seat.seatId);
@@ -130,7 +131,8 @@ export function buildNightChecklist(ctx: NightContext): ChecklistStep[] {
     }
     // Told something at Start (the Lunatic): on the first night they have a row even if the Demon they think they are does nothing then.
     const newStartingInfo = (seat.gainedTonight || seat.regainedAbility) && moduleFor(acting.id).info?.firstNightOnly;
-    const order = nightOrderFor(seat.characterId, acting, ctx.night) ?? (newStartingInfo ? acting.firstNightOrder : null);
+    const order = nightOrderFor(seat.characterId, acting, ctx.night, ctx.scriptId)
+      ?? (newStartingInfo ? characterNightOrder(acting, 1, ctx.scriptId) : null);
     const toldAtStart = firstNight && !!moduleFor(seat.characterId).info?.atStart;
     const startingInfoAgain = revived && moduleFor(acting.id).info?.repeatOnRevival;
     if (order !== null && (wakes(acting) || toldAtStart || startingInfoAgain || newStartingInfo)) {

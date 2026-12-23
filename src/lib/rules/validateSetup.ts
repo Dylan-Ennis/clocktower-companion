@@ -5,6 +5,7 @@ import { canBeShown, distributionFor, MAX_PLAYERS, MIN_PLAYERS, OFFICIAL_MIN_PLA
 export interface SetupInput {
   assignments: { seatId: string; characterId: string }[];
   drunkShownCharacterId: string | null;
+  lunaticShownCharacterId?: string | null;
   bluffs: string[];
   redHerringSeatId: string | null;
 }
@@ -14,6 +15,7 @@ export interface SetupDraft {
   scriptId: string;
   characterIds: string[];
   drunkShownCharacterId: string | null;
+  lunaticShownCharacterId?: string | null;
   bluffs: string[];
   redHerringSeatNumber: number | null;
 }
@@ -21,15 +23,20 @@ export interface SetupDraft {
 const TEAM_WORD: Record<Team, string> = { townsfolk: 'Townsfolk', outsider: 'Outsider', minion: 'Minion', demon: 'Demon', traveller: 'Traveller' };
 
 /** The character a player believes they are when theirs shows as another, else null. */
-export function shownCharacterOf(characterId: string, input: Pick<SetupInput, 'drunkShownCharacterId'>): string | null {
-  return shownTeamOf(characterId) ? input.drunkShownCharacterId : null;
+type ShownChoices = Pick<SetupInput, 'drunkShownCharacterId' | 'lunaticShownCharacterId'>;
+
+export function shownCharacterOf(characterId: string, input: ShownChoices): string | null {
+  const team = shownTeamOf(characterId);
+  // Earlier setups use the same field for either role, because they could never be in play together.
+  if (team === 'demon' && input.lunaticShownCharacterId !== undefined) return input.lunaticShownCharacterId;
+  return team ? input.drunkShownCharacterId : null;
 }
 
 /**
  * Whether a character in this setup needs a red herring (the Fortune Teller), counting the character a
  * Drunk is shown. Every assigned id must be a known character.
  */
-export function needsRedHerring(input: Pick<SetupInput, 'assignments' | 'drunkShownCharacterId'>): boolean {
+export function needsRedHerring(input: Pick<SetupInput, 'assignments'> & ShownChoices): boolean {
   return input.assignments.some(a => {
     const shown = shownCharacterOf(a.characterId, input);
     return shown ? !!moduleFor(shown).needsRedHerring : !!moduleFor(a.characterId).needsRedHerring;
@@ -37,8 +44,8 @@ export function needsRedHerring(input: Pick<SetupInput, 'assignments' | 'drunkSh
 }
 
 /** Every reason this setup can't be used, as ST-facing sentences. An empty list means it is valid. */
-export function validateSetup(scriptId: string, playerCount: number, input: SetupInput): string[] {
-  const byId = new Map(charactersForScript(scriptId).map(c => [c.id, c]));
+export function validateSetup(scriptId: string, playerCount: number, input: SetupInput, customRoleIds?: readonly string[] | null): string[] {
+  const byId = new Map(charactersForScript(scriptId, customRoleIds).map(c => [c.id, c]));
   const errors: string[] = [];
 
   const seatIds = input.assignments.map(a => a.seatId);
@@ -79,8 +86,9 @@ export function validateSetup(scriptId: string, playerCount: number, input: Setu
   for (const c of assigned) {
     const showsAs = shownTeamOf(c.id);
     if (!showsAs) continue;
-    const shown = input.drunkShownCharacterId ? byId.get(input.drunkShownCharacterId) : undefined;
-    if (!input.drunkShownCharacterId) errors.push(`The ${c.name} needs a shown ${TEAM_WORD[showsAs]}`);
+    const shownId = shownCharacterOf(c.id, input);
+    const shown = shownId ? byId.get(shownId) : undefined;
+    if (!shownId) errors.push(`The ${c.name} needs a shown ${TEAM_WORD[showsAs]}`);
     else if (!shown || !canBeShown(showsAs, shown, seen)) {
       const word = TEAM_WORD[showsAs];
       const where = showsAs === 'demon' ? 'on this script' : 'that is not in play';

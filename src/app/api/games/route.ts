@@ -3,7 +3,7 @@ import { getDb } from '@/server/db';
 import { AppError } from '@/server/errors';
 import { createGame, requireAvailableScript } from '@/server/games';
 import { groupByCode } from '@/server/groups';
-import { bool, cookieNames, handle, int, json, obj, oneOf, playerChoice, readJson, setAuthCookie, str } from '@/server/http';
+import { bool, cookieNames, handle, int, json, obj, oneOf, playerChoice, readJson, setAuthCookie, str, strArray } from '@/server/http';
 
 /** Create a game in a group. Needs the group's admin cookie; sets the ST cookie for the new game. */
 export async function POST(req: Request) {
@@ -13,6 +13,7 @@ export async function POST(req: Request) {
       return {
         groupCode: str(o, 'groupCode', 12),
         scriptId: o.scriptId === undefined ? 'trouble-brewing' : str(o, 'scriptId', 40),
+        customRoleIds: o.customRoleIds === undefined ? undefined : strArray(o, 'customRoleIds', 100),
         playerCount: int(o, 'playerCount'),
         storyteller: playerChoice(o.storyteller),
         isPractice: bool(o, 'isPractice'),
@@ -26,7 +27,7 @@ export async function POST(req: Request) {
     await requireGroupAdmin(db, req, group.id);
     // Scripts not released yet can be started only where ALLOW_UNRELEASED_SCRIPTS is 1 (and save as practice).
     requireAvailableScript(input.scriptId);
-    const g = await createGame(db, { groupId: group.id, scriptId: input.scriptId, playerCount: input.playerCount, storyteller: input.storyteller, isPractice: input.isPractice, previousGameId: input.previousGameId, playMode: input.playMode });
+    const g = await createGame(db, { ...input, groupId: group.id });
     // stCode is returned once so the ST can open the grimoire on a second device (secret link).
     return setAuthCookie(json({ gameId: g.gameId, roomCode: g.roomCode, stCode: g.stCode }, { status: 201 }), cookieNames.st(g.gameId), g.stCode);
   });

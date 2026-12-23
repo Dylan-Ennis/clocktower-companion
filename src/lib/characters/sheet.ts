@@ -26,8 +26,8 @@ function wakes(c: Character): string | null {
   return null;
 }
 
-export function scriptSheet(scriptId: string): SheetGroup[] {
-  const all = charactersForScript(scriptId);
+export function scriptSheet(scriptId: string, customRoleIds?: readonly string[] | null): SheetGroup[] {
+  const all = charactersForScript(scriptId, customRoleIds);
   return GROUPS.map(g => ({
     ...g,
     characters: all.filter(c => c.team === g.team).map(c => ({ id: c.id, name: c.name, ability: c.abilityText, wakes: wakes(c) })),

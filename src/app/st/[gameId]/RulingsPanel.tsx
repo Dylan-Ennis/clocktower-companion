@@ -4,6 +4,8 @@ import { useCallback, useState } from 'react';
 import { StorytellerThread } from '@/components/chat/StorytellerThread';
 import { Button, Card, Select } from '@/components/ui';
 import { useConfirm } from '@/components/ui/Confirm';
+import { getCharacter } from '@/lib/characters';
+import { mixedScriptJinxes } from '@/lib/characters/abilities/jinxes';
 import { api, storage } from '@/lib/client/api';
 import type { Ruling } from '@/server/storytellerRulings';
 import type { StCharacter, StSeat, StView } from './types';
@@ -26,6 +28,8 @@ export function RulingsPanel({ view, act }: { view: StView; act: Act }) {
   const seat = view.seats.find(s => s.id === seatId);
   const state = view.storytellerRulings!;
   const unread = new Set(Object.keys(state.latestReplies).filter(id => state.latestReplies[id] !== seen[id]));
+  const customRoster = new Set(view.game.customRoleIds);
+  const jinxes = mixedScriptJinxes.filter(jinx => jinx.roles.every(id => customRoster.has(id)));
   const path = `/api/games/${view.game.id}/st`;
   const submit = (ruling: Ruling) => act(() => api(`${path}/rulings`, {
     method: 'POST', body: { ...ruling, phase: view.game.currentPhase },
@@ -34,6 +38,19 @@ export function RulingsPanel({ view, act }: { view: StView; act: Act }) {
     <Card>
       <h2 className="text-lg">Storyteller rulings</h2>
       <p className="mt-1 text-sm text-mist">Resolve abilities here and record the winner when the game ends.</p>
+      {jinxes.length > 0 && (
+        <details className="mt-3 rounded-lg border border-gold/25 p-3">
+          <summary className="cursor-pointer text-gold">Role interactions (jinxes)</summary>
+          <ul className="mt-2 space-y-2 text-sm text-mist">
+            {jinxes.map(({ roles, note }) => (
+              <li key={roles.join(':')}>
+                <p className="font-semibold text-parchment">{roles.map(id => getCharacter(id).name).join(' and ')}</p>
+                <p>{note}</p>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
       <label className="mt-3 block text-sm">
         Player
         <Select aria-label="Player" value={seatId} onChange={event => { setSeatId(event.target.value); setChatOpen(false); }}>

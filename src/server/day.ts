@@ -1,5 +1,5 @@
 import type { Db } from '@/server/db';
-import { charactersForScript, getCharacter, type Alignment } from '@/lib/characters';
+import { CUSTOM_SCRIPT_ID, charactersForScript, getCharacter, type Alignment } from '@/lib/characters';
 import { deathOutcome, seemingDeath } from '@/lib/characters/abilities/deaths';
 import { appearsDead, dayOf, phaseRank } from '@/lib/characters/abilities/effects';
 import { executionResult } from '@/lib/characters/abilities/execution';
@@ -212,8 +212,9 @@ const isDayShot = (characterId: string) => !!moduleFor(characterId).dayShot;
  * (the Virgin). Their day_abilities rows are recorded under these character ids.
  */
 async function dayAbilityIds(tx: Db, gameId: string, hook: 'dayShot' | 'onNominated'): Promise<string[]> {
-  const { rows: [g] } = await tx.query<{ script_id: string }>('select script_id from games where id = $1', [gameId]);
-  return charactersForScript(g.script_id).map(c => c.id).filter(id => !!moduleFor(id)[hook]);
+  const { rows: [g] } = await tx.query<{ script_id: string; custom_role_ids: string[] | null }>(
+    'select script_id, custom_role_ids from games where id = $1', [gameId]);
+  return charactersForScript(g.script_id, g.custom_role_ids).map(c => c.id).filter(id => !!moduleFor(id)[hook]);
 }
 
 /** Whether a nomination of this player happened before the given one, at any point in the game. */
@@ -255,7 +256,7 @@ function moonchildCanPick(seat: DaySeatRow, phase: string, abilities: DayAbility
 
 /** The saved extension holds from the fatal execution through the following day. */
 export async function extraDayOn(tx: Db, gameId: string, phase: string, scriptId: string): Promise<DayView['extraDay']> {
-  if (!scriptExtendsGame(charactersForScript(scriptId))) return null;
+  if (scriptId !== CUSTOM_SCRIPT_ID && !scriptExtendsGame(charactersForScript(scriptId))) return null;
   const { rows } = await tx.query<{ phase: string; source_character_id: string; ends_phase: string }>(
     `select phase, source_character_id, ends_phase from status_effects
      where game_id = $1 and effect = 'used' and source_character_id is not null and ends_phase is not null`, [gameId]);

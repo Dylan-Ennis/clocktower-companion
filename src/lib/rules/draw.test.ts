@@ -78,6 +78,14 @@ describe('drawBag from a chosen pool', () => {
   });
 });
 
+it('draws a Custom bag when two Minions from different scripts both change the Outsider count', () => {
+  const roster = ['monk', 'artist', 'sailor', 'empath', 'tinker', 'butler', 'mutant', 'baron', 'godfather', 'imp'];
+  expect(poolShortfall(charactersForScript('custom', roster), 10, roster)).toEqual([]);
+  const bag = drawBag('custom', 10, seededRng(42), undefined, roster);
+  expect(bag.slice().sort()).toEqual(roster.slice().sort());
+  expect(teamCounts(bag)).toEqual({ townsfolk: 4, outsider: 3, minion: 2, demon: 1 });
+});
+
 describe('poolShortfall', () => {
   const all = charactersForScript('trouble-brewing');
   const short = (n: number, pool: string[]) => poolShortfall(all, n, pool);

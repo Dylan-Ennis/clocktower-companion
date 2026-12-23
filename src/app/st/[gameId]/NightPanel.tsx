@@ -128,7 +128,7 @@ function CharacterRow({ row, nameOf, charName, teamOf, post, act, view }: {
   const held = night.held.find(h => h.seatId === row.seatId);
   const source = view.seats.find(seat => seat.id === row.seatId);
   const targetId = row.submission?.targetSeatIds[0];
-  const ruledTarget = view.storytellerRulings && row.realPrompt && teamOf(row.characterId) === 'demon'
+  const ruledTarget = view.storytellerRulings && !row.kill && !row.step && row.realPrompt && teamOf(row.characterId) === 'demon'
     && source?.isAlive && source.currentCharacterId === row.characterId
     ? view.seats.find(seat => seat.id === targetId && seat.isAlive)
     : undefined;
