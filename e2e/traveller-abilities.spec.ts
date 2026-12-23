@@ -69,6 +69,13 @@ for (const config of configs) {
       const traveller = (await read()).seats.find(s => s.id === added.seatId)!;
       await expect(await visitor.request.post('/api/join', { data: { roomCode, player: { playerId: traveller.playerId } } })).toBeOK();
       await st('dusk');
+      const phone = await visitor.newPage();
+      await phone.goto('/play/' + gameId);
+      await phone.getByRole('button', { name: 'Tap to reveal', exact: true }).click();
+      const alignment = phone.getByText('You are Good.', { exact: true });
+      await expect(alignment).toBeVisible();
+      await expect(alignment).toHaveClass(/\bborder-emerald-400\/60\b/);
+      await phone.getByRole('button', { name: /^Got it/ }).click();
       if (config.type !== 'bureaucrat') {
         await st('dawn');
         if (config.type === 'harlot') await st('dusk');
@@ -78,8 +85,6 @@ for (const config of configs) {
       await page.goto('/st/' + gameId);
 
       if (config.type === 'bureaucrat') {
-        const phone = await visitor.newPage();
-        await phone.goto('/play/' + gameId);
         await phone.getByRole('button', { name: 'Traveller action', exact: true }).click();
         await phone.getByLabel('Choose a player').selectOption({ label: 'P1' });
         await phone.getByRole('button', { name: 'Confirm choice' }).click();

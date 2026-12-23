@@ -61,7 +61,9 @@ test('the Storyteller seats and removes a Traveller during a running game', asyn
     await phone.getByRole('button', { name: /Nora.*That.s me/ }).click();
     await phone.getByRole('button', { name: 'Tap to reveal', exact: true }).click();
     await expect(phone.getByText('Wayfarer', { exact: true })).toBeVisible();
-    await expect(phone.getByText('You are Evil. The Demon is P5.', { exact: true })).toBeVisible();
+    const alignment = phone.getByText('You are Evil. The Demon is P5.', { exact: true });
+    await expect(alignment).toBeVisible();
+    await expect(alignment).toHaveClass(/\bborder-blood-bright\/40\b/);
     await phone.getByRole('button', { name: /^Got it/ }).click();
 
     const table = await visitor.newPage();

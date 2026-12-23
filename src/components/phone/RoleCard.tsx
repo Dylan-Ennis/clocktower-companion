@@ -9,7 +9,7 @@ export interface RevealCard {
   characterName: string;
   team: Team;
   abilityText: string;
-  /** Games of 7 or more: who the rest of the evil team is (and the Demon's bluffs). */
+  /** The Traveller's disclosed alignment, or starting information about the evil team. */
   teamInfo?: string;
 }
 
@@ -39,6 +39,8 @@ export function RoleCard({ card, onDone }: { card: RevealCard; onDone: () => voi
   const left = useCardTimer(onDone, seconds);
 
   const evil = card.team === 'minion' || card.team === 'demon';
+  const goodTraveller = card.team === 'traveller' && card.teamInfo === 'You are Good.';
+  const teamInfoStyle = goodTraveller ? 'border-emerald-400/60 bg-emerald-900/30' : 'border-blood-bright/40 bg-blood/20';
   return (
     <div className="rise flex flex-1 flex-col items-center justify-between pb-[6dvh] text-center">
       <p className="sky-ink font-display text-sm uppercase tracking-[0.25em] text-mist">
@@ -51,7 +53,7 @@ export function RoleCard({ card, onDone }: { card: RevealCard; onDone: () => voi
         <p className={`sky-pill mt-4 font-display text-sm uppercase tracking-[0.25em] ${teamStyle[card.team]}`}>{teamLabel[card.team]}</p>
         <p className="mt-4 max-w-xs text-lg text-parchment/90">{card.abilityText}</p>
         {card.teamInfo && (
-          <p className="mt-4 max-w-xs whitespace-pre-line rounded-lg border border-blood-bright/40 bg-blood/20 px-3 py-2 text-lg text-parchment">
+          <p className={`mt-4 max-w-xs whitespace-pre-line rounded-lg border px-3 py-2 text-lg text-parchment ${teamInfoStyle}`}>
             {card.teamInfo}
           </p>
         )}
