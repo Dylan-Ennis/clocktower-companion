@@ -5,7 +5,7 @@ import { useParams } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Button, Card, ErrorText, Label, Select, Sigil, teamLabel, teamStyle } from '@/components/ui';
 import { useConfirm } from '@/components/ui/Confirm';
-import { getScript, playableScriptIds } from '@/lib/characters';
+import { CUSTOM_SCRIPT_ID, customCharacters, getScript, playableScriptIds } from '@/lib/characters';
 import { suggestLunaticMinions } from '@/lib/characters/abilities/bmr/lunatic';
 import { moduleOrNull } from '@/lib/characters/abilities/registry';
 import { api, ApiError, storage } from '@/lib/client/api';
@@ -16,7 +16,8 @@ import { startInfoKindFor, type InfoDraft } from '@/lib/rules/info';
 import { TEAM_INFO_MIN_PLAYERS } from '@/lib/rules/infoHelpers';
 import { poolShortfall } from '@/lib/rules/pool';
 import { canBeShown, shownTeamOf } from '@/lib/rules/setup';
-import type { SetupDraft } from '@/lib/rules/validateSetup';
+import { shownCharacterOf, type SetupDraft } from '@/lib/rules/validateSetup';
+import { CustomScriptPicker } from '../CustomScriptPicker';
 import { DayPanel } from './DayPanel';
 import { ChatPanel, useChatFeed } from '@/components/chat/ChatPanel';
 import { DrawPool, useDrawPool } from './DrawPool';
@@ -134,11 +135,11 @@ export function StGame() {
       )}
       <ErrorText>{error}</ErrorText>
 
-      {preGame && <LobbyScriptPicker key={game.scriptId} game={game} act={act} />}
+      {preGame && <LobbyScriptPicker key={`${game.scriptId}:${game.customRoleIds?.join(',') ?? ''}`} game={game} act={act} />}
       {preGame ? (
         <div className="grid gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
           <LobbyPlayers view={view} act={act} />
-          <SetupPanel key={`${game.scriptId}:${game.playerCount}`} view={view} act={act} />
+          <SetupPanel key={`${game.scriptId}:${game.playerCount}:${game.customRoleIds?.join(',') ?? ''}`} view={view} act={act} />
         </div>
       ) : (
         <>
@@ -166,15 +167,22 @@ export function StGame() {
 
 function LobbyScriptPicker({ game, act }: { game: StView['game']; act: (fn: () => Promise<unknown>) => Promise<void> }) {
   const [scriptId, setScriptId] = useState(game.scriptId);
+  const [customRoleIds, setCustomRoleIds] = useState(game.customRoleIds ?? []);
   const [saving, setSaving] = useState(false);
   const scriptIds = SCRIPT_IDS.includes(game.scriptId) ? SCRIPT_IDS : [game.scriptId, ...SCRIPT_IDS];
+  const custom = scriptId === CUSTOM_SCRIPT_ID;
+  const hasRoles = !custom || customCharacters.some(role => customRoleIds.includes(role.id));
+  const changed = scriptId !== game.scriptId
+    || (custom && [...customRoleIds].sort().join(',') !== game.customRoleIds?.join(','));
 
   async function changeScript() {
     setSaving(true);
     try {
       await act(async () => {
         await flushSaves();
-        await api(`/api/games/${game.id}/st/script`, { method: 'POST', body: { scriptId } });
+        await api(`/api/games/${game.id}/st/script`, {
+          method: 'POST', body: { scriptId, ...(custom ? { customRoleIds } : {}) },
+        });
       });
     } finally {
       setSaving(false);
@@ -191,11 +199,18 @@ function LobbyScriptPicker({ game, act }: { game: StView['game']; act: (fn: () =
             {scriptIds.map(id => <option key={id} value={id}>{getScript(id).name}</option>)}
           </Select>
         </div>
-        <Button variant="ghost" block={false} disabled={saving || scriptId === game.scriptId} onClick={changeScript}>
-          {saving ? 'Changing script…' : 'Change script'}
+        <Button variant="ghost" block={false} disabled={saving || !hasRoles || !changed} onClick={changeScript}>
+          {saving ? 'Saving…' : custom && scriptId === game.scriptId ? 'Save roles' : 'Change script'}
         </Button>
       </div>
-      <p id="lobby-script-note" className="mt-2 text-sm text-mist">Changing scripts clears the current character setup.</p>
+      <p id="lobby-script-note" className="mt-2 text-sm text-mist">
+        {custom ? 'Saving a new roster clears the current character setup.' : 'Changing scripts clears the current character setup.'}
+      </p>
+      {custom && (
+        <div className="mt-3">
+          <CustomScriptPicker selected={customRoleIds} onSelect={setCustomRoleIds} disabled={saving} />
+        </div>
+      )}
     </Card>
   );
 }
@@ -280,6 +295,10 @@ function SetupPanel({ view, act }: { view: StView; act: (fn: () => Promise<unkno
     characterIds: Array.from({ length: game.playerCount }, (_, index) =>
       seats.find(seat => seat.seatNumber === index + 1)?.currentCharacterId ?? ''),
     drunkShownCharacterId: view.setup?.drunkShownCharacterId ?? null,
+    ...(game.customRoleIds ? {
+      drunkShownCharacterId: seats.find(seat => shownTeamOf(seat.currentCharacterId ?? '') === 'townsfolk')?.drunkShownCharacterId ?? null,
+      lunaticShownCharacterId: seats.find(seat => shownTeamOf(seat.currentCharacterId ?? '') === 'demon')?.drunkShownCharacterId ?? null,
+    } : {}),
     bluffs: (view.setup?.bluffs ?? [null, null, null]).map(id => id ?? ''),
     redHerringSeatNumber: seats.find(seat => seat.id === view.setup?.redHerringSeatId)?.seatNumber ?? null,
   });
@@ -314,12 +333,14 @@ function SetupPanel({ view, act }: { view: StView; act: (fn: () => Promise<unkno
   }));
   const bluffs = [0, 1, 2].map(index => draft.bluffs[index] ?? '');
   const inPlay = new Set(draft.characterIds.filter(Boolean));
-  const shownAssignment = slots.find(slot => shownTeamOf(slot.characterId));
-  const shownTeam = shownAssignment && shownTeamOf(shownAssignment.characterId);
-  const shownLabel = shownTeam && `Shown ${teamLabel[shownTeam]}`;
-  const lunaticSeatId = !missingPlayers && shownAssignment && shownTeam === 'demon' && game.playerCount >= TEAM_INFO_MIN_PLAYERS
-    && startInfoKindFor(shownAssignment.characterId) ? shownAssignment.seat?.id : undefined;
-  const fakeInfoName = shownAssignment && byId.get(shownAssignment.characterId)?.name;
+  const shownRoles = characters.flatMap(role => {
+    const team = inPlay.has(role.id) ? shownTeamOf(role.id) : undefined;
+    return team ? [{ role, team, label: `Shown ${teamLabel[team]}` }] : [];
+  });
+  const lunatic = slots.find(slot => shownTeamOf(slot.characterId) === 'demon');
+  const lunaticSeatId = !missingPlayers && lunatic && game.playerCount >= TEAM_INFO_MIN_PLAYERS
+    && startInfoKindFor(lunatic.characterId) ? lunatic.seat?.id : undefined;
+  const fakeInfoName = lunatic && byId.get(lunatic.characterId)?.name;
   const choices = lunaticSeatId && lunaticChoices?.seatId === lunaticSeatId ? lunaticChoices : null;
   const assignedTeams = slots.flatMap(slot => {
     const team = byId.get(slot.characterId)?.team;
@@ -336,16 +357,19 @@ function SetupPanel({ view, act }: { view: StView; act: (fn: () => Promise<unkno
   const fakeBluffs = bluffSlots.map(id => id ?? unusedBluffs.shift() ?? '');
   const hasEditedFakeInfo = editedMinions !== undefined || fakeBluffs.some((id, i) => id !== bluffs[i]);
   // "Draw from the bag" deals from the characters the Storyteller ticked (all of them, at first).
-  const pool = useDrawPool(characters);
+  const pool = useDrawPool(characters, game.customRoleIds ? game.id : undefined);
   const [choosing, setChoosing] = useState(false);
   const short = poolShortfall(characters, game.playerCount, pool.ticked);
 
   async function draw() {
-    const r = await api<{ characterIds: string[]; drunkShownCharacterId: string | null }>(`/api/games/${game.id}/st/draw`, {
+    const r = await api<Pick<SetupDraft, 'characterIds' | 'drunkShownCharacterId' | 'lunaticShownCharacterId'>>(`/api/games/${game.id}/st/draw`, {
       method: 'POST',
       body: pool.narrowed ? { pool: pool.ticked } : undefined,
     });
-    editDraft(current => ({ ...current, characterIds: r.characterIds, drunkShownCharacterId: r.drunkShownCharacterId }));
+    editDraft(current => ({
+      ...current, characterIds: r.characterIds, drunkShownCharacterId: r.drunkShownCharacterId,
+      ...(r.lunaticShownCharacterId === undefined ? {} : { lunaticShownCharacterId: r.lunaticShownCharacterId }),
+    }));
     setLunaticChoices(null);
   }
 
@@ -374,7 +398,7 @@ function SetupPanel({ view, act }: { view: StView; act: (fn: () => Promise<unkno
   }
 
   const redHerringCharacter = characters.find(c => moduleOrNull(c.id)?.needsRedHerring
-    && (inPlay.has(c.id) || (shownTeam && c.id === draft.drunkShownCharacterId)));
+    && (inPlay.has(c.id) || shownRoles.some(({ role }) => shownCharacterOf(role.id, draft) === c.id)));
   const counts = TEAMS.map(t => [t, [...inPlay].filter(id => byId.get(id)?.team === t).length] as const);
 
   return (
@@ -413,14 +437,16 @@ function SetupPanel({ view, act }: { view: StView; act: (fn: () => Promise<unkno
       </ul>
 
       <div className="mt-5 grid gap-4 sm:grid-cols-2">
-        {shownTeam && shownLabel && (
-          <div>
-            <p className="mb-1 font-display text-xs uppercase tracking-[0.2em] text-gold">{shownLabel}</p>
-            <CharacterSelect label={shownLabel} characters={characters} value={draft.drunkShownCharacterId ?? ''}
-              filter={c => canBeShown(shownTeam, c, inPlay)}
-              onChange={id => editDraft(current => ({ ...current, drunkShownCharacterId: id || null }))} />
+        {shownRoles.map(({ role, team, label }) => (
+          <div key={role.id}>
+            <p className="mb-1 font-display text-xs uppercase tracking-[0.2em] text-gold">{label}</p>
+            <CharacterSelect label={label} characters={characters} value={shownCharacterOf(role.id, draft) ?? ''}
+              filter={c => canBeShown(team, c, inPlay)}
+              onChange={id => editDraft(current => ({
+                ...current, [game.customRoleIds && team === 'demon' ? 'lunaticShownCharacterId' : 'drunkShownCharacterId']: id || null,
+              }))} />
           </div>
-        )}
+        ))}
         {redHerringCharacter && (
           <div>
             <p className="mb-1 font-display text-xs uppercase tracking-[0.2em] text-gold">{redHerringCharacter.name} red herring</p>

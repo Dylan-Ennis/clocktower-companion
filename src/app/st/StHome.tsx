@@ -6,8 +6,9 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { useBusy } from '@/lib/client/useBusy';
 import { Button, Card, ErrorText, Input, Label, Select, Sigil, Title } from '@/components/ui';
 import { api, ApiError, storage } from '@/lib/client/api';
-import { getScript, playableScriptIds } from '@/lib/characters';
+import { CUSTOM_SCRIPT_ID, customCharacters, getScript, playableScriptIds } from '@/lib/characters';
 import { MAX_PLAYERS, MIN_PLAYERS, OFFICIAL_MIN_PLAYERS } from '@/lib/rules/setup';
+import { CustomScriptPicker } from './CustomScriptPicker';
 
 interface SavedGroup { groupCode: string; name: string }
 interface RecentGame { gameId: string; roomCode: string; createdAt: number; stCode?: string }
@@ -217,6 +218,7 @@ function NewGame({ group, after, onCreated }: {
   group: GroupInfo; after: After | null; onCreated: (gameId: string, roomCode: string, stCode: string) => void;
 }) {
   const [scriptId, setScriptId] = useState(SCRIPT_IDS[0] ?? '');
+  const [customRoleIds, setCustomRoleIds] = useState<string[]>([]);
   const [count, setCount] = useState(after?.players ?? 7);
   const [stName, setStName] = useState(() => storage.get<string>(ST_NAME_KEY) ?? '');
   const [players, setPlayers] = useState<PlayerSummary[]>([]);
@@ -226,6 +228,8 @@ function NewGame({ group, after, onCreated }: {
   // Under 5 players isn't an official game size, nor is a script not released yet: the server saves either as practice whatever is sent.
   const small = count < OFFICIAL_MIN_PLAYERS;
   const unreleased = !!scriptId && !getScript(scriptId).playable;
+  const custom = scriptId === CUSTOM_SCRIPT_ID;
+  const hasRoles = !custom || customCharacters.some(role => customRoleIds.includes(role.id));
   const practice = wantsPractice || small || unreleased;
   const [error, setError] = useState('');
   const [busy, setBusy] = useBusy();
@@ -244,6 +248,7 @@ function NewGame({ group, after, onCreated }: {
       const r = await api<{ gameId: string; roomCode: string; stCode: string }>('/api/games', {
         method: 'POST',
         body: { groupCode: group.groupCode, scriptId, playerCount: count, isPractice: practice,
+          ...(custom ? { customRoleIds } : {}),
           storyteller: existing ? { playerId: existing.id } : { newName: stName },
           ...(after ? { previousGameId: after.gameId } : {}), ...(playMode ? { playMode } : {}) },
       });
@@ -268,6 +273,7 @@ function NewGame({ group, after, onCreated }: {
             {SCRIPT_IDS.map(id => <option key={id} value={id}>{getScript(id).name}</option>)}
           </Select>
         </div>
+        {custom && <CustomScriptPicker selected={customRoleIds} onSelect={setCustomRoleIds} disabled={busy} />}
         <div>
           <Label>Players</Label>
           <div className="flex items-center gap-3">
@@ -304,7 +310,7 @@ function NewGame({ group, after, onCreated }: {
         {small && <p className="-mt-3 text-sm text-mist">Under 5 players isn&apos;t an official game size, so it&apos;s saved as practice.</p>}
         {unreleased && !small && <p className="-mt-3 text-sm text-mist">This script isn&apos;t released yet, so the game is saved as practice.</p>}
         <ErrorText>{error}</ErrorText>
-        <Button type="submit" disabled={!stName.trim() || busy}>Create game</Button>
+        <Button type="submit" disabled={!stName.trim() || !hasRoles || busy}>Create game</Button>
       </form>
     </Card>
   );

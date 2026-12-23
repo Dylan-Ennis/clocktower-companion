@@ -23,7 +23,7 @@ export function isShifter(characterId: string): boolean {
 
 interface BagOption {
   demon: string | null;
-  shiftingMinion: string | null;
+  shiftingMinions: string[];
   outsiderShift: number;
   need: Distribution;
   missing: Distribution;
@@ -33,19 +33,22 @@ interface BagOption {
 function bagOptions(have: Record<Kind, string[]>, playerCount: number): BagOption[] {
   const base = distributionFor(playerCount);
   const demons = have.demon.length ? have.demon : [null];
-  const shifters = base.minion ? have.minion.filter(isShifter) : [];
+  const shifterGroups: string[][] = [[]];
+  for (const shifter of have.minion.filter(isShifter)) {
+    shifterGroups.push(...shifterGroups.filter(group => group.length < base.minion).map(group => [...group, shifter]));
+  }
   const otherMinions = have.minion.filter(id => !isShifter(id)).length;
-  const options = demons.flatMap(demon => [null, ...shifters].flatMap(shiftingMinion => {
-    const picked = [shiftingMinion, demon].filter((id): id is string => id !== null);
+  const options = demons.flatMap(demon => shifterGroups.flatMap(shiftingMinions => {
+    const picked = demon ? [...shiftingMinions, demon] : shiftingMinions;
     const shifts = playerCount < OFFICIAL_MIN_PLAYERS ? [0] : outsiderShiftsFor(picked, playerCount);
     return shifts.map(outsiderShift => {
       const need = distributionFor(playerCount, { outsiderShift });
       return {
-        demon, shiftingMinion, outsiderShift, need,
+        demon, shiftingMinions, outsiderShift, need,
         missing: {
           townsfolk: Math.max(0, need.townsfolk - have.townsfolk.length),
           outsider: Math.max(0, need.outsider - have.outsider.length),
-          minion: Math.max(0, need.minion - otherMinions - Number(shiftingMinion !== null)),
+          minion: Math.max(0, need.minion - otherMinions - shiftingMinions.length),
           demon: Number(demon === null),
         },
       };
@@ -85,10 +88,10 @@ export function poolNeeds(characters: readonly PoolCharacter[], playerCount: num
  */
 export function poolShortfall(characters: readonly PoolCharacter[], playerCount: number, pool: readonly string[]): string[] {
   const have = tickedByKind(characters, pool);
-  const { need, missing, shiftingMinion, demon, outsiderShift } = poolOption(have, playerCount);
-  const shifter = outsiderShift ? shiftingMinion ?? demon : null;
-  const shifterName = shifter && characters.find(c => c.id === shifter)?.name;
-  const why = shifterName ? `, as the ${shifterName} will be in play` : '';
+  const { need, missing, shiftingMinions, demon, outsiderShift } = poolOption(have, playerCount);
+  const shifters = outsiderShift ? [...shiftingMinions, ...(demon && isShifter(demon) ? [demon] : [])] : [];
+  const names = shifters.flatMap(id => characters.find(c => c.id === id)?.name ?? []);
+  const why = names.length ? `, as ${names.map(name => `the ${name}`).join(' and ')} will be in play` : '';
   const word: Record<Kind, [string, string]> = {
     townsfolk: ['Townsfolk', 'Townsfolk'], outsider: ['Outsider', 'Outsiders'], minion: ['Minion', 'Minions'], demon: ['Demon', 'Demons'],
   };

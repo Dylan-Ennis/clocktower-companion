@@ -77,7 +77,7 @@ const AFTER_FIRST_USE = `(np.kind <> 'repeat' or not exists (
 export const HIDDEN_PROMPT = 'np.waits_for_seat_id is not null and np.released_at is null';
 
 const OPEN_PROMPT = `
-  select ${PROMPT_COLUMNS}, g.script_id
+  select ${PROMPT_COLUMNS}, g.script_id, g.custom_role_ids
   from night_prompts np join games g on g.id = np.game_id
   where np.game_id = $1 and np.seat_id = $2 and np.phase = g.current_phase and ${IS_OPEN} and ${AFTER_FIRST_USE}`;
 
@@ -264,8 +264,10 @@ export async function hasOpenPrompt(db: Db, seat: SeatRow): Promise<boolean> {
   return rows.length > 0;
 }
 
-function characterOptions(prompt: PromptRow, scriptId: string) {
-  const characters = charactersForScript(scriptId);
+type PromptScript = { script_id: string; custom_role_ids: string[] | null };
+
+function characterOptions(prompt: PromptRow, script: PromptScript) {
+  const characters = charactersForScript(script.script_id, script.custom_role_ids);
   return moduleOrNull(prompt.acting_character_id)?.promptGoodCharacter
     ? characters.filter(character => character.defaultAlignment === 'good')
     : characters;
@@ -281,7 +283,7 @@ function targetRules(p: PromptRow, snapshot: SnapshotSeat[]) {
 
 /** The oldest open prompt for this seat tonight, or null. */
 export async function openPrompt(db: Db, seat: SeatRow): Promise<PromptView | null> {
-  const { rows } = await db.query<PromptRow & { script_id: string }>(`${OPEN_PROMPT} order by np.kind = 'repeat', np.sent_at, np.kind limit 1`, [seat.gameId, seat.id]);
+  const { rows } = await db.query<PromptRow & PromptScript>(`${OPEN_PROMPT} order by np.kind = 'repeat', np.sent_at, np.kind limit 1`, [seat.gameId, seat.id]);
   const p = rows[0];
   if (!p) return null;
   const snapshot = await loadSnapshot(db, seat.gameId, p.phase);
@@ -296,18 +298,18 @@ export async function openPrompt(db: Db, seat: SeatRow): Promise<PromptView | nu
     players: snapshot.map(s => ({
       seatId: s.seatId, displayName: s.displayName, seatNumber: s.seatNumber, alive: s.aliveAtDusk && !s.looksDead, isYou: s.seatId === seat.id,
     })),
-    ...(p.choose_character ? { characters: characterOptions(p, p.script_id).map(c => ({ id: c.id, name: c.name })) } : {}),
+    ...(p.choose_character ? { characters: characterOptions(p, p).map(c => ({ id: c.id, name: c.name })) } : {}),
   };
 }
 
 /** Whether a choice answers this prompt. The phone already keeps to it, but a phone is never trusted. */
-function answers(p: PromptRow, seatId: string, scriptId: string, snapshot: SnapshotSeat[], targets: string[], characterId: string | null): boolean {
+function answers(p: PromptRow, seatId: string, script: PromptScript, snapshot: SnapshotSeat[], targets: string[], characterId: string | null): boolean {
   if (p.optional && targets.length === 0 && characterId === null) return true; // nobody
   const rules = targetRules(p, snapshot);
   return targets.length === p.choose_count
     && new Set(targets).size === targets.length
     && targets.every(t => snapshot.some(s => s.seatId === t && mayChoose(rules, seatId, s)))
-    && (p.choose_character ? characterOptions(p, scriptId).some(c => c.id === characterId) : characterId === null);
+    && (p.choose_character ? characterOptions(p, script).some(c => c.id === characterId) : characterId === null);
 }
 
 /** Records the player's choice. The response never echoes it back. */
@@ -339,9 +341,8 @@ export async function submitPrompt(db: Db, seat: SeatRow, input: {
     const playerOf = new Map(snapshot.map(s => [s.seatId, s.playerId]));
     const targets = input.targetSeatIds;
     const characterId = input.characterId ?? null;
-    const { rows: [{ script_id: scriptId }] } = await tx.query<{ script_id: string }>('select script_id from games where id = $1', [seat.gameId]);
     // Throwing rolls back the claim, so the prompt stays open for a corrected choice.
-    if (!answers(p, seat.id, scriptId, snapshot, targets, characterId)) {
+    if (!answers(p, seat.id, game, snapshot, targets, characterId)) {
       throw new AppError('INVALID_TARGETS', p.choose_character ? 'That choice does not fit. Choose again.' : 'Choose the right number of players');
     }
     const [t1, t2, t3] = targets.map(t => playerOf.get(t)!);

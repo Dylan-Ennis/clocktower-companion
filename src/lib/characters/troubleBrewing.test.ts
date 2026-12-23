@@ -71,7 +71,7 @@ describe('many scripts', () => {
     expect(scriptsList().map(s => s.id)).toContain('trouble-brewing');
   });
   it('lists the released scripts in the standard selector', () => {
-    expect(playableScriptIds(false)).toEqual(['trouble-brewing', 'bad-moon-rising', 'sects-and-violets']);
+    expect(playableScriptIds(false)).toEqual(['trouble-brewing', 'bad-moon-rising', 'sects-and-violets', 'custom']);
   });
   it('editionOf maps a character to its edition', () => {
     expect(editionOf('imp')).toBe('tb');

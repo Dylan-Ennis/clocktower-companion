@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState, useSyncExternalStore } from 'react';
+import { useCallback, useMemo, useState, useSyncExternalStore } from 'react';
 import { teamStyle } from '@/components/ui';
 import { storage } from '@/lib/client/api';
 import { poolNeeds, tickedByKind } from '@/lib/rules/pool';
@@ -12,9 +12,9 @@ const KINDS = ['townsfolk', 'outsider', 'minion', 'demon'] as const;
 const PLURAL: Record<(typeof KINDS)[number], string> = { townsfolk: 'Townsfolk', outsider: 'Outsiders', minion: 'Minions', demon: 'Demons' };
 const noopSubscribe = () => () => {};
 // The stored text itself, so the same answer comes back until it changes.
-const readStored = () => {
+const readStored = (key: string) => {
   try {
-    return window.localStorage.getItem(OFF_KEY) ?? '';
+    return window.localStorage.getItem(key) ?? '';
   } catch {
     return '';
   }
@@ -39,8 +39,10 @@ export interface DrawPoolState {
 }
 
 /** The pool for "Draw from the bag": the whole script until the Storyteller unticks something. */
-export function useDrawPool(characters: StCharacter[]): DrawPoolState {
-  const stored = useSyncExternalStore(noopSubscribe, readStored, () => '');
+export function useDrawPool(characters: StCharacter[], customGameId?: string): DrawPoolState {
+  const key = customGameId ? `${OFF_KEY}_${customGameId}` : OFF_KEY;
+  const readPool = useCallback(() => readStored(key), [key]);
+  const stored = useSyncExternalStore(noopSubscribe, readPool, () => '');
   const [picked, setPicked] = useState<string[] | null>(null);
   return useMemo(() => {
     const drawable = characters.filter(c => (KINDS as readonly string[]).includes(c.team)).map(c => c.id);
@@ -54,10 +56,10 @@ export function useDrawPool(characters: StCharacter[]): DrawPoolState {
         const keep = new Set(ids);
         const next = drawable.filter(id => !keep.has(id));
         setPicked(next);
-        storage.set(OFF_KEY, next);
+        storage.set(key, next);
       },
     };
-  }, [characters, picked, stored]);
+  }, [characters, picked, stored, key]);
 }
 
 /** The checklist: every character of the script by kind, with how many of each the game needs. */

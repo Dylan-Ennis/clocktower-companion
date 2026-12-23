@@ -79,12 +79,13 @@ export async function settleSeats(tx: Db, gameId: string, playerIds: string[]): 
     saved.filter(r => r.cause !== null).map(row => ({ ...together(row), row })), seeming.map(e => ({ ...together(e), effect: 'appears_dead' as const })),
   ).map(d => d.row));
   const rows = saved.filter(r => r.cause === null || real.has(r));
+  const { rows: [game] } = await tx.query<{ script_id: string }>('select script_id from games where id = $1', [gameId]);
   const { rows: atDusk } = await tx.query<{ phase: string; character_id: string; acting_character_id: string }>(
     `select np.phase, np.character_id, np.acting_character_id from night_prompts np join seats s on s.id = np.seat_id
      where np.game_id = $1 and np.kind = 'dusk' and np.phase = any($2::text[]) order by s.seat_number`,
     [gameId, [...new Set(rows.filter(r => r.acting === null).map(r => r.phase))]]);
-  const placeOf = (r: (typeof rows)[number]) => (r.acting !== null ? stepOrder(r.phase, r.acting) : placeWithoutStep(
-    r.phase, r.source, atDusk.filter(s => s.phase === r.phase).map(s => ({ characterId: s.character_id, actingAs: s.acting_character_id }))));
+  const placeOf = (r: (typeof rows)[number]) => (r.acting !== null ? stepOrder(r.phase, r.acting, game.script_id) : placeWithoutStep(
+    r.phase, r.source, atDusk.filter(s => s.phase === r.phase).map(s => ({ characterId: s.character_id, actingAs: s.acting_character_id })), game.script_id));
   rows.sort((a, b) => phaseRank(a.phase) - phaseRank(b.phase) || placeOf(a) - placeOf(b) || Number(a.cause !== null) - Number(b.cause !== null));
   for (const playerId of new Set(playerIds)) {
     const last = rows.findLast(r => r.player_id === playerId);
@@ -100,12 +101,12 @@ interface Who { characterId: string; alignment: string }
 /** This phase's role changes of one player, in night order (one with no step comes first). */
 async function roleChangesOf(tx: Db, gameId: string, phase: string, playerId: string): Promise<{ id: string; from: Who; to: Who }[]> {
   const { rows } = await tx.query<{
-    id: string; from_character_id: string; from_alignment: string; to_character_id: string; to_alignment: string; acting: string | null;
+    id: string; from_character_id: string; from_alignment: string; to_character_id: string; to_alignment: string; acting: string | null; script_id: string;
   }>(
-    `select rc.id, rc.from_character_id, rc.from_alignment, rc.to_character_id, rc.to_alignment, a.character_id_used as acting
-     from role_changes rc left join night_actions a on a.id = rc.step_action_id
+    `select rc.id, rc.from_character_id, rc.from_alignment, rc.to_character_id, rc.to_alignment, a.character_id_used as acting, g.script_id
+     from role_changes rc join games g on g.id = rc.game_id left join night_actions a on a.id = rc.step_action_id
      where rc.game_id = $1 and rc.phase = $2 and rc.player_id = $3 order by rc.recorded_at nulls first, rc.id`, [gameId, phase, playerId]);
-  return rows.sort((a, b) => stepOrder(phase, a.acting) - stepOrder(phase, b.acting)).map(r => ({
+  return rows.sort((a, b) => stepOrder(phase, a.acting, a.script_id) - stepOrder(phase, b.acting, b.script_id)).map(r => ({
     id: r.id, from: { characterId: r.from_character_id, alignment: r.from_alignment }, to: { characterId: r.to_character_id, alignment: r.to_alignment },
   }));
 }

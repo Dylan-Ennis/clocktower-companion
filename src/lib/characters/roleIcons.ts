@@ -1,3 +1,5 @@
+import { CUSTOM_SCRIPT_ID, sourceScriptForCharacter } from '@/lib/characters';
+
 const ICON_SCRIPTS = new Set(['trouble-brewing', 'bad-moon-rising', 'sects-and-violets']);
 const TRAVELLER_EDITIONS = new Map([
   ['trouble-brewing', 'tb'],
@@ -7,8 +9,9 @@ const TRAVELLER_EDITIONS = new Map([
 
 /** A role fragment selects a view inside the script's public sprite without a role-specific request. */
 export function roleIconUrl(scriptId: string, roleId: string): string | undefined {
-  if (!ICON_SCRIPTS.has(scriptId)) return undefined;
-  return `/role-icons/${scriptId}.svg#${encodeURIComponent(roleId)}`;
+  const source = scriptId === CUSTOM_SCRIPT_ID ? sourceScriptForCharacter(roleId)?.id : scriptId;
+  if (!source || !ICON_SCRIPTS.has(source)) return undefined;
+  return `/role-icons/${source}.svg#${encodeURIComponent(roleId)}`;
 }
 
 /** Publisher-hosted neutral artwork for the public character reference. */

@@ -105,6 +105,7 @@ export function setupDraft(value: unknown): SetupDraft {
     scriptId: str(o, 'scriptId', 40),
     characterIds: strArray(o, 'characterIds', MAX_PLAYERS),
     drunkShownCharacterId: optStr(o, 'drunkShownCharacterId', 40),
+    ...(o.lunaticShownCharacterId === undefined ? {} : { lunaticShownCharacterId: optStr(o, 'lunaticShownCharacterId', 40) }),
     bluffs: strArray(o, 'bluffs', 3),
     redHerringSeatNumber: o.redHerringSeatNumber == null ? null : int(o, 'redHerringSeatNumber'),
   };

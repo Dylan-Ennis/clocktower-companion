@@ -4,7 +4,7 @@ import dynamic from 'next/dynamic';
 import Image from 'next/image';
 import { useState } from 'react';
 import { Input } from '@/components/ui';
-import { getScript } from '@/lib/characters';
+import { CUSTOM_SCRIPT_ID, getScript } from '@/lib/characters';
 import { roleIconUrl, travellerIconUrl } from '@/lib/characters/roleIcons';
 import { scriptSheet, type SheetTeam } from '@/lib/characters/sheet';
 import { travellersFor } from '@/lib/characters/travellers';
@@ -35,15 +35,17 @@ const ROLE_CARD = 'flex items-start gap-3 rounded-xl border border-parchment/10 
 const VIEW_BUTTON = 'min-h-10 rounded-lg px-2 py-1 text-base font-semibold leading-tight text-mist hover:text-parchment aria-pressed:bg-parchment aria-pressed:text-ink';
 
 /** Role index and original reference sheet for the game's script. */
-export function CharacterSheet({ phase, scriptId, onBack }: { phase: string | null; scriptId: string; onBack: () => void }) {
+export function CharacterSheet({ phase, scriptId, customRoleIds, onBack }: {
+  phase: string | null; scriptId: string; customRoleIds?: readonly string[]; onBack: () => void;
+}) {
   const { name: scriptName } = getScript(scriptId);
   const pdfUrl = SCRIPT_PDFS.get(scriptId);
   const [showPdf, setShowPdf] = useState(false);
   const [search, setSearch] = useState('');
   const query = search.trim().toLowerCase();
-  const travellers = travellersFor(scriptId).filter(role => role.scriptId === scriptId);
+  const travellers = travellersFor(scriptId, customRoleIds).filter(role => scriptId === CUSTOM_SCRIPT_ID || role.scriptId === scriptId);
   const groups = [
-    ...scriptSheet(scriptId),
+    ...scriptSheet(scriptId, customRoleIds),
     { team: 'traveller' as const, label: 'Travellers', characters: travellers },
   ].map(group => ({
     ...group,
@@ -84,7 +86,7 @@ export function CharacterSheet({ phase, scriptId, onBack }: { phase: string | nu
               <ul className="flex flex-col gap-2.5">
                 {group.characters.map(role => {
                   const iconUrl = group.team === 'traveller'
-                    ? travellerIconUrl(scriptId, role.id)
+                    ? travellerIconUrl('scriptId' in role ? role.scriptId : scriptId, role.id)
                     : roleIconUrl(scriptId, role.id);
                   return (
                     <li key={role.id} className={ROLE_CARD}>

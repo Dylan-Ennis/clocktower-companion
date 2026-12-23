@@ -31,6 +31,8 @@ export type TableView = {
   playMode: 'in_person' | 'online';
   /** The game's script, for the phones' character sheet (the whole script, never the bag). */
   scriptId: string;
+  /** The Custom script's public roster. It contains no seat assignments. */
+  customRoleIds?: string[];
   /** Online games: today's nominations and the vote going round, by seat number. Null in person. */
   online: OnlineTable | null;
 };
@@ -86,9 +88,10 @@ export async function tableView(db: Db, gameId: string, opts: { now?: Date } = {
   const { rows: [g] } = await db.query<{
     room_code: string; status: TableView['status']; current_phase: string | null; winning_team: 'good' | 'evil' | null;
     day_timer_ends_at: Date | string | null; now: Date | string; play_mode: 'in_person' | 'online'; script_id: string;
+    custom_role_ids: string[] | null;
   }>(
     `select room_code, status::text as status, current_phase, winning_team::text as winning_team, day_timer_ends_at, now() as now,
-            play_mode::text as play_mode, script_id
+            play_mode::text as play_mode, script_id, custom_role_ids
      from games where id = $1`, [gameId]);
   if (!g) throw new AppError('NOT_FOUND', 'Game not found');
 
@@ -121,6 +124,7 @@ export async function tableView(db: Db, gameId: string, opts: { now?: Date } = {
     winningTeam: g.status === 'ended' ? g.winning_team : null,
     playMode: g.play_mode,
     scriptId: g.script_id,
+    ...(g.custom_role_ids ? { customRoleIds: g.custom_role_ids } : {}),
     online: g.play_mode === 'online' ? await onlineTable(db, gameId, byDay ? g.current_phase! : null, opts.now ?? new Date()) : null,
   };
 }

@@ -1,6 +1,7 @@
 import type { Db } from '@/server/db';
 import { getCharacter } from '@/lib/characters';
 import { effectCounts } from '@/lib/characters/abilities/health';
+import { countsLaterWake } from '@/lib/characters/abilities/jinxes';
 import { buildNightState } from '@/lib/characters/abilities/state';
 import type { EffectKind } from '@/lib/characters/abilities/types';
 import {
@@ -142,20 +143,24 @@ export async function loadInfoGrimoire(tx: Db, gameId: string, phase: string, lo
   /**
    * Who woke before this receiver's step: a real prompt (answered or not) or info of their own
    * tonight, and alive just before their step (or one who acts when dead), or a triggered prompt.
+   * A jinx may also let the receiver count a wake later on the checklist.
    */
   const wokeBefore = (receiverSeatId: string): string[] => {
     if (!tonight) return [];
     const at = tonight.steps.findIndex(s => s.seatId === receiverSeatId);
     const upTo = at < 0 ? tonight.steps.length : at;
-    return wokenSeats(tonight.steps.slice(0, upTo).flatMap((s, i) => {
+    const receiver = tonight.steps[at]?.actingAs;
+    return wokenSeats(tonight.steps.flatMap((s, i) => {
       if (s.seatId === '') return [];
+      const laterWake = i >= upTo && countsLaterWake(receiver, s.actingAs);
+      if (i >= upTo && !laterWake) return [];
       if (triggeredSeats.has(s.seatId)) return [{ seatId: s.seatId, woke: true }];
       // Info told at Start belongs to who they really are (the Lunatic acts as a Demon).
       const kind = infoKindFor(s.actingAs) ?? startInfoKindFor(tonight.seats.find(x => x.seatId === s.seatId)?.characterId ?? s.actingAs);
       const ownInfo = !!kind && !answersOnTrigger(kind)
         && suggestInfo(kind, contextFor(s.seatId)) !== null;
       const awake = !!moduleOrNull(s.actingAs)?.actsWhenDead || buildNightState(tonight, i).seats.some(x => x.seatId === s.seatId && x.alive);
-      return [{ seatId: s.seatId, woke: (realPromptSeats.has(s.seatId) || ownInfo) && awake }];
+      return [{ seatId: s.seatId, woke: (realPromptSeats.has(s.seatId) || ownInfo || laterWake) && awake }];
     }), exorcised);
   };
   return (receiverSeatId, repeat) => ({

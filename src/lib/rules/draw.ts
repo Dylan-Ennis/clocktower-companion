@@ -1,4 +1,4 @@
-import { charactersForScript } from '@/lib/characters';
+import { charactersForScript, type Team } from '@/lib/characters';
 import { fittingBags, isShifter, tickedByKind } from '@/lib/rules/pool';
 import { canBeShown, distributionFor, shownTeamOf } from '@/lib/rules/setup';
 
@@ -34,8 +34,8 @@ function pick<T>(items: readonly T[], rng: () => number): T {
  * changes the Outsider count is left out, or put in, when the pool only fits one way.
  * Throws when the pool can't fill the game (poolShortfall says why).
  */
-export function drawBag(scriptId: string, playerCount: number, rng: () => number, pool?: readonly string[]): string[] {
-  const characters = charactersForScript(scriptId);
+export function drawBag(scriptId: string, playerCount: number, rng: () => number, pool?: readonly string[], customRoleIds?: readonly string[]): string[] {
+  const characters = charactersForScript(scriptId, customRoleIds);
   const ticked = pool ?? characters.map(c => c.id);
   const have = tickedByKind(characters, ticked);
   const take = (team: 'townsfolk' | 'outsider' | 'minion' | 'demon', n: number) => shuffle(have[team], rng).slice(0, n);
@@ -49,26 +49,27 @@ export function drawBag(scriptId: string, playerCount: number, rng: () => number
     ? firstDemon
     : pick([...new Set(fitting.map(option => option.demon!))], rng);
   const options = fitting.filter(option => option.demon === demon);
-  const drawnShifters = minions.filter(isShifter);
-  let shifter: string | null = drawnShifters[0] ?? null;
-  if (drawnShifters.length > 1 || minions.length !== base.minion || !options.some(option => option.shiftingMinion === shifter)) {
+  const drawnShifters = new Set(minions.filter(isShifter));
+  let matchingBags = options.filter(({ shiftingMinions }) =>
+    shiftingMinions.length === drawnShifters.size && shiftingMinions.every(id => drawnShifters.has(id)));
+  if (minions.length !== base.minion || !matchingBags.length) {
     const others = have.minion.filter(m => !isShifter(m));
-    shifter = options.some(option => option.shiftingMinion === null)
-      ? null
-      : pick([...new Set(options.map(option => option.shiftingMinion))], rng);
-    minions = shifter ? [shifter, ...shuffle(others, rng).slice(0, base.minion - 1)] : shuffle(others, rng).slice(0, base.minion);
+    const shifters = options.find(option => !option.shiftingMinions.length)?.shiftingMinions
+      ?? pick([...new Set(options.map(option => option.shiftingMinions))], rng);
+    minions = [...shifters, ...shuffle(others, rng).slice(0, base.minion - shifters.length)];
+    matchingBags = options.filter(option => option.shiftingMinions === shifters);
   }
-  const counts = pick(options.filter(option => option.shiftingMinion === shifter), rng).need;
+  const counts = pick(matchingBags, rng).need;
   const outsiders = take('outsider', counts.outsider);
   const townsfolk = take('townsfolk', counts.townsfolk);
   return shuffle([demon, ...minions, ...outsiders, ...townsfolk], rng);
 }
 
 /** Draws the character a player believes they are, using all characters on the script as candidates. */
-export function drawShownCharacter(scriptId: string, bag: readonly string[], rng: () => number): string | null {
-  const team = bag.map(shownTeamOf).find(Boolean);
+export function drawShownCharacter(scriptId: string, bag: readonly string[], rng: () => number, customRoleIds?: readonly string[], wanted?: Team): string | null {
+  const team = bag.map(shownTeamOf).find(showsAs => showsAs && (wanted === undefined || showsAs === wanted));
   if (!team) return null;
   const inPlay = new Set(bag);
-  const candidates = charactersForScript(scriptId).filter(c => canBeShown(team, c, inPlay));
+  const candidates = charactersForScript(scriptId, customRoleIds).filter(c => canBeShown(team, c, inPlay));
   return candidates.length > 0 ? pick(candidates, rng).id : null;
 }

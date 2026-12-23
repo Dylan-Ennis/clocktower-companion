@@ -16,6 +16,7 @@ function parseSetup(v: unknown): Parameters<typeof saveSetup>[2] {
       return { seatId: str(x, 'seatId', 64), characterId: str(x, 'characterId', 40) };
     }),
     drunkShownCharacterId: optStr(o, 'drunkShownCharacterId', 40),
+    ...(o.lunaticShownCharacterId === undefined ? {} : { lunaticShownCharacterId: optStr(o, 'lunaticShownCharacterId', 40) }),
     bluffs: strArray(o, 'bluffs', 3).filter(Boolean),
     redHerringSeatId: optStr(o, 'redHerringSeatId', 64),
     ...(pool ? { pool } : {}),

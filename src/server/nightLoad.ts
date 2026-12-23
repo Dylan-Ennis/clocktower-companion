@@ -6,7 +6,7 @@
  */
 import type { Db } from '@/server/db';
 import { grantsAbility, travellerGrants, type TravellerGrant } from '@/server/travellerAbilityState';
-import { getCharacter, type Alignment } from '@/lib/characters';
+import { characterNightOrder, getCharacter, type Alignment } from '@/lib/characters';
 import { moduleOrNull } from '@/lib/characters/abilities/registry';
 import { resolution } from '@/lib/characters/abilities/resolution';
 import { sourceNeeds, type NightInput, type NightStep } from '@/lib/characters/abilities/state';
@@ -41,6 +41,7 @@ export interface NightGame {
   status: string;
   current_phase: string | null;
   script_id: string;
+  custom_role_ids: string[] | null;
   player_count: number;
   st_channel_key: string;
   /** The table screen's doorbell channel: rung whenever something the whole room can see changes. */
@@ -56,7 +57,7 @@ export function nightNumber(phase: string): number {
 export async function lockNightGame(tx: Db, gameId: string): Promise<NightGame> {
   if (!isUuid(gameId)) throw new AppError('NOT_FOUND', 'Game not found');
   const { rows } = await tx.query<NightGame>(
-    'select id, status, current_phase, script_id, player_count, st_channel_key, table_channel_key, play_mode::text as play_mode from games where id = $1 for update',
+    'select id, status, current_phase, script_id, custom_role_ids, player_count, st_channel_key, table_channel_key, play_mode::text as play_mode from games where id = $1 for update',
     [gameId],
   );
   if (!rows[0]) throw new AppError('NOT_FOUND', 'Game not found');
@@ -238,10 +239,10 @@ export function demonInPlay(snapshot: Pick<SnapshotSeat, 'characterId'>[]): stri
 }
 
 /** Whether a character acts after the Demon in play on nights after the first. */
-export function actsAfterDemon(characterId: string, demonCharacterId: string | null): boolean {
+export function actsAfterDemon(characterId: string, demonCharacterId: string | null, scriptId?: string): boolean {
   if (demonCharacterId === null) return false;
-  const order = getCharacter(characterId).otherNightOrder;
-  const demon = getCharacter(demonCharacterId).otherNightOrder;
+  const order = characterNightOrder(getCharacter(characterId), 2, scriptId);
+  const demon = characterNightOrder(getCharacter(demonCharacterId), 2, scriptId);
   return order !== null && demon !== null && order > demon;
 }
 
@@ -254,15 +255,15 @@ export function actsAfterDemon(characterId: string, demonCharacterId: string | n
  * who acts after the Demon on other nights. `seats`: that night's, as they were at dusk. Within a
  * day nothing has a place, so it is the same for all.
  */
-export function placeWithoutStep(phase: string, sourceCharacterId: string | null, seats: Pick<SnapshotSeat, 'characterId' | 'actingAs'>[]): number {
+export function placeWithoutStep(phase: string, sourceCharacterId: string | null, seats: Pick<SnapshotSeat, 'characterId' | 'actingAs'>[], scriptId?: string): number {
   if (!phase.startsWith('N')) return 0;
-  const orderOf = (characterId: string) => getCharacter(characterId)[phase === 'N1' ? 'firstNightOrder' : 'otherNightOrder'];
+  const orderOf = (characterId: string) => characterNightOrder(getCharacter(characterId), nightNumber(phase), scriptId);
   const own = sourceCharacterId ? orderOf(sourceCharacterId) : null;
   if (own !== null) return own + 0.5;
   const demon = demonInPlay(seats);
   const demons = demon === null ? null : orderOf(demon);
   if (demons !== null) return demons + 0.5;
-  const later = seats.filter(s => actsAfterDemon(s.actingAs, demon)).flatMap(s => orderOf(s.actingAs) ?? []);
+  const later = seats.filter(s => actsAfterDemon(s.actingAs, demon, scriptId)).flatMap(s => orderOf(s.actingAs) ?? []);
   return later.length ? Math.min(...later) - 0.5 : Number.MAX_SAFE_INTEGER;
 }
 
@@ -291,8 +292,9 @@ export interface LoadedNight extends NightInput {
 export async function loadNight(tx: Db, gameId: string, phase: string, snapshot: SnapshotSeat[]): Promise<LoadedNight> {
   const night = nightNumber(phase);
   const { facts, actions, overrides, lastNight } = await loadFacts(tx, gameId, phase, snapshot);
-  const saved = await savedResults(tx, gameId, phase, actions, snapshot);
-  const { rows: [game] } = await tx.query<{ script_id: string; player_count: number }>('select script_id, player_count from games where id = $1', [gameId]);
+  const { rows: [game] } = await tx.query<{ script_id: string; player_count: number; custom_role_ids: string[] | null }>(
+    'select script_id, player_count, custom_role_ids from games where id = $1', [gameId]);
+  const saved = await savedResults(tx, gameId, phase, actions, snapshot, game.script_id);
   const carried = await loadCarriedEffects(tx, gameId, phase);
   const wakeFacts = { ...(await loadWakeFacts(tx, gameId, night)), carried };
   const seatsById = new Map(snapshot.map(s => [s.seatId, s]));
@@ -301,16 +303,16 @@ export async function loadNight(tx: Db, gameId: string, phase: string, snapshot:
     const revivals = saved.ofAction.get(a.id)?.revivals;
     if (!revivals?.length) continue;
     const source = seatsById.get(a.seatId)!;
-    const at = nightOrderFor(source.characterId, getCharacter(a.actingAs), night);
+    const at = nightOrderFor(source.characterId, getCharacter(a.actingAs), night, game.script_id);
     for (const { seatId } of revivals) {
       const target = seatsById.get(seatId);
       if (!target) continue;
-      const turn = nightOrderFor(target.characterId, getCharacter(target.actingAs), night);
+      const turn = nightOrderFor(target.characterId, getCharacter(target.actingAs), night, game.script_id);
       if (at !== null && turn !== null && at < turn) revivedBeforeTurn.add(seatId);
     }
   }
   const checklist = buildNightChecklist({
-    scriptId: game.script_id, night, playerCount: game.player_count, seats: snapshot, revivedBeforeTurn,
+    scriptId: game.script_id, customRoleIds: game.custom_role_ids, night, playerCount: game.player_count, seats: snapshot, revivedBeforeTurn,
     confirmed: actions.filter(a => a.outcome !== null), ...wakeFacts,
   });
   const repeatPrompts = snapshot.some(s => s.repeatAbility)
@@ -323,14 +325,14 @@ export async function loadNight(tx: Db, gameId: string, phase: string, snapshot:
     const seat = seatsById.get(step.seatId);
     const repeat = repeatPrompts.find(p => p.seat_id === step.seatId);
     return [{
-      seatId: step.seatId, actingAs: step.actingAs, order: nightOrderFor(step.characterId, getCharacter(step.actingAs), night) ?? Number.POSITIVE_INFINITY,
+      seatId: step.seatId, actingAs: step.actingAs, order: nightOrderFor(step.characterId, getCharacter(step.actingAs), night, game.script_id) ?? Number.POSITIVE_INFINITY,
       action, confirmed: action ? (saved.ofAction.get(action.id) ?? null) : null,
       ...(step.repeat ? { repeat: true } : {}),
       ...(action && saved.revivalEffects.has(action.id) ? { revivalEffects: saved.revivalEffects.get(action.id)! } : {}),
       waiting: step.repeat ? !!repeat && !repeat.submitted_at : !!seat?.realPrompt && !seat.answered,
     }];
   });
-  if (saved.byHand) addDeathsByHand(steps, saved.byHand, phase, snapshot);
+  if (saved.byHand) addDeathsByHand(steps, saved.byHand, phase, snapshot, game.script_id);
   return {
     night, overrides, checklist, actions, facts, steps, lastNight, carried, today: wakeFacts.today,
     seed: `${gameId}:${phase}`,
@@ -348,9 +350,9 @@ export async function loadNight(tx: Db, gameId: string, phase: string, snapshot:
 }
 
 /** Puts what was saved tonight without a step among the steps, each death at its place (`placeWithoutStep`), with what it left. */
-function addDeathsByHand(steps: LoadedStep[], saved: Resolution, phase: string, snapshot: SnapshotSeat[]): void {
-  const byHand = placeWithoutStep(phase, null, snapshot);
-  const deaths = saved.deaths.map(d => ({ d, at: placeWithoutStep(phase, d.sourceCharacterId || null, snapshot) }));
+function addDeathsByHand(steps: LoadedStep[], saved: Resolution, phase: string, snapshot: SnapshotSeat[], scriptId: string): void {
+  const byHand = placeWithoutStep(phase, null, snapshot, scriptId);
+  const deaths = saved.deaths.map(d => ({ d, at: placeWithoutStep(phase, d.sourceCharacterId || null, snapshot, scriptId) }));
   const effects = saved.effects.map(e => ({ e, at: deaths.find(({ d }) => d.seatId === e.seatId)?.at ?? byHand }));
   for (const at of new Set([...deaths.map(d => d.at), ...(saved.roleChanges.length ? [byHand] : [])])) {
     const confirmed = {
@@ -364,7 +366,7 @@ function addDeathsByHand(steps: LoadedStep[], saved: Resolution, phase: string, 
 }
 
 /** What tonight's confirmed steps saved, read back from their rows, and what has no step: deaths marked by hand, with what they left. */
-async function savedResults(tx: Db, gameId: string, phase: string, actions: LoadedAction[], snapshot: SnapshotSeat[]): Promise<{
+async function savedResults(tx: Db, gameId: string, phase: string, actions: LoadedAction[], snapshot: SnapshotSeat[], scriptId: string): Promise<{
   ofAction: Map<string, Resolution>; byHand: Resolution | null; alignmentAtDusk: Map<string, Alignment>;
   revivalEffects: Map<string, ActiveEffect[]>;
 }> {
@@ -401,7 +403,7 @@ async function savedResults(tx: Db, gameId: string, phase: string, actions: Load
      from role_changes where game_id = $1 and phase = $2 order by recorded_at nulls first, id`, [gameId, phase]);
   // In night order, so the first change of a player says the side they were on at dusk (`settleRole` keeps it so).
   const actingOf = (stepActionId: string | null) => actions.find(a => a.id === stepActionId)?.actingAs ?? null;
-  changes.sort((a, b) => stepOrder(phase, actingOf(a.step_action_id)) - stepOrder(phase, actingOf(b.step_action_id)));
+  changes.sort((a, b) => stepOrder(phase, actingOf(a.step_action_id), scriptId) - stepOrder(phase, actingOf(b.step_action_id), scriptId));
   const read = new Set<string>();
   for (const c of changes) {
     const seatId = seatOf(c.player_id)!;

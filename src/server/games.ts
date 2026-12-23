@@ -1,5 +1,6 @@
 import type { Db } from '@/server/db';
-import { getScript, playableScriptIds } from '@/lib/characters';
+import { CUSTOM_SCRIPT_ID, customCharacters, getScript, playableScriptIds } from '@/lib/characters';
+import { travellerType } from '@/lib/characters/travellers';
 import { MAX_PLAYERS, MIN_PLAYERS, OFFICIAL_MIN_PLAYERS } from '@/lib/rules/setup';
 import type { SetupDraft } from '@/lib/rules/validateSetup';
 import { cleanName, hashSecret, newChannelKey, newRoomCode, newSecret, normalizeCode } from '@/server/codes';
@@ -75,10 +76,24 @@ export function requireAvailableScript(scriptId: string): void {
   }
 }
 
+export function customRosterFor(scriptId: string, roleIds?: string[]): string[] | null {
+  if (scriptId !== CUSTOM_SCRIPT_ID) {
+    if (roleIds !== undefined) throw new AppError('BAD_REQUEST', 'Choose Custom to set the character list');
+    return null;
+  }
+  const regular = new Set(customCharacters.map(role => role.id));
+  if (!roleIds?.some(id => regular.has(id))) throw new AppError('BAD_REQUEST', 'Choose characters for the Custom script');
+  if (new Set(roleIds).size !== roleIds.length || roleIds.some(id => !regular.has(id) && !travellerType(id))) {
+    throw new AppError('BAD_REQUEST', 'Choose distinct characters and Travellers from the available roles');
+  }
+  return [...roleIds].sort();
+}
+
 export async function createGame(
   db: Db,
   input: {
     groupId: string; scriptId: string; playerCount: number; storyteller: PlayerChoice; isPractice: boolean;
+    customRoleIds?: string[];
     /** "New game" after this one: the new game keeps its room code, so the table types nothing new. */
     previousGameId?: string;
     /** Online: votes on the phone and chat. "New game" keeps the earlier game's mode unless told. */
@@ -86,6 +101,7 @@ export async function createGame(
   },
 ): Promise<{ gameId: string; roomCode: string; stCode: string }> {
   const script = getScript(input.scriptId); // throws for unknown scripts
+  const customRoleIds = customRosterFor(script.id, input.customRoleIds);
   if (!Number.isInteger(input.playerCount) || input.playerCount < MIN_PLAYERS || input.playerCount > MAX_PLAYERS) {
     throw new AppError('BAD_REQUEST', `Player count must be ${MIN_PLAYERS} to ${MAX_PLAYERS}`);
   }
@@ -112,16 +128,17 @@ export async function createGame(
       return await db.transaction(async tx => {
         const storyteller = await resolvePlayer(tx, input.groupId, input.storyteller);
         const { rows: [game] } = await tx.query<{ id: string }>(
-          `insert into games (group_id, room_code, st_code_hash, script_id, storyteller_player_id, player_count, is_practice, play_mode, logging_level)
-           values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning id`,
+          `insert into games (group_id, room_code, st_code_hash, script_id, storyteller_player_id, player_count, is_practice, play_mode, logging_level, custom_role_ids)
+           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) returning id`,
           // Online games record every vote: the phones cast them.
           [input.groupId, roomCode, hashSecret(stCode), input.scriptId, storyteller.id, input.playerCount, isPractice, playMode,
-            playMode === 'online' ? 'full' : 'light'],
+            playMode === 'online' ? 'full' : 'light', customRoleIds],
         );
         await logEvent(tx, {
           gameId: game.id, phase: null, actor: 'st', type: 'game_created',
           payload: {
             scriptId: input.scriptId, playerCount: input.playerCount, storytellerPlayerId: storyteller.id, isPractice, playMode,
+            ...(customRoleIds ? { customRoleIds } : {}),
             ...(input.previousGameId ? { previousGameId: input.previousGameId } : {}),
           },
         });

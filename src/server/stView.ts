@@ -47,6 +47,7 @@ export interface StView {
     timer: { endsAt: string } | null; now: string;
     playMode: 'in_person' | 'online';
     travellerCount?: number;
+    customRoleIds?: string[];
   };
   seats: StSeat[];
   departedSeats?: { id: string; displayName: string }[];
@@ -71,9 +72,10 @@ export async function stView(db: Db, gameId: string): Promise<StView> {
     st_channel_key: string; winning_team: 'good' | 'evil' | null; win_reason: WinReason | null; notes: string | null;
     day_timer_ends_at: Date | string | null; now: Date | string; play_mode: 'in_person' | 'online';
     setup_draft: SetupDraft | null;
+    custom_role_ids: string[] | null;
   }>(
     `select id, room_code, status, player_count, current_phase, is_practice, script_id, st_channel_key, winning_team, win_reason::text as win_reason, notes,
-            day_timer_ends_at, now() as now, play_mode::text as play_mode,
+            day_timer_ends_at, now() as now, play_mode::text as play_mode, custom_role_ids,
             (select draft from game_setup_drafts where game_id = games.id) as setup_draft
      from games where id = $1`, [gameId]);
   if (!g) throw new AppError('NOT_FOUND', 'Game not found');
@@ -126,6 +128,7 @@ export async function stView(db: Db, gameId: string): Promise<StView> {
       now: new Date(g.now).toISOString(),
       playMode: g.play_mode,
       travellerCount: seatRows.filter(seat => seat.traveller_role && !seat.departed).length,
+      ...(g.custom_role_ids ? { customRoleIds: g.custom_role_ids } : {}),
     },
     night: g.status === 'in_progress' ? await nightView(db, gameId) : null,
     day: await dayView(db, gameId),
@@ -155,7 +158,7 @@ export async function stView(db: Db, gameId: string): Promise<StView> {
           baronInPlay: s.baron_in_play,
         }
       : null,
-    characters: charactersForScript(g.script_id).map(c => ({
+    characters: charactersForScript(g.script_id, g.custom_role_ids).map(c => ({
       id: c.id, name: c.name, team: c.team, defaultAlignment: c.defaultAlignment, abilityText: c.abilityText,
     })),
   };

@@ -2,7 +2,7 @@ import type { Db } from '@/server/db';
 import { appearsDead } from '@/lib/characters/abilities/effects';
 import { automaticEffects, buildNightState, drunkAt, judgedAt, standingAt } from '@/lib/characters/abilities/state';
 import type { EffectKind } from '@/lib/characters/abilities/types';
-import { getCharacter, getScript } from '@/lib/characters';
+import { CUSTOM_SCRIPT_ID, getCharacter, getScript, sourceScriptForCharacter } from '@/lib/characters';
 import { moduleFor } from '@/lib/characters/abilities/registry';
 import { actingCharacterFor, type NightSeat } from '@/lib/rules/nightChecklist';
 import { duskPromptFor } from '@/lib/rules/prompts';
@@ -155,7 +155,9 @@ export async function dawn(db: Db, gameId: string): Promise<Rings> {
     if (hasOutOfDateStep(night)) throw new AppError('INVALID_STATE', 'Check the steps marked out of date');
     const players = new Map(snapshot.map(s => [s.seatId, s.playerId]));
 
-    const judgedActions = getScript(game.script_id).storytellerRulings ? [] : night.actions;
+    const judgedActions = game.script_id === CUSTOM_SCRIPT_ID
+      ? night.actions.filter(action => !sourceScriptForCharacter(action.actingAs)?.storytellerRulings)
+      : getScript(game.script_id).storytellerRulings ? [] : night.actions;
     for (const a of judgedActions) {
       const step = night.steps.findIndex(s => s.action?.id === a.id);
       // Made drunk by choosing whom they chose (the Goon), so not yet so just before their step.
