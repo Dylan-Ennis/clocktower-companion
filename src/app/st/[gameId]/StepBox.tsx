@@ -19,6 +19,7 @@ const EFFECT: Record<EffectKind, string> = {
   grandchild: 'is the grandchild',
   used: 'has used their ability',
   exorcised: 'is exorcised',
+  sober: 'is sober and healthy',
 };
 
 /** How long an effect lasts, seen from the night it starts in: ' tonight', ' until dusk', or nothing when it has no set end. */
@@ -111,7 +112,7 @@ export function StepBox({ row, actor, names, act, post }: { row: NightRowCharact
       <div className="mt-3 rounded-lg border border-gold/30 bg-ink/50 p-3">
         <p className="font-display text-xs uppercase tracking-[0.2em] text-gold">Confirmed</p>
         <Lines lines={sentences(step.confirmed, actor, names, survivors, row.worked)} />
-        <ChangeButton seatId={row.seatId} act={act} post={post} />
+        <ChangeButton seatId={row.seatId} repeat={row.repeat} act={act} post={post} />
       </div>
     );
   }
@@ -120,10 +121,10 @@ export function StepBox({ row, actor, names, act, post }: { row: NightRowCharact
 }
 
 /** Takes the confirmed result back. */
-function ChangeButton({ seatId, act, post }: { seatId: string; act: Act; post: Post }) {
+function ChangeButton({ seatId, repeat, act, post }: { seatId: string; repeat?: boolean; act: Act; post: Post }) {
   return (
     <button className="min-h-12 text-sm text-mist underline-offset-4 hover:text-parchment hover:underline"
-      onClick={() => act(() => post('step-undo', { seatId }))}>
+      onClick={() => act(() => post('step-undo', { seatId, repeat }))}>
       Change
     </button>
   );
@@ -149,10 +150,10 @@ function StepForm({ row, actor, names, act, post }: { row: NightRowCharacter; ac
       <Lines lines={toPick ? [`The ${actor}’s ability kills someone tonight: you say who.`] : sentences(result, actor, names, preview?.survivors ?? survivors, row.worked)} />
       {choices.map(c => <Choice key={c.kind} choice={c} result={result} victim={picks.victim} nameOf={names.nameOf} group={`${row.seatId}-${c.kind}`} onPick={pick} />)}
       <div className="mt-3 flex flex-wrap items-center gap-x-4">
-        <Button block={false} disabled={toPick} onClick={() => act(() => post('step', { seatId: row.seatId, result }))}>
+        <Button block={false} disabled={toPick} onClick={() => act(() => post('step', { seatId: row.seatId, result, repeat: row.repeat }))}>
           {outOfDate ? 'Confirm again' : 'Confirm'}
         </Button>
-        {outOfDate && <ChangeButton seatId={row.seatId} act={act} post={post} />}
+        {outOfDate && <ChangeButton seatId={row.seatId} repeat={row.repeat} act={act} post={post} />}
       </div>
     </div>
   );

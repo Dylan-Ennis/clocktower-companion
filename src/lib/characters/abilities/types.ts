@@ -3,12 +3,16 @@ import type { InfoContext, InfoDraft } from '@/lib/rules/info';
 import type { PlayerPrompt } from '@/lib/rules/prompts';
 
 export type EffectKind = 'poisoned' | 'drunk' | 'protected' | 'safe' | 'master' | 'red_herring'
-  | 'appears_dead' | 'grandchild' | 'used' | 'exorcised';
+  | 'appears_dead' | 'grandchild' | 'used' | 'exorcised' | 'sober';
 export type DeathCause = 'demon_kill' | 'execution' | 'slayer_shot' | 'starpass_self_kill' | 'virgin_trigger' | 'ability' | 'exile' | 'other';
 
 export interface SeatState {
   seatId: string; seatNumber: number;
   characterId: string;            // real character now
+  abilityCharacterId?: string;   // a Traveller using a borrowed ability
+  gainedTonight?: boolean;
+  regainedAbility?: boolean;     // a dead player temporarily has their ability
+  repeatAbility?: boolean;
   shownCharacterId: string | null; // what the player believes they are (Drunk)
   alignment: Alignment;            // the side they are on now, which an ability can change
   alignmentAtDusk?: Alignment;     // the side they were on when the night began, if it was read (the same otherwise)
@@ -24,6 +28,8 @@ export interface ActiveEffect {
   needsHealthySource?: boolean;
   /** The last phase the effect is active in; null (the default) leaves it to the rule for its kind (`effectActiveIn`). */
   endsPhase?: string | null;
+  /** When a spent ability was used, so a temporary extra use can be counted in its own night and day. */
+  usedInPhase?: string;
 }
 export interface NightState {
   night: number;
@@ -50,6 +56,7 @@ export interface NightState {
 }
 export interface ActionInput {
   seatId: string; actingAs: string;
+  repeat?: boolean;
   /** Empty when the player chose nobody. */
   targetSeatIds: string[];
   /** The character the player named, for those who name one (the Gambler, the Courtier). */

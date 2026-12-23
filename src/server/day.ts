@@ -16,19 +16,24 @@ import { loadNight, loadSnapshot, lockNightGame, nightNumber, type NightGame, ty
 import { syncRevivedPrompts } from '@/server/nightPhone';
 import { isUuid } from '@/server/sql';
 import { settleSeats } from '@/server/steps';
+import { activeTraveller, ballotEffects, grantsAbility, mayCastBallot, travellerGrants } from '@/server/travellerAbilityState';
 
 /** A nomination of a player whose ability reacts to it (the Virgin): what should happen and what was recorded. */
 export interface VirginView { triggers: boolean; registrationPossible: boolean; recorded: 'virgin_triggered' | 'no_effect' | null }
 
 export interface NominationView {
   id: string;
-  nominatorSeatId: string;
+  nominatorSeatId: string | null;
   nomineeSeatId: string;
   voteCount: number;
   threshold: number;
   aliveCount: number;
   onTheBlock: boolean;
   executed: boolean;
+  executedSeatId?: string;
+  additionalExecution?: boolean;
+  judgment?: 'pass' | 'fail';
+  tallied?: boolean;
   /** Who voted yes, at the full logging level; null at the light level. */
   yesSeatIds: string[] | null;
   virgin: VirginView | null;
@@ -62,10 +67,19 @@ export interface DayView {
   impairedSeatIds: string[];
   slayerUsedSeatIds: string[];
   shotsToday: { abilityId: string; shooterSeatId: string; targetSeatId: string; hit: boolean }[];
+  bishopNeedsNominee?: boolean;
+  scapegoatSeatId?: string;
+  butcherSeatId?: string;
+  travellerVoters?: { eligible: string[]; namedVotesRequired: boolean };
+  minimumVoteTotal?: number;
 }
 
 /** `alive` is the truth, for the rules of the game. What players see and may do goes by `publiclyAlive`. */
 export interface DaySeatRow extends DaySeat {
+  travellerType: string | null;
+  repeatAbility?: boolean;
+  voteWeight?: number;
+  beggarTokens?: number;
   /** The seat stays in vote history after the player leaves the circle. */
   departedAt: Date | string | null;
   /** Alive as far as the table knows: false too for a player who only looks dead (the Zombuul). */
@@ -89,23 +103,31 @@ export async function daySeats(tx: Db, gameId: string, day: number): Promise<Day
   const { rows } = await tx.query<{
     id: string; seat_number: number; current_character_id: string; current_alignment: Alignment | null; is_alive: boolean; publicly_alive: boolean;
     player_id: string; channel_key: string; ghost_vote_used: boolean; died_in_phase: string | null; traveller_departed_at: Date | string | null;
-    dead_at_dusk_before_death: boolean;
+    dead_at_dusk_before_death: boolean; traveller_type: string | null;
   }>(
     `select s.id, s.seat_number, s.current_character_id, s.current_alignment, s.is_alive, ${publiclyAliveSql('s')} as publicly_alive, s.player_id,
-            s.channel_key, s.ghost_vote_used, s.died_in_phase, s.traveller_departed_at,
+            s.channel_key, s.ghost_vote_used, s.died_in_phase, s.traveller_departed_at, s.traveller_type,
             exists (select 1 from night_prompts np where np.game_id = s.game_id and np.phase = s.died_in_phase
                     and np.seat_id = s.id and np.kind = 'dusk' and not np.alive_at_dusk) as dead_at_dusk_before_death
      from seats s where s.game_id = $1 order by s.seat_number`,
     [gameId]);
-  const effects = liveEffects(active, rows.map(r => ({ seatId: r.id, characterId: r.current_character_id, alive: r.is_alive && !r.traveller_departed_at })));
-  return rows.map(r => ({
+  const grants = rows.some(s => grantsAbility(s.traveller_type)) ? await travellerGrants(tx, gameId, dayOf(day)) : undefined;
+  const effects = liveEffects(active, rows.map(r => ({ seatId: r.id, characterId: r.current_character_id, alive: r.is_alive && !r.traveller_departed_at, ...grants?.get(r.id) })));
+  const seats: DaySeatRow[] = rows.map(r => ({
     seatId: r.id, seatNumber: r.seat_number, characterId: r.current_character_id,
     alive: r.is_alive && !r.traveller_departed_at, publiclyAlive: r.publicly_alive && !r.traveller_departed_at,
-    departedAt: r.traveller_departed_at,
+    departedAt: r.traveller_departed_at, travellerType: r.traveller_type,
+    ...grants?.get(r.id),
     alignment: r.current_alignment ?? getCharacter(r.current_character_id).defaultAlignment,
     impaired: isImpaired(r.id, effects), effects, playerId: r.player_id, channelKey: r.channel_key, ghostVoteUsed: r.ghost_vote_used,
     diedInPhase: r.died_in_phase, deadAtDuskBeforeDeath: r.dead_at_dusk_before_death,
   }));
+  const { weights, tokens } = await ballotEffects(tx, gameId, day, seats);
+  for (const seat of seats) {
+    seat.voteWeight = weights.get(seat.seatId);
+    seat.beggarTokens = tokens.get(seat.seatId);
+  }
+  return seats;
 }
 
 /** The current day phase, or INVALID_STATE. */
@@ -128,8 +150,12 @@ export function seatOf(seats: DaySeatRow[], seatId: string): DaySeatRow {
 }
 
 export interface NomRow {
-  id: string; nominator_id: string; nominee_id: string; vote_count: number; alive_count: number; threshold_needed: number;
+  id: string; nominator_id: string | null; nominee_id: string; vote_count: number; alive_count: number; threshold_needed: number;
   on_the_block: boolean; executed: boolean;
+  executed_player_id: string | null;
+  additional_execution: boolean;
+  judgment: 'pass' | 'fail' | null;
+  tallied_at: Date | string | null;
   /** A phone vote (online games): when it started and closed, and who votes in order (seat ids). */
   voting_started_at: Date | string | null; voting_closed_at: Date | string | null; voting_order: string[] | null;
   voting_departures: Record<string, string>;
@@ -140,6 +166,7 @@ export async function nominationsOn(tx: Db, gameId: string, phase: string): Prom
   const { rows } = await tx.query<NomRow>(
     `select n.id, n.nominator_id, n.nominee_id, n.vote_count, n.alive_count, n.threshold_needed, n.on_the_block, n.executed,
             n.voting_started_at, n.voting_closed_at, n.voting_order, n.voting_departures,
+            n.executed_player_id, n.additional_execution, n.judgment, n.tallied_at,
             s.traveller_departed_at is not null as nominee_departed
      from nominations n join seats s on s.game_id = n.game_id and s.player_id = n.nominee_id
      where n.game_id = $1 and n.phase = $2 order by n.created_at, n.id`,
@@ -149,18 +176,21 @@ export async function nominationsOn(tx: Db, gameId: string, phase: string): Prom
 
 /** Keeps "on the block" right on every nomination of the day. */
 export async function recomputeBlock(tx: Db, gameId: string, phase: string): Promise<void> {
-  // After the day's execution the block is history: later nominations don't move it.
-  if (await executionDoneOn(tx, gameId, phase)) return;
+  const additional = await executionDoneOn(tx, gameId, phase);
   const noms = await nominationsOn(tx, gameId, phase);
-  const winner = onTheBlock(noms.filter(n => !n.nominee_departed).map(n => ({ id: n.id, voteCount: n.vote_count, threshold: n.threshold_needed })));
-  await tx.query('update nominations set on_the_block = (id = $3) where game_id = $1 and phase = $2', [gameId, phase, winner ?? '00000000-0000-0000-0000-000000000000']);
+  if (additional && !noms.some(n => n.additional_execution)) return;
+  const eligible = noms.filter(n => n.additional_execution === additional && !n.nominee_departed && n.judgment !== 'fail');
+  if (eligible.some(n => n.executed)) return;
+  const winner = onTheBlock(eligible.map(n => ({ id: n.id, voteCount: n.vote_count, threshold: n.threshold_needed })));
+  await tx.query('update nominations set on_the_block = (id = $3) where game_id = $1 and phase = $2 and additional_execution = $4',
+    [gameId, phase, winner ?? '00000000-0000-0000-0000-000000000000', additional]);
 }
 
 /** Who was executed today, including a Virgin trigger recorded without a new death. */
 export async function executedPlayerOn(tx: Db, gameId: string, phase: string): Promise<string | null> {
   const { rows: [{ player_id }] } = await tx.query<{ player_id: string | null }>(
     `select coalesce(
-       (select nominee_id from nominations where game_id = $1 and phase = $2 and executed limit 1),
+       (select coalesce(executed_player_id, nominee_id) from nominations where game_id = $1 and phase = $2 and executed order by additional_execution desc limit 1),
        (select target_id from day_abilities where game_id = $1 and phase = $2 and result = 'virgin_triggered' and target_id is not null limit 1),
        (select player_id from deaths where game_id = $1 and phase = $2 and cause = 'virgin_trigger' limit 1),
        (select target_id from day_abilities where game_id = $1 and phase = $2 and result = 'storyteller_execution' limit 1)
@@ -207,6 +237,14 @@ async function loadDayAbilities(tx: Db, gameId: string): Promise<DayAbilityRow[]
   return rows;
 }
 
+function dayShotSpent(seat: DaySeatRow, phase: string, records: DayAbilityRow[]): boolean {
+  const personal = records.filter(row => row.player_id === seat.playerId && isDayShot(row.character_id));
+  const today = personal.filter(row => row.phase === phase).length;
+  if (seat.repeatAbility) return today >= (personal.some(row => row.phase !== phase) ? 1 : 2);
+  if (seat.regainedAbility) return today >= 1;
+  return personal.length > 0;
+}
+
 /** A Moonchild can make one choice after each death and correct it on the day it was recorded. */
 function moonchildCanPick(seat: DaySeatRow, phase: string, abilities: DayAbilityRow[]): boolean {
   if (seat.departedAt || seat.alive || seat.deadAtDuskBeforeDeath || !seat.diedInPhase || !moduleFor(seat.characterId).picksWhenDead) return false;
@@ -238,6 +276,9 @@ export async function dayView(db: Db, gameId: string): Promise<DayView | null> {
   const seats = await daySeats(db, gameId, day);
   const seatByPlayer = new Map(seats.map(s => [s.playerId, s]));
   const aliveCount = publicCount(seats);
+  const voudon = activeTraveller(seats, 'voudon')?.seatId;
+  const beggar = activeTraveller(seats, 'beggar');
+  const gunslinger = seats.some(s => s.travellerType === 'gunslinger' && s.alive && !s.departedAt);
 
   const noms = await nominationsOn(db, gameId, phase);
   const { rows: votes } = await db.query<{ nomination_id: string; voter_id: string; voted_yes: boolean }>(
@@ -248,19 +289,23 @@ export async function dayView(db: Db, gameId: string): Promise<DayView | null> {
 
   const nominations: NominationView[] = [];
   for (const n of noms) {
-    const nominator = seatByPlayer.get(n.nominator_id)!;
+    const nominator = n.nominator_id ? seatByPlayer.get(n.nominator_id) : undefined;
     const nominee = seatByPlayer.get(n.nominee_id)!;
     let virgin: VirginView | null = null;
-    if (moduleFor(nominee.characterId).onNominated) {
+    if (nominator && moduleFor(nominee.characterId).onNominated) {
       const before = await nominatedBefore(db, gameId, n.nominee_id, n.id);
       const rec = today.find(a => a.character_id === nominee.characterId && a.player_id === n.nominee_id && a.target_id === n.nominator_id);
       virgin = { ...virginTrigger(nominee, nominator, before), recorded: (rec?.result as 'virgin_triggered' | 'no_effect') ?? null };
     }
     const mine = votes.filter(v => v.nomination_id === n.id);
     nominations.push({
-      id: n.id, nominatorSeatId: nominator.seatId, nomineeSeatId: nominee.seatId, voteCount: n.vote_count,
+      id: n.id, nominatorSeatId: nominator?.seatId ?? null, nomineeSeatId: nominee.seatId, voteCount: n.vote_count,
       threshold: n.threshold_needed, aliveCount: n.alive_count, onTheBlock: n.on_the_block, executed: n.executed,
-      yesSeatIds: game.logging_level === 'full' ? mine.filter(v => v.voted_yes).map(v => seatByPlayer.get(v.voter_id)!.seatId) : null,
+      ...(n.executed_player_id ? { executedSeatId: seatByPlayer.get(n.executed_player_id)?.seatId } : {}),
+      ...(n.additional_execution ? { additionalExecution: true } : {}),
+      ...(n.judgment ? { judgment: n.judgment } : {}),
+      ...(n.tallied_at && gunslinger ? { tallied: true } : {}),
+      yesSeatIds: game.logging_level === 'full' || beggar ? mine.filter(v => v.voted_yes).map(v => seatByPlayer.get(v.voter_id)!.seatId) : null,
       virgin,
       phoneVote: game.play_mode !== 'online' ? null : n.voting_closed_at ? 'closed' : n.voting_started_at ? 'open' : 'not_started',
     });
@@ -275,8 +320,9 @@ export async function dayView(db: Db, gameId: string): Promise<DayView | null> {
   });
 
   const executionDone = await executionDoneOn(db, gameId, phase);
-  const block = executionDone ? undefined : noms.find(n => n.on_the_block);
+  const block = noms.find(n => n.on_the_block && !n.executed && n.additional_execution === executionDone);
   const nominee = block ? seatByPlayer.get(block.nominee_id) : undefined;
+  const scapegoat = activeTraveller(seats, 'scapegoat');
   const state = nominee ? await stateNow(db, gameId, phase, seats) : null;
   const preview = nominee && state ? executionResult(state.seats, nominee.seatId, state.effects, phase) : null;
   const scarletWoman = nominee && getCharacter(nominee.characterId).team === 'demon'
@@ -287,7 +333,7 @@ export async function dayView(db: Db, gameId: string): Promise<DayView | null> {
   return {
     phase,
     aliveCount,
-    threshold: voteThreshold(aliveCount),
+    threshold: activeTraveller(seats, 'voudon') ? 1 : voteThreshold(aliveCount),
     loggingLevel: game.logging_level,
     playMode: game.play_mode,
     diedLastNightSeatIds: [...new Set(diedLastNight)],
@@ -297,6 +343,14 @@ export async function dayView(db: Db, gameId: string): Promise<DayView | null> {
     executionDone,
     execution: { needsChoice: preview?.needsChoice ?? null },
     executionScarletWomanSeatId: scarletWoman?.seatId ?? null,
+    ...(activeTraveller(seats, 'bishop') ? { bishopNeedsNominee: bishopNeedsNominee(seats, noms) } : {}),
+    ...(executionDone && !activeTraveller(seats, 'bishop') && activeTraveller(seats, 'butcher') && !noms.some(n => n.additional_execution)
+      ? { butcherSeatId: activeTraveller(seats, 'butcher')?.seatId } : {}),
+    ...(voudon || beggar ? { travellerVoters: { eligible: seats.filter(s => mayCastBallot(s, voudon)).map(s => s.seatId),
+      namedVotesRequired: !!beggar } } : {}),
+    ...(seats.some(s => (s.voteWeight ?? 1) < 0) ? { minimumVoteTotal: seats.filter(s => mayCastBallot(s, voudon))
+      .reduce((sum, s) => sum + Math.min(0, s.voteWeight ?? 1), 0) } : {}),
+    ...(nominee && scapegoat && mayUseScapegoat(scapegoat, nominee) ? { scapegoatSeatId: scapegoat.seatId } : {}),
     survivedExecutionSeatId: survivor ? seatByPlayer.get(survivor.player_id)?.seatId ?? null : null,
     extraDay: await extraDayOn(db, gameId, phase, game.script_id),
     gossipStatements: seats.flatMap(s => {
@@ -309,7 +363,7 @@ export async function dayView(db: Db, gameId: string): Promise<DayView | null> {
       return { seatId: s.seatId, targetSeatId: seatByPlayer.get(pick?.target_id ?? '')?.seatId ?? null };
     }),
     impairedSeatIds: seats.filter(s => s.impaired).map(s => s.seatId),
-    slayerUsedSeatIds: abilities.filter(a => isDayShot(a.character_id)).map(a => seatByPlayer.get(a.player_id)!.seatId),
+    slayerUsedSeatIds: seats.filter(s => dayShotSpent(s, phase, abilities)).map(s => s.seatId),
     shotsToday: abilities.filter(a => isDayShot(a.character_id) && a.phase === phase).map(a => ({
       abilityId: a.id, shooterSeatId: seatByPlayer.get(a.player_id)!.seatId,
       targetSeatId: seatByPlayer.get(a.target_id ?? '')?.seatId ?? '', hit: a.result === 'slayer_hit',
@@ -319,24 +373,34 @@ export async function dayView(db: Db, gameId: string): Promise<DayView | null> {
 
 /** A nomination: the threshold is fixed from the players the table knows as alive right now. */
 export async function addNomination(
-  db: Db, gameId: string, nominatorSeatId: string, nomineeSeatId: string, opts: { byPhone?: boolean } = {},
+  db: Db, gameId: string, nominatorSeatId: string | null, nomineeSeatId: string, opts: { byPhone?: boolean } = {},
 ): Promise<Rings & { nominationId: string }> {
   return db.transaction(async tx => {
     const { game, phase, seats } = await lockDay(tx, gameId);
-    const nominator = seatOf(seats, nominatorSeatId);
+    const nominator = nominatorSeatId ? seatOf(seats, nominatorSeatId) : null;
     const nominee = seatOf(seats, nomineeSeatId);
-    if (!nominator.publiclyAlive) throw new AppError('BAD_REQUEST', 'Dead players cannot nominate');
+    const bishop = activeTraveller(seats, 'bishop');
+    if (bishop && nominator) throw new AppError('BAD_REQUEST', 'Only the Storyteller may nominate while the Bishop has their ability');
+    if ((!bishop || opts.byPhone) && !nominator) throw new AppError('BAD_REQUEST', 'Choose a player to nominate');
+    if (nominator && !nominator.publiclyAlive) throw new AppError('BAD_REQUEST', 'Dead players cannot nominate');
     if (getCharacter(nominee.characterId).team === 'traveller') {
       throw new AppError('BAD_REQUEST', 'Travellers are exiled by the group separately from nominations');
     }
     const noms = await nominationsOn(tx, gameId, phase);
-    if (noms.some(n => n.nominator_id === nominator.playerId)) throw new AppError('BAD_REQUEST', 'They have already nominated today');
-    if (noms.some(n => n.nominee_id === nominee.playerId)) throw new AppError('BAD_REQUEST', 'They have already been nominated today');
+    const done = await executionDoneOn(tx, gameId, phase);
+    const butcher = activeTraveller(seats, 'butcher');
+    const additional = done && !!butcher && butcher.seatId === nominator?.seatId;
+    if (additional && noms.some(n => n.additional_execution)) throw new AppError('BAD_REQUEST', 'The Butcher has already made their extra nomination');
+    if (done && butcher && !additional) throw new AppError('BAD_REQUEST', 'Only the Butcher may nominate after the execution');
+    if (!additional && nominator && noms.some(n => n.nominator_id === nominator.playerId)) {
+      throw new AppError('BAD_REQUEST', 'They have already nominated today');
+    }
+    if (!additional && noms.some(n => n.nominee_id === nominee.playerId)) throw new AppError('BAD_REQUEST', 'They have already been nominated today');
     const alive = publicCount(seats);
     const { rows: [n] } = await tx.query<{ id: string }>(
-      `insert into nominations (game_id, phase, nominator_id, nominee_id, vote_count, alive_count, threshold_needed)
-       values ($1, $2, $3, $4, 0, $5, $6) returning id`,
-      [gameId, phase, nominator.playerId, nominee.playerId, alive, voteThreshold(alive)]);
+      `insert into nominations (game_id, phase, nominator_id, nominee_id, vote_count, alive_count, threshold_needed, additional_execution)
+       values ($1, $2, $3, $4, 0, $5, $6, $7) returning id`,
+      [gameId, phase, nominator?.playerId ?? null, nominee.playerId, alive, activeTraveller(seats, 'voudon') ? 1 : voteThreshold(alive), additional]);
     await recomputeBlock(tx, gameId, phase);
     await logEvent(tx, {
       gameId, phase, actor: opts.byPhone ? `seat:${nominatorSeatId}` : 'st', type: 'nomination', payload: { nominationId: n.id, nominatorSeatId, nomineeSeatId },
@@ -344,6 +408,14 @@ export async function addNomination(
     // Online, the whole table sees nominations.
     return { ring: game.play_mode === 'online' ? everyone(game, seats) : [game.st_channel_key], nominationId: n.id };
   });
+}
+
+export function bishopNeedsNominee(seats: DaySeatRow[], noms: NomRow[]): boolean {
+  const bishop = activeTraveller(seats, 'bishop');
+  if (!bishop) return false;
+  const opposite = seats.filter(seat => !seat.departedAt && seat.travellerType === null
+    && getCharacter(seat.characterId).team !== 'traveller' && seat.alignment !== bishop.alignment);
+  return opposite.length > 0 && !noms.some(n => n.nominator_id === null && opposite.some(s => s.playerId === n.nominee_id));
 }
 
 export async function nominationToday(tx: Db, gameId: string, phase: string, nominationId: string): Promise<NomRow> {
@@ -376,6 +448,7 @@ export async function setVotes(db: Db, gameId: string, nominationId: string, inp
     const { game, phase } = await lockDay(tx, gameId);
     const n = await nominationToday(tx, gameId, phase, nominationId);
     if (n.executed) throw new AppError('INVALID_STATE', 'This nomination has already been executed');
+    if (n.judgment) throw new AppError('INVALID_STATE', 'The Judge has already ruled on this nomination');
     if (n.voting_started_at && !n.voting_closed_at) throw new AppError('INVALID_STATE', 'The phones are still voting on this one');
     // A yes that wasn't a ghost vote proves the voter was alive when they voted.
     const { rows: before } = await tx.query<{ voter_id: string; voted_yes: boolean; was_ghost_vote: boolean }>(
@@ -384,29 +457,41 @@ export async function setVotes(db: Db, gameId: string, nominationId: string, inp
     const priorYes = new Set(before.filter(v => v.voted_yes).map(v => v.voter_id));
     await clearVotes(tx, n.id);
     const seats = await daySeats(tx, gameId, nightNumber(phase));
+    const voudon = activeTraveller(seats, 'voudon')?.seatId;
     const living = (s: DaySeatRow) => s.publiclyAlive || votedWhileAlive.has(s.playerId);
-    const voters = seats.filter(s => s.departedAt ? priorYes.has(s.playerId) : living(s) || !s.ghostVoteUsed);
+    const voters = seats.filter(s => s.departedAt ? priorYes.has(s.playerId) : mayCastBallot(s, voudon, living(s)));
     let count: number;
     if ('count' in input || 'delta' in input) {
+      if (activeTraveller(seats, 'beggar')) throw new AppError('BAD_REQUEST', 'Record who voted when the Beggar is in play');
       count = 'count' in input ? input.count : n.vote_count + input.delta;
-      const maxVotes = Math.max(n.vote_count, seats.filter(s => !s.departedAt).length);
-      if (!Number.isInteger(count) || count < 0 || count > maxVotes) throw new AppError('BAD_REQUEST', `Votes must be between 0 and ${maxVotes}`);
+      const altered = voudon || voters.some(v => v.voteWeight !== undefined && v.voteWeight !== 1);
+      const maxVotes = Math.max(n.vote_count, altered ? voters.reduce((sum, v) => sum + Math.max(0, v.voteWeight ?? 1), 0)
+        : seats.filter(s => !s.departedAt).length);
+      const minVotes = Math.min(0, n.vote_count, voters.reduce((sum, v) => sum + Math.min(0, v.voteWeight ?? 1), 0));
+      if (!Number.isInteger(count) || count < minVotes || count > maxVotes) {
+        throw new AppError('BAD_REQUEST', `Votes must be between ${minVotes} and ${maxVotes}`);
+      }
     } else {
       const yes = input.yesSeatIds;
       if (new Set(yes).size !== yes.length || yes.some(id => !voters.some(v => v.seatId === id))) {
-        throw new AppError('BAD_REQUEST', 'Only living players, and dead players with their ghost vote, can vote');
+        throw new AppError('BAD_REQUEST', 'One or more of those players cannot vote on this nomination');
       }
+      count = 0;
       for (const v of voters) {
         const votedYes = yes.includes(v.seatId);
-        const ghost = votedYes && !living(v);
+        const ghost = votedYes && !living(v) && !voudon;
+        const spendBeggar = votedYes && living(v) && v.beggarTokens !== undefined;
+        const weight = v.voteWeight ?? 1;
         await tx.query(
-          'insert into votes (nomination_id, voter_id, voted_yes, was_ghost_vote) values ($1, $2, $3, $4)',
-          [n.id, v.playerId, votedYes, ghost]);
+          'insert into votes (nomination_id, voter_id, voted_yes, was_ghost_vote, weight, beggar_spent_at) values ($1, $2, $3, $4, $5, case when $6 then now() else null end)',
+          [n.id, v.playerId, votedYes, ghost, weight, spendBeggar]);
         if (ghost) await tx.query('update seats set ghost_vote_used = true where id = $1', [v.seatId]);
+        if (votedYes) count += weight;
       }
-      count = yes.length;
     }
-    await tx.query('update nominations set vote_count = $2 where id = $1', [n.id, count]);
+    const threshold = n.tallied_at ? n.threshold_needed : voudon ? 1 : voteThreshold(n.alive_count);
+    await tx.query('update nominations set vote_count = $2, tallied_at = coalesce(tallied_at, clock_timestamp()), threshold_needed = $3 where id = $1',
+      [n.id, count, threshold]);
     await recomputeBlock(tx, gameId, phase);
     await logEvent(tx, { gameId, phase, actor: 'st', type: 'votes', payload: { nominationId, ...input } });
     return { ring: [game.st_channel_key] };
@@ -417,7 +502,7 @@ export async function deleteNomination(db: Db, gameId: string, nominationId: str
   return db.transaction(async tx => {
     const { game, phase, seats } = await lockDay(tx, gameId);
     const n = await nominationToday(tx, gameId, phase, nominationId);
-    if (n.executed || (await virginDeath(tx, gameId, phase, n.nominator_id))) throw new AppError('INVALID_STATE', 'Undo the execution first');
+    if (n.executed || (n.nominator_id && await virginDeath(tx, gameId, phase, n.nominator_id))) throw new AppError('INVALID_STATE', 'Undo the execution first');
     // The nominee's recorded nomination ability (the Virgin's), if they have one.
     const nominee = seats.find(s => s.playerId === n.nominee_id)!;
     if (moduleFor(nominee.characterId).onNominated) {
@@ -426,6 +511,7 @@ export async function deleteNomination(db: Db, gameId: string, nominationId: str
         [gameId, phase, n.nominee_id, n.nominator_id, nominee.characterId]);
     }
     await clearVotes(tx, n.id);
+    if (n.judgment) await forgetJudgment(tx, gameId, phase, n.id);
     await tx.query('delete from nominations where id = $1', [n.id]);
     await recomputeBlock(tx, gameId, phase);
     await logEvent(tx, { gameId, phase, actor: 'st', type: 'nomination_deleted', payload: { nominationId } });
@@ -494,7 +580,7 @@ export async function killSeat(
  * The game as it stands right now, as the death rules read it. At night that is the night so far,
  * with the Storyteller's own poison calls in it, which no row holds before dawn.
  */
-async function stateNow(tx: Db, gameId: string, phase: string, seats: DaySeatRow[]): Promise<NightState> {
+export async function stateNow(tx: Db, gameId: string, phase: string, seats: DaySeatRow[]): Promise<NightState> {
   const snapshot = phase.startsWith('N') ? await loadSnapshot(tx, gameId, phase) : [];
   if (snapshot.length > 0) {
     const night = await loadNight(tx, gameId, phase, snapshot);
@@ -504,6 +590,7 @@ async function stateNow(tx: Db, gameId: string, phase: string, seats: DaySeatRow
     night: nightNumber(phase), effects: seats[0]?.effects ?? [],
     seats: seats.filter(s => !s.departedAt).map(s => ({
       seatId: s.seatId, seatNumber: s.seatNumber, characterId: s.characterId, shownCharacterId: null,
+      abilityCharacterId: s.abilityCharacterId, regainedAbility: s.regainedAbility, repeatAbility: s.repeatAbility,
       alignment: s.alignment, aliveAtDusk: s.alive, alive: s.alive,
     })),
   };
@@ -528,60 +615,79 @@ export const everyone = (game: NightGame, seats: DaySeatRow[]) => [...seats.map(
 
 type ExecutionRecords = { effectIds?: string[]; survivalId?: string; onlySeems?: true };
 
-/** Executes the player on the block. One execution a day. */
+export type ExecutionOptions = { scarletWomanTakesOver: boolean; survives?: boolean; substituteSeatId?: string };
+
+/** Executes the player on the block, including the Butcher's separate nomination. */
 export async function execute(
-  db: Db, gameId: string, nominationId: string, opts: { scarletWomanTakesOver: boolean; survives?: boolean },
+  db: Db, gameId: string, nominationId: string, opts: ExecutionOptions,
 ): Promise<Rings> {
   return db.transaction(async tx => {
     const { game, phase, seats } = await lockDay(tx, gameId);
     const n = await nominationToday(tx, gameId, phase, nominationId);
-    if (!n.on_the_block || n.executed) throw new AppError('INVALID_STATE', 'Only the player on the block can be executed');
-    if (await executionDoneOn(tx, gameId, phase)) throw new AppError('INVALID_STATE', 'There has already been an execution today');
-
-    const nominee = seats.find(s => s.playerId === n.nominee_id)!;
-    const state = await stateNow(tx, gameId, phase, seats);
-    const result = executionResult(state.seats, nominee.seatId, state.effects, phase, opts.survives);
-    if (result.needsChoice && opts.survives === undefined) throw new AppError('INVALID_INPUT', 'Choose whether the player dies');
-    if (!result.needsChoice && opts.survives === true) throw new AppError('INVALID_INPUT', 'This execution has no survival choice');
-    const onlySeems = appearsDead(nominee.seatId, result.effects);
-    if (opts.scarletWomanTakesOver && (!result.dies || onlySeems)) {
-      throw new AppError('BAD_REQUEST', nominee.alive
-        ? 'Nobody died, so the Scarlet Woman cannot take over' : 'A dead player cannot die again');
-    }
-
-    await tx.query('update nominations set executed = true where id = $1', [n.id]);
-    const saved: ExecutionRecords = {};
-    const effectIds = result.dies ? await killSeat(tx, gameId, phase, nominee, 'execution', null, null, state) : [];
-    if (opts.scarletWomanTakesOver) {
-      await scarletWomanTakeover(tx, gameId, phase, seats, nominee, seats.filter(s => s.alive).length);
-    }
-
-    // killSeat writes both marks for a seeming death. Otherwise save the protection and reaction effects here.
-    if (onlySeems) saved.onlySeems = true;
-    else {
-      const playerBySeat = new Map(seats.map(s => [s.seatId, s.playerId]));
-      for (const e of result.effects) {
-        // With a successor, the Demon dying did not end the game.
-        if (opts.scarletWomanTakesOver && result.extraDay && e.effect === 'used'
-          && e.sourceCharacterId && moduleOrNull(e.sourceCharacterId)?.extendsGame) continue;
-        effectIds.push(await writeEffect(tx, {
-          gameId, phase, playerId: playerBySeat.get(e.seatId)!, effect: e.effect, endsPhase: e.endsPhase ?? null,
-          sourcePlayerId: playerBySeat.get(e.sourceSeatId ?? '') ?? null, sourceCharacterId: e.sourceCharacterId, stepActionId: null,
-        }));
-      }
-    }
-    if (effectIds.length) saved.effectIds = effectIds;
-
-    const blocker = result.blockedBy;
-    if (!result.dies && nominee.publiclyAlive && blocker && blocker !== 'storyteller') {
-      const { rows: [survival] } = await tx.query<{ id: string }>(
-        `insert into day_abilities (game_id, phase, player_id, character_id, result)
-         values ($1, $2, $3, $4, 'execution_survived') returning id`, [gameId, phase, nominee.playerId, blocker]);
-      saved.survivalId = survival.id;
-    }
-    await logEvent(tx, { gameId, phase, actor: 'st', type: 'execution', payload: { nominationId, ...opts, ...saved } });
+    await executeLocked(tx, gameId, phase, seats, n, opts);
     return { ring: everyone(game, seats) };
   });
+}
+
+export async function executeLocked(tx: Db, gameId: string, phase: string, seats: DaySeatRow[], n: NomRow, opts: ExecutionOptions): Promise<void> {
+  if ((!n.on_the_block && n.judgment !== 'pass') || n.executed || n.judgment === 'fail' || n.nominee_departed) {
+    throw new AppError('INVALID_STATE', 'Only the player on the block can be executed');
+  }
+  const done = await executionDoneOn(tx, gameId, phase);
+  if (done && !n.additional_execution) throw new AppError('INVALID_STATE', 'There has already been an execution today');
+  if (!done && n.additional_execution) throw new AppError('INVALID_STATE', 'Record the first execution before the Butcher’s additional execution');
+  const original = seats.find(s => s.playerId === n.nominee_id)!;
+  const substitute = opts.substituteSeatId ? activeTraveller(seats, 'scapegoat') : undefined;
+  if (opts.substituteSeatId && (!substitute || substitute.seatId !== opts.substituteSeatId || !mayUseScapegoat(substitute, original))) {
+    throw new AppError('BAD_REQUEST', 'Choose a living and healthy Scapegoat on the same side as the nominee');
+  }
+  const nominee = substitute ?? original;
+  const state = await stateNow(tx, gameId, phase, seats);
+  const result = executionResult(state.seats, nominee.seatId, state.effects, phase, opts.survives);
+  if (result.needsChoice && opts.survives === undefined) throw new AppError('INVALID_INPUT', 'Choose whether the player dies');
+  if (!result.needsChoice && opts.survives === true) throw new AppError('INVALID_INPUT', 'This execution has no survival choice');
+  const onlySeems = appearsDead(nominee.seatId, result.effects);
+  if (opts.scarletWomanTakesOver && (!result.dies || onlySeems)) {
+    throw new AppError('BAD_REQUEST', nominee.alive
+      ? 'Nobody died, so the Scarlet Woman cannot take over' : 'A dead player cannot die again');
+  }
+
+  await tx.query('update nominations set executed = true, executed_player_id = $2 where id = $1', [n.id, substitute?.playerId ?? null]);
+  const saved: ExecutionRecords = {};
+  const effectIds = result.dies ? await killSeat(tx, gameId, phase, nominee, 'execution', null, null, state) : [];
+  if (opts.scarletWomanTakesOver) {
+    await scarletWomanTakeover(tx, gameId, phase, seats, nominee, seats.filter(s => s.alive).length);
+  }
+
+  // killSeat writes both marks for a seeming death. Otherwise save the protection and reaction effects here.
+  if (onlySeems) saved.onlySeems = true;
+  else {
+    const playerBySeat = new Map(seats.map(s => [s.seatId, s.playerId]));
+    for (const e of result.effects) {
+      // With a successor, the Demon dying did not end the game.
+      if (opts.scarletWomanTakesOver && result.extraDay && e.effect === 'used'
+        && e.sourceCharacterId && moduleOrNull(e.sourceCharacterId)?.extendsGame) continue;
+      effectIds.push(await writeEffect(tx, {
+        gameId, phase, playerId: playerBySeat.get(e.seatId)!, effect: e.effect, endsPhase: e.endsPhase ?? null,
+        sourcePlayerId: playerBySeat.get(e.sourceSeatId ?? '') ?? null, sourceCharacterId: e.sourceCharacterId, stepActionId: null,
+      }));
+    }
+  }
+  if (effectIds.length) saved.effectIds = effectIds;
+
+  const blocker = result.blockedBy;
+  if (!result.dies && nominee.publiclyAlive && blocker && blocker !== 'storyteller') {
+    const { rows: [survival] } = await tx.query<{ id: string }>(
+      `insert into day_abilities (game_id, phase, player_id, character_id, result)
+       values ($1, $2, $3, $4, 'execution_survived') returning id`, [gameId, phase, nominee.playerId, blocker]);
+    saved.survivalId = survival.id;
+  }
+  await logEvent(tx, { gameId, phase, actor: 'st', type: 'execution', payload: { nominationId: n.id, ...opts, ...saved } });
+}
+
+function mayUseScapegoat(scapegoat: DaySeatRow, nominee: DaySeatRow): boolean {
+  return scapegoat.alignment === nominee.alignment
+    || (!nominee.impaired && moduleFor(nominee.characterId).registersAs?.alignment === scapegoat.alignment);
 }
 
 /** Replaces today's entry without changing earlier days' decisions. The caller holds the day lock. */
@@ -639,14 +745,13 @@ export async function recordSlayerShot(
     const { game, phase, seats } = await lockDay(tx, gameId);
     const shooter = seatOf(seats, input.shooterSeatId);
     const target = seatOf(seats, input.targetSeatId);
-    if (!shooter.publiclyAlive) throw new AppError('BAD_REQUEST', 'Dead players cannot use abilities');
+    if (!shooter.publiclyAlive && !shooter.regainedAbility) throw new AppError('BAD_REQUEST', 'Dead players cannot use abilities');
     // A recorded shot is the script's day shot, whoever takes it (anyone may claim to be the Slayer).
     const shotIds = await dayAbilityIds(tx, gameId, 'dayShot');
-    const shotId = shotIds.includes(shooter.characterId) ? shooter.characterId : shotIds[0];
+    const ability = shooter.abilityCharacterId ?? shooter.characterId;
+    const shotId = shotIds.includes(ability) ? ability : shotIds[0];
     if (!shotId) throw new AppError('BAD_REQUEST', 'Nobody in this script has a day shot');
-    const { rows: shotBefore } = await tx.query(
-      `select 1 from day_abilities where game_id = $1 and character_id = any($3::text[]) and player_id = $2`, [gameId, shooter.playerId, shotIds]);
-    if (shotBefore.length) throw new AppError('BAD_REQUEST', 'They have already used their shot');
+    if (dayShotSpent(shooter, phase, await loadDayAbilities(tx, gameId))) throw new AppError('BAD_REQUEST', 'They have already used their shot');
     await tx.query(
       `insert into day_abilities (game_id, phase, player_id, character_id, target_id, result) values ($1, $2, $3, $6, $4, $5)`,
       [gameId, phase, shooter.playerId, target.playerId, input.hit ? 'slayer_hit' : 'slayer_miss', shotId]);
@@ -669,7 +774,8 @@ export async function recordVirgin(db: Db, gameId: string, nominationId: string,
     const { game, phase, seats } = await lockDay(tx, gameId);
     const n = await nominationToday(tx, gameId, phase, nominationId);
     const virgin = seats.find(s => s.playerId === n.nominee_id)!;
-    const nominator = seats.find(s => s.playerId === n.nominator_id)!;
+    const nominator = seats.find(s => s.playerId === n.nominator_id);
+    if (!nominator) throw new AppError('BAD_REQUEST', 'The Storyteller cannot trigger this nomination ability');
     if (!moduleFor(virgin.characterId).onNominated) throw new AppError('BAD_REQUEST', 'That nominee is not the Virgin');
     // A result can be changed until a death hangs off it (undo that death first).
     if (await virginDeath(tx, gameId, phase, nominator.playerId)) throw new AppError('INVALID_STATE', 'Undo the death first');
@@ -836,6 +942,11 @@ async function virginDeath(tx: Db, gameId: string, phase: string, nominatorPlaye
 
 /** Execution events identify exactly which rows their transaction made, including on a survival. */
 async function revertExecutionRecords(tx: Db, gameId: string, phase: string, nominationId: string, nomineeAlive: boolean): Promise<void> {
+  const noms = await nominationsOn(tx, gameId, phase);
+  const nomination = noms.find(n => n.id === nominationId);
+  if (nomination && !nomination.additional_execution && noms.some(n => n.additional_execution)) {
+    throw new AppError('INVALID_STATE', 'Undo and remove the Butcher’s additional nomination first');
+  }
   const { rows: [event] } = await tx.query<{ payload: ExecutionRecords }>(
     `select payload from events where game_id = $1 and phase = $2 and type = 'execution' and payload->>'nominationId' = $3
      order by id desc limit 1`, [gameId, phase, nominationId]);
@@ -845,8 +956,15 @@ async function revertExecutionRecords(tx: Db, gameId: string, phase: string, nom
     'delete from status_effects where game_id = $1 and phase = $2 and id = any($3::uuid[])', [gameId, phase, saved.effectIds]);
   if (saved?.survivalId) await tx.query(
     'delete from day_abilities where game_id = $1 and phase = $2 and id = $3', [gameId, phase, saved.survivalId]);
-  await tx.query('update nominations set executed = false where id = $1', [nominationId]);
+  if (nomination?.judgment) await forgetJudgment(tx, gameId, phase, nominationId);
+  await tx.query('update nominations set executed = false, executed_player_id = null, judgment = null where id = $1', [nominationId]);
   await recomputeBlock(tx, gameId, phase);
+}
+
+async function forgetJudgment(tx: Db, gameId: string, phase: string, nominationId: string): Promise<void> {
+  await tx.query(
+    "delete from traveller_ability_actions where game_id = $1 and phase = $2 and ability = 'judge' and detail->>'nominationId' = $3",
+    [gameId, phase, nominationId]);
 }
 
 /** Undoes an execution from its nomination: works even when the nominee was already dead. */
@@ -857,9 +975,9 @@ export async function undoExecution(db: Db, gameId: string, nominationId: string
     if (!n.executed) throw new AppError('INVALID_STATE', 'That nomination was not executed');
     const { rows: [d] } = await tx.query<DeathRow>(
       `select id, player_id, cause::text as cause from deaths where game_id = $1 and phase = $2 and player_id = $3 and cause = 'execution'`,
-      [gameId, phase, n.nominee_id]);
+      [gameId, phase, n.executed_player_id ?? n.nominee_id]);
     if (d) await revertDeath(tx, gameId, phase, d);
-    else await revertExecutionRecords(tx, gameId, phase, n.id, seats.some(s => s.playerId === n.nominee_id && s.alive));
+    else await revertExecutionRecords(tx, gameId, phase, n.id, seats.some(s => s.playerId === (n.executed_player_id ?? n.nominee_id) && s.alive));
     await logEvent(tx, { gameId, phase, actor: 'st', type: 'execution_undone', payload: { nominationId } });
     return { ring: everyone(game, seats) };
   });
@@ -896,7 +1014,7 @@ export async function revertDeath(tx: Db, gameId: string, phase: string, d: Deat
       'select current_character_id, is_alive from seats where game_id = $1 and player_id = $2', [gameId, d.player_id]);
     if (d.cause === 'execution') {
       const { rows: [nom] } = await tx.query<{ id: string }>(
-        'select id from nominations where game_id = $1 and phase = $2 and nominee_id = $3 and executed', [gameId, phase, d.player_id]);
+        'select id from nominations where game_id = $1 and phase = $2 and coalesce(executed_player_id, nominee_id) = $3 and executed', [gameId, phase, d.player_id]);
       if (nom) await revertExecutionRecords(tx, gameId, phase, nom.id, seat.is_alive);
       else await tx.query(
         `delete from day_abilities where game_id = $1 and phase = $2 and target_id = $3 and result = 'storyteller_execution'`,

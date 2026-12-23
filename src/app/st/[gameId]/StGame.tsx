@@ -25,6 +25,7 @@ import { showsWhoSawRole } from './grimoire';
 import { LobbyPlayers } from './LobbyPlayers';
 import { NightPanel } from './NightPanel';
 import { PlayingPlayers } from './PlayingPlayers';
+import { TravellerAbilitiesPanel } from './TravellerAbilitiesPanel';
 import { RulingsPanel } from './RulingsPanel';
 import { swFor, takeoverLabel } from './scarlet';
 import type { StCharacter, StSeat, StView } from './types';
@@ -142,6 +143,7 @@ export function StGame() {
       ) : (
         <>
           <EndGamePanel view={view} act={act} />
+          {game.status === 'in_progress' && <TravellerAbilitiesPanel view={view} act={act} />}
           {view.night && <NightPanel view={view} act={act} />}
           {view.day && <DayPanel view={view} act={act} offsetMs={offsetMs ?? 0} />}
           {view.storytellerRulings && <RulingsPanel view={view} act={act} />}

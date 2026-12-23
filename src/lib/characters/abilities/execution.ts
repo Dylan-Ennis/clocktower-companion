@@ -1,5 +1,5 @@
 import { deathOutcome } from './deaths';
-import { isHealthy, liveEffects } from './health';
+import { canUseAbility, isHealthy, liveEffects } from './health';
 import { moduleOrNull } from './registry';
 import type { ActiveEffect, SeatState } from './types';
 
@@ -26,9 +26,12 @@ export function executionResult(
   );
   const reallyDies = outcome.lands && !outcome.onlySeems;
   const reactions = seats.flatMap(holder => {
-    const hook = moduleOrNull(holder.characterId)?.onExecution;
-    const answer = hook?.(executed, holder, isHealthy(holder, active), reallyDies, phase, seats);
-    return answer ? [{ holder, answer }] : [];
+    const ability = holder.abilityCharacterId ?? holder.characterId;
+    const hook = moduleOrNull(ability)?.onExecution;
+    const acting = holder.abilityCharacterId || holder.regainedAbility
+      ? { ...holder, characterId: ability, alive: canUseAbility(holder) } : holder;
+    const answer = hook?.(executed, acting, isHealthy(holder, active), reallyDies, phase, seats);
+    return answer ? [{ holder: acting, answer }] : [];
   });
 
   const chooser = reactions.find(r => r.answer.stChoice === 'survives')?.holder;

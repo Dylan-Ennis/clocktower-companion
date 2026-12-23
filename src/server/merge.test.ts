@@ -92,9 +92,8 @@ describe('mergePlayers', () => {
       `select table_name as table, column_name as column from information_schema.columns
        where table_schema = 'public' and data_type = 'ARRAY' and udt_name = '_uuid'`);
     const key = (r: { table: string; column: string }) => `${r.table}.${r.column}`;
-    // The other two lists hold seat ids, which a merge does not touch.
-    const seatLists = ['night_prompts.not_seat_ids', 'nominations.voting_order'];
-    expect(rows.map(key).filter(k => !seatLists.includes(k)).sort()).toEqual(PLAYER_LIST_REFERENCES.map(key).sort());
+    const seatAndEffectLists = ['night_prompts.not_seat_ids', 'nominations.voting_order', 'exiles.applied_effect_ids'];
+    expect(rows.map(key).filter(k => !seatAndEffectLists.includes(k)).sort()).toEqual(PLAYER_LIST_REFERENCES.map(key).sort());
   });
 
   it('replaces the merged player inside a list of shown players, keeping the order', async () => {

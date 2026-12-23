@@ -15,7 +15,8 @@ import { TravellerHelpButton } from './TravellerHelp';
  */
 
 type Online = NonNullable<TableView['online']>;
-const nameOf = (table: TableView, seatNumber: number) => table.seats.find(s => s.seatNumber === seatNumber)?.name ?? `Seat ${seatNumber}`;
+const nameOf = (table: TableView, seatNumber: number | null) => seatNumber === null ? 'The Storyteller'
+  : table.seats.find(s => s.seatNumber === seatNumber)?.name ?? `Seat ${seatNumber}`;
 
 /**
  * Shown to everyone while a vote goes round: who is on trial in large letters, then the table with
@@ -31,7 +32,7 @@ export function VoteSheet({ table, vote, mySeatNumber, offsetMs, busy, onVote }:
   const no = vote.settled.filter(v => !v.yes);
   const at = vote.currentSeatNumber === null ? -1 : vote.order.indexOf(vote.currentSeatNumber);
   const next = at >= 0 ? vote.order[at + 1] ?? null : null;
-  const who = (n: number) => (n === mySeatNumber ? 'you' : nameOf(table, n));
+  const who = (n: number | null) => (n === mySeatNumber ? 'you' : nameOf(table, n));
   const nominee = nameOf(table, vote.nomineeSeatNumber);
   return (
     <div className="flex flex-1 flex-col items-center justify-between gap-2 pb-[4dvh] text-center">
@@ -114,7 +115,7 @@ export function NominationsSheet({ table, online, mySeatNumber, canNominate, bus
 }) {
   const [picked, setPicked] = useState<number | null>(null);
   const nominated = new Set(online.nominations.map(n => n.nomineeSeatNumber));
-  const choices = table.seats.filter(s => !s.travellerRole && !nominated.has(s.seatNumber));
+  const choices = table.seats.filter(s => !s.travellerRole && (online.butcherSeatNumber === mySeatNumber || !nominated.has(s.seatNumber)));
   const exilable = table.seats.filter(s => s.travellerRole && !s.dead && !online.exiledTodaySeatNumbers.includes(s.seatNumber));
   return (
     <div className="flex flex-1 flex-col items-center justify-between pb-[6dvh]">
@@ -174,5 +175,7 @@ export function NominationsSheet({ table, online, mySeatNumber, canNominate, bus
 export function mayNominate(table: TableView, mySeatNumber: number, dead: boolean): boolean {
   const online = table.online;
   if (!online || dead || online.vote || !table.phase?.startsWith('D')) return false;
+  if (online.bishop) return false;
+  if (online.butcherSeatNumber !== undefined) return mySeatNumber === online.butcherSeatNumber;
   return !online.nominations.some(n => n.nominatorSeatNumber === mySeatNumber);
 }

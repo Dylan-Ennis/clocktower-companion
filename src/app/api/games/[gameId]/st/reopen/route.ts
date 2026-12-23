@@ -11,7 +11,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ gameId: string
     await requireStoryteller(db, req, gameId);
     const { seatId, kind } = await readJson(req, v => {
       const o = obj(v);
-      return { seatId: str(o, 'seatId', 64), kind: oneOf(o, 'kind', ['dusk', 'triggered'] as const) };
+      return { seatId: str(o, 'seatId', 64), kind: oneOf(o, 'kind', ['dusk', 'triggered', 'repeat'] as const) };
     });
     const r = await reopenPrompt(db, gameId, seatId, kind);
     await ring(r.ring);

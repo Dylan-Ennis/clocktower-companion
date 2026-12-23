@@ -29,7 +29,7 @@ function waitsOn(e: ActiveEffect): string | null {
  * drunk) nothing decides who is first, so the oldest of those effects counts (`effects` is oldest
  * first). Each round decides at least one effect and never takes it back, so it always ends.
  */
-function decideSickness(effects: ActiveEffect[]): Map<ActiveEffect, boolean> {
+function decideSicknessChain(effects: ActiveEffect[]): Map<ActiveEffect, boolean> {
   const decided = new Map<ActiveEffect, boolean>();
   let open = effects.filter(sickens);
   const all = open;
@@ -48,6 +48,19 @@ function decideSickness(effects: ActiveEffect[]): Map<ActiveEffect, boolean> {
   return decided;
 }
 
+function decideSickness(effects: ActiveEffect[]): Map<ActiveEffect, boolean> {
+  const sober = effects.filter(e => e.effect === 'sober');
+  if (!sober.length) return decideSicknessChain(effects);
+  const baseline = decideSicknessChain(effects);
+  const impaired = new Set([...baseline].filter(([, counts]) => counts).map(([e]) => e.seatId));
+  const immune = new Set(sober.filter(e => !e.needsHealthySource || !e.sourceSeatId || !impaired.has(e.sourceSeatId)).map(e => e.seatId));
+  return decideSicknessChain(effects.filter(e => !sickens(e) || !immune.has(e.seatId)));
+}
+
+export function canUseAbility(seat: Pick<SeatState, 'alive' | 'regainedAbility'>): boolean {
+  return seat.alive || seat.regainedAbility === true;
+}
+
 /** Whether a seat is poisoned or drunk right now, by an effect that counts. Pass every effect in play. */
 export function isImpaired(seatId: string, effects: ActiveEffect[]): boolean {
   return [...decideSickness(effects)].some(([e, counts]) => counts && e.seatId === seatId);
@@ -56,7 +69,8 @@ export function isImpaired(seatId: string, effects: ActiveEffect[]): boolean {
 /** Whether an effect counts right now: one that needs a healthy source is paused while its source is poisoned or drunk. */
 export function effectCounts(e: ActiveEffect, effects: ActiveEffect[]): boolean {
   const source = waitsOn(e);
-  return source === null || (decideSickness(effects).get(e) ?? !isImpaired(source, effects));
+  if (sickens(e) && effects.includes(e)) return decideSickness(effects).get(e) ?? false;
+  return source === null || !isImpaired(source, effects);
 }
 
 /**
@@ -73,11 +87,12 @@ export function isHealthy(seat: Pick<SeatState, 'seatId' | 'characterId'>, effec
  * once its source seat is dead or no longer holds that character. An effect with no source (the
  * Storyteller's own call) never ends this way.
  */
-export function liveEffects(effects: ActiveEffect[], seats: Pick<SeatState, 'seatId' | 'characterId' | 'alive'>[]): ActiveEffect[] {
+export function liveEffects(effects: ActiveEffect[], seats: Pick<SeatState, 'seatId' | 'characterId' | 'alive' | 'abilityCharacterId' | 'regainedAbility'>[]): ActiveEffect[] {
   return effects.filter(e => {
     if (!e.needsLiveSource || e.sourceSeatId === null) return true;
     const source = seats.find(s => s.seatId === e.sourceSeatId);
-    return !!source && source.alive && (e.sourceCharacterId === null || source.characterId === e.sourceCharacterId);
+    return !!source && canUseAbility(source) && (e.sourceCharacterId === null || source.characterId === e.sourceCharacterId
+      || source.abilityCharacterId === e.sourceCharacterId);
   });
 }
 

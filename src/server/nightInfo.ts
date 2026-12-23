@@ -21,6 +21,7 @@ export interface SentInfo {
   infoType: string;
   text: string;
   truth: 'true' | 'false' | 'n_a';
+  repeat?: boolean;
   released: boolean;
   draft: InfoDraft;
   /** The ST counted it as true for a Spy or Recluse registration. */
@@ -29,7 +30,7 @@ export interface SentInfo {
   revivalActionId?: string;
 }
 
-export type SendInput = { draft: InfoDraft; countsAsTrue?: boolean };
+export type SendInput = { draft: InfoDraft; countsAsTrue?: boolean; repeat?: boolean };
 
 const REGISTRATION_NOTE = 'Spy/Recluse registration';
 
@@ -58,7 +59,7 @@ export async function loadInfoContext(tx: Db, gameId: string, phase: string, rec
  * one receiver; nothing is read again, so use it only while the grimoire can't change (one request).
  * @param loaded tonight, if the caller has already read it
  */
-export async function loadInfoGrimoire(tx: Db, gameId: string, phase: string, loaded?: LoadedNight): Promise<(receiverSeatId: string) => InfoContext> {
+export async function loadInfoGrimoire(tx: Db, gameId: string, phase: string, loaded?: LoadedNight): Promise<(receiverSeatId: string, repeat?: boolean) => InfoContext> {
   const { rows: seatRows } = await tx.query<{
     id: string; seat_number: number; display_name: string; current_character_id: string; is_alive: boolean;
     drunk_shown_character_id: string | null; player_id: string; current_alignment: 'good' | 'evil' | null;
@@ -76,8 +77,8 @@ export async function loadInfoGrimoire(tx: Db, gameId: string, phase: string, lo
   }>('select red_herring_player_id, demon_bluff_1, demon_bluff_2, demon_bluff_3 from game_setup where game_id = $1', [gameId]);
 
   // Each seat's own choice tonight, under the character they act as.
-  const { rows: choices } = await tx.query<{ seat_id: string; target_1_id: string | null; target_2_id: string | null; target_3_id: string | null }>(
-    `select np.seat_id, a.target_1_id, a.target_2_id, a.target_3_id
+  const { rows: choices } = await tx.query<{ seat_id: string; target_1_id: string | null; target_2_id: string | null; target_3_id: string | null; ability_repeat: boolean }>(
+    `select np.seat_id, a.target_1_id, a.target_2_id, a.target_3_id, a.ability_repeat
      from night_prompts np
      join seats s on s.id = np.seat_id
      join night_actions a on a.game_id = np.game_id and a.phase = np.phase and a.player_id = s.player_id
@@ -86,9 +87,11 @@ export async function loadInfoGrimoire(tx: Db, gameId: string, phase: string, lo
      order by a.submitted_at`,
     [gameId, phase]);
   const picksOf = new Map<string, string[]>();
+  const repeatPicks = new Map<string, string[]>();
   for (const c of choices) {
-    if (picksOf.has(c.seat_id)) continue;
-    picksOf.set(c.seat_id, [c.target_1_id, c.target_2_id, c.target_3_id].filter((t): t is string => !!t).map(t => seatOfPlayer.get(t) ?? t));
+    const picks = c.ability_repeat ? repeatPicks : picksOf;
+    if (picks.has(c.seat_id)) continue;
+    picks.set(c.seat_id, [c.target_1_id, c.target_2_id, c.target_3_id].filter((t): t is string => !!t).map(t => seatOfPlayer.get(t) ?? t));
   }
 
   const night = nightNumber(phase);
@@ -101,6 +104,7 @@ export async function loadInfoGrimoire(tx: Db, gameId: string, phase: string, lo
 
   const snapshot = loaded ? [] : await loadSnapshot(tx, gameId, phase);
   const tonight = loaded ?? (snapshot.length ? await loadNight(tx, gameId, phase, snapshot) : null);
+  const nightSeats = new Map(tonight?.seats.map(seat => [seat.seatId, seat]));
   // As the night stands so far: the Poisoner's poison is gone once the Poisoner is out of play.
   const effects = tonight ? buildNightState(tonight, tonight.steps.length).effects : [];
   const { rows: prompts } = await tx.query<{ seat_id: string; kind: string; record_as: string }>(
@@ -126,12 +130,13 @@ export async function loadInfoGrimoire(tx: Db, gameId: string, phase: string, lo
     seed: `${gameId}:${phase}`,
     effects,
   };
-  const contextFor = (receiverSeatId: string): InfoContext => ({
+  const contextFor = (receiverSeatId: string, repeat = false): InfoContext => ({
     ...shared,
     receiverSeatId,
-    picks: picksOf.get(receiverSeatId) ?? [],
+    picks: (repeat ? repeatPicks : picksOf).get(receiverSeatId) ?? [],
     wokeTonightSeatIds: [],
-    startsKnowingAgain: tonight !== null && startingInfoRevival(tonight, receiverSeatId) !== null,
+    startsKnowingAgain: !!nightSeats.get(receiverSeatId)?.gainedTonight || !!nightSeats.get(receiverSeatId)?.regainedAbility
+      || (tonight !== null && startingInfoRevival(tonight, receiverSeatId) !== null),
   });
   const exorcised = seatsWith('exorcised');
   /**
@@ -153,8 +158,8 @@ export async function loadInfoGrimoire(tx: Db, gameId: string, phase: string, lo
       return [{ seatId: s.seatId, woke: (realPromptSeats.has(s.seatId) || ownInfo) && awake }];
     }), exorcised);
   };
-  return receiverSeatId => ({
-    ...contextFor(receiverSeatId),
+  return (receiverSeatId, repeat) => ({
+    ...contextFor(receiverSeatId, repeat),
     wokeTonightSeatIds: wokeBefore(receiverSeatId),
   });
 }
@@ -171,20 +176,21 @@ export async function writeInfo(
     /** The whole lists, for the info types that have them. */
     shownPlayerIds?: string[] | null; shownCharacterIds?: string[] | null;
     stepActionId?: string;
+    repeat?: boolean;
   },
 ): Promise<void> {
   await tx.query(
     `delete from info_given where game_id = $1 and phase = $2 and player_id = $3 and info_type = $4 and released_at is null
-       and step_action_id is not distinct from $5`,
-    [row.gameId, row.phase, row.playerId, row.infoType, row.stepActionId ?? null]);
+       and step_action_id is not distinct from $5 and ability_repeat = $6`,
+    [row.gameId, row.phase, row.playerId, row.infoType, row.stepActionId ?? null, !!row.repeat]);
   await tx.query(
     `insert into info_given (game_id, phase, player_id, info_type, shown_player_1_id, shown_player_2_id, shown_character_id,
                              shown_number, info_text, info_is_true, registered_as_note, released_at, step_action_id,
-                             shown_player_ids, shown_character_ids)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, case when $12::boolean then now() end, $13, $14::uuid[], $15::text[])`,
+                             shown_player_ids, shown_character_ids, ability_repeat)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, case when $12::boolean then now() end, $13, $14::uuid[], $15::text[], $16)`,
     [row.gameId, row.phase, row.playerId, row.infoType, row.shownPlayer1, row.shownPlayer2, row.shownCharacter,
       row.shownNumber, row.text, row.truth, row.note, row.release, row.stepActionId ?? null,
-      row.shownPlayerIds ?? null, row.shownCharacterIds ?? null]);
+      row.shownPlayerIds ?? null, row.shownCharacterIds ?? null, !!row.repeat]);
 }
 
 /** The answers a player's own character gives (one at a time); team info and role cards are separate. */
@@ -302,17 +308,21 @@ export async function tellChoicesAtDawn(tx: Db, gameId: string, phase: string, n
 async function writeAnswer(
   tx: Db,
   a: { gameId: string; phase: string; snapshot: SnapshotSeat[]; seat: SnapshotSeat; kind: InfoKind; draft: InfoDraft; countsAsTrue: boolean;
-    ctx: InfoContext; revivalActionId: string | null },
+    ctx: InfoContext; revivalActionId: string | null; repeat?: boolean },
 ): Promise<boolean> {
   const { gameId, phase, snapshot, seat, kind, draft, ctx, revivalActionId } = a;
   const check = checkInfo(kind, draft, ctx);
   const counted = a.countsAsTrue && check.involvesRegistration;
+  if (check.truth === 'false' && !counted && ctx.effects.some(e => e.effect === 'sober' && e.seatId === seat.seatId
+      && e.sourceSeatId !== seat.seatId && effectCounts(e, ctx.effects))) {
+    throw new AppError('BAD_REQUEST', 'The Barista’s sober player must receive true information');
+  }
   // One answer per player: a Librarian switched from "no Outsiders" to a pair keeps only the pair.
   // (Minion and Demon info are separate messages and stay.)
   await tx.query(
     `delete from info_given i where i.game_id = $1 and i.phase = $2 and i.player_id = $3 and i.released_at is null
-       and ${OWN_NIGHT_INFO_SQL} and i.info_type in (${OWN_TYPES})`,
-    [gameId, phase, seat.playerId]);
+       and ${OWN_NIGHT_INFO_SQL} and i.info_type in (${OWN_TYPES}) and i.ability_repeat = $4`,
+    [gameId, phase, seat.playerId, !!a.repeat]);
   await writeInfo(tx, {
     gameId, phase, playerId: seat.playerId, infoType: draft.type,
     text: renderInfo(kind, draft, ctx),
@@ -321,6 +331,7 @@ async function writeAnswer(
     ...shownIn(draft, snapshot),
     release: false,
     stepActionId: revivalActionId ?? undefined,
+    repeat: a.repeat,
   });
   await syncInfoEffects(tx, a);
   return counted;
@@ -362,8 +373,8 @@ async function removeInfoEffects(
  * so gets "Nothing new", and so does anyone killed tonight who stays dead.
  */
 export async function autoSendInfoAtDawn(tx: Db, gameId: string, phase: string, snapshot: SnapshotSeat[], night: LoadedNight): Promise<void> {
-  const { rows: answered } = await tx.query<{ player_id: string; step_action_id: string | null }>(
-    `select distinct i.player_id, i.step_action_id from info_given i where i.game_id = $1 and i.phase = $2
+  const { rows: answered } = await tx.query<{ player_id: string; step_action_id: string | null; ability_repeat: boolean }>(
+    `select distinct i.player_id, i.step_action_id, i.ability_repeat from info_given i where i.game_id = $1 and i.phase = $2
        and ${OWN_NIGHT_INFO_SQL} and i.info_type in (${OWN_TYPES})`,
     [gameId, phase]);
   const done = await diedWithoutComingBack(tx, gameId, phase);
@@ -374,12 +385,12 @@ export async function autoSendInfoAtDawn(tx: Db, gameId: string, phase: string, 
     const seat = snapshot.find(s => s.seatId === step.seatId);
     if (!kind || answersOnTrigger(kind) || !seat || done.has(seat.playerId) || !hasInfoTurn(night, seat)) continue;
     const revivalActionId = startingInfoRevival(night, seat.seatId);
-    if (answered.some(r => r.player_id === seat.playerId && r.step_action_id === revivalActionId)) continue;
-    const ctx = contextFor(seat.seatId);
+    if (answered.some(r => r.player_id === seat.playerId && r.step_action_id === revivalActionId && r.ability_repeat === !!step.repeat)) continue;
+    const ctx = contextFor(seat.seatId, step.repeat);
     const draft = suggestInfo(kind, ctx);
     if (!draft) continue;
-    await writeAnswer(tx, { gameId, phase, snapshot, seat, kind, draft, countsAsTrue: false, ctx, revivalActionId });
-    done.add(seat.playerId);
+    await writeAnswer(tx, { gameId, phase, snapshot, seat, kind, draft, countsAsTrue: false, ctx, revivalActionId, repeat: step.repeat });
+    answered.push({ player_id: seat.playerId, step_action_id: revivalActionId, ability_repeat: !!step.repeat });
     await logEvent(tx, { gameId, phase, actor: 'system', type: 'info_sent', payload: { seatId: seat.seatId, draft, auto: true } });
   }
 }
@@ -412,7 +423,7 @@ async function diedWithoutComingBack(tx: Db, gameId: string, phase: string): Pro
 /** The checklist can retain a confirmed step after its revival is undone. Use the state at its turn. */
 export function hasInfoTurn(night: LoadedNight, seat: SnapshotSeat): boolean {
   const index = night.steps.findIndex(s => s.seatId === seat.seatId && s.actingAs === seat.actingAs);
-  return index >= 0 && (seat.aliveAtDusk || buildNightState(night, index).seats.some(s => s.seatId === seat.seatId && s.alive));
+  return index >= 0 && (seat.aliveAtDusk || seat.regainedAbility || buildNightState(night, index).seats.some(s => s.seatId === seat.seatId && s.alive));
 }
 
 /**
@@ -443,12 +454,15 @@ export async function sendInfo(db: Db, gameId: string, seatId: string, input: Se
     if (!hasInfoTurn(night, seat)) throw new AppError('INVALID_STATE', 'This player does not wake tonight');
     if ((await diedWithoutComingBack(tx, gameId, phase)).has(seat.playerId)) throw new AppError('INVALID_STATE', 'This player died tonight, so they get no info.');
 
-    const ctx = (await loadInfoGrimoire(tx, gameId, phase, night))(seatId);
+    if (input.repeat && !night.steps.some(step => step.seatId === seatId && step.repeat)) {
+      throw new AppError('INVALID_STATE', 'This player does not have a second use tonight');
+    }
+    const ctx = (await loadInfoGrimoire(tx, gameId, phase, night))(seatId, input.repeat);
     const draft = input.draft;
     if (!draft || typeof draft !== 'object' || !validDraft(kind, draft, ctx)) throw new AppError('BAD_REQUEST', 'That info does not fit this character');
     const revivalActionId = startingInfoRevival(night, seatId);
     const counted = await writeAnswer(tx, {
-      gameId, phase, snapshot, seat, kind, draft, countsAsTrue: !!input.countsAsTrue, ctx, revivalActionId,
+      gameId, phase, snapshot, seat, kind, draft, countsAsTrue: !!input.countsAsTrue, ctx, revivalActionId, repeat: input.repeat,
     });
     await logEvent(tx, { gameId, phase, actor: 'st', type: 'info_sent', payload: { seatId, draft, countsAsTrue: counted } });
     return { ring: [game.st_channel_key] };
@@ -557,9 +571,9 @@ export async function sendTeamInfo(db: Db, gameId: string, step: 'minion_info' |
  */
 export async function recheckInfoAtDawn(tx: Db, gameId: string, phase: string): Promise<void> {
   const { rows } = await tx.query<ShownRow & {
-    id: string; seat_id: string; acting: string | null; truth: string; step_action_id: string | null;
+    id: string; seat_id: string; acting: string | null; truth: string; step_action_id: string | null; ability_repeat: boolean;
   }>(
-    `select i.id, i.info_type, i.step_action_id, s.id as seat_id, np.acting_character_id as acting, s1.id as p1, s2.id as p2,
+    `select i.id, i.info_type, i.step_action_id, i.ability_repeat, s.id as seat_id, np.acting_character_id as acting, s1.id as p1, s2.id as p2,
             i.shown_character_id, i.shown_number, i.info_is_true::text as truth, ${SHOWN_LISTS_SQL}
      from info_given i
      join seats s on s.game_id = i.game_id and s.player_id = i.player_id
@@ -575,7 +589,7 @@ export async function recheckInfoAtDawn(tx: Db, gameId: string, phase: string): 
     const kind = r.acting ? infoKindFor(r.acting) : null;
     if (!kind) continue;
     const draft = draftOf(r);
-    const ctx = contextFor!(r.seat_id);
+    const ctx = contextFor!(r.seat_id, r.ability_repeat);
     // What the answer brings with it follows the final grimoire too (a Grandmother made drunk after she was told).
     if (infoHasEffects(kind)) {
       const snapshot = await loadSnapshot(tx, gameId, phase);
@@ -596,9 +610,9 @@ const HIDDEN_TYPES = `('role', 'role_reminder', 'nothing')`;
 export async function sentInfoFor(db: Db, gameId: string, phase: string): Promise<Map<string, SentInfo[]>> {
   const { rows } = await db.query<ShownRow & {
     seat_id: string; info_text: string; info_is_true: 'true' | 'false' | 'n_a'; released: boolean; counted: boolean;
-    step_action_id: string | null;
+    step_action_id: string | null; ability_repeat: boolean;
   }>(
-    `select s.id as seat_id, i.info_type, i.info_text, i.info_is_true, i.step_action_id, i.released_at is not null as released,
+    `select s.id as seat_id, i.info_type, i.info_text, i.info_is_true, i.step_action_id, i.ability_repeat, i.released_at is not null as released,
             i.registered_as_note is not null as counted, s1.id as p1, s2.id as p2, i.shown_character_id, i.shown_number,
             ${SHOWN_LISTS_SQL}
      from info_given i
@@ -614,6 +628,7 @@ export async function sentInfoFor(db: Db, gameId: string, phase: string): Promis
     const list = out.get(r.seat_id) ?? [];
     list.push({
       infoType: r.info_type, text: r.info_text, truth: r.info_is_true, released: r.released, draft: draftOf(r), counted: r.counted,
+      ...(r.ability_repeat ? { repeat: true } : {}),
       ...(r.step_action_id ? { revivalActionId: r.step_action_id } : {}),
     });
     out.set(r.seat_id, list);

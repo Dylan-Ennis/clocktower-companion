@@ -6,7 +6,7 @@
  */
 import { getCharacter, regularPlayerCount } from '@/lib/characters';
 import { appearsDead } from './effects';
-import { effectCounts, isHealthy, liveEffects } from './health';
+import { canUseAbility, effectCounts, isHealthy, liveEffects } from './health';
 import { resolution } from './resolution';
 import type { ActionInput, ActiveEffect, CharacterModule, DeathAnswer, EffectKind, NightState, PlannedDeath, Resolution, SeatState } from './types';
 
@@ -38,8 +38,11 @@ function effectBlocks(e: ActiveEffect, death: PlannedDeath): boolean {
 function hookAnswers(death: PlannedDeath, state: NightState): { seat: SeatState; answer: DeathAnswer }[] {
   const answers: { seat: SeatState; answer: DeathAnswer }[] = [];
   for (const seat of state.seats) {
-    const answer = hooks(seat.characterId)?.preventsDeath?.(death, seat, state) ?? null;
-    if (answer) answers.push({ seat, answer });
+    const ability = seat.abilityCharacterId ?? seat.characterId;
+    const holder = seat.abilityCharacterId || seat.regainedAbility
+      ? { ...seat, characterId: ability, alive: canUseAbility(seat) } : seat;
+    const answer = hooks(ability)?.preventsDeath?.(death, holder, state) ?? null;
+    if (answer) answers.push({ seat: holder, answer });
   }
   return answers;
 }
@@ -131,7 +134,7 @@ export function landDeaths(planned: PlannedDeath[], state: NightState): Pick<Res
   for (const [i, death] of planned.entries()) {
     if (turn && death.seatId === turn.seatId) now = { ...now, effects: liveEffects([...now.effects, ...turn.effects], now.seats) };
     const killer = now.seats.find(s => s.seatId === death.sourceSeatId);
-    if (killer && (!killer.alive || !isHealthy(killer, now.effects))) {
+    if (killer && (!canUseAbility(killer) || !isHealthy(killer, now.effects))) {
       const left = planned.slice(i).filter(d => now.seats.some(s => s.seatId === d.seatId && s.alive));
       survivors.push(...left.map(d => ({ seatId: d.seatId, savedBy: null })));
       break;

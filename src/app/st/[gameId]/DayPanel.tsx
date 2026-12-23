@@ -27,7 +27,7 @@ export function DayPanel({ view, act, offsetMs }: { view: StView; act: Act; offs
   const day = view.day as DayView;
   const gameId = view.game.id;
   const post = (path: string, body: unknown) => api(`/api/games/${gameId}/st${path}`, { method: 'POST', body });
-  const nameOf = (id: string) => view.seats.find(s => s.id === id)?.displayName
+  const nameOf = (id: string | null) => id === null ? 'Storyteller' : view.seats.find(s => s.id === id)?.displayName
     ?? view.departedSeats?.find(s => s.id === id)?.displayName ?? '—';
   const daySeats = daySeatsOf(view);
   /** The Scarlet Woman's seat if she would take over from this Demon dying now. */
@@ -37,7 +37,7 @@ export function DayPanel({ view, act, offsetMs }: { view: StView; act: Act; offs
   const nominators = alive.filter(s => !s.looksDead);
   const nominatedBy = new Set(day.nominations.map(n => n.nominatorSeatId));
   const nominated = new Set(day.nominations.map(n => n.nomineeSeatId));
-  const block = day.nominations.find(n => n.onTheBlock && !n.executed);
+  const block = day.nominations.find(n => n.onTheBlock && !n.executed && !!n.additionalExecution === day.executionDone);
   const needsChoice = day.execution?.needsChoice === 'survives';
   const shotCharacter = view.characters.find(c => moduleOrNull(c.id)?.dayShot)?.name;
   const nominationCharacter = view.characters.find(c => moduleOrNull(c.id)?.onNominated)?.name;
@@ -81,11 +81,16 @@ export function DayPanel({ view, act, offsetMs }: { view: StView; act: Act; offs
         <p className="mt-2">Died last night: <span className="text-blood-bright">{day.diedLastNightSeatIds.map(nameOf).join(', ')}</span></p>
       )}
 
-      <NewNomination
-        nominators={nominators.filter(s => !nominatedBy.has(s.id))}
-        nominees={view.seats.filter(s => !s.travellerRole && !nominated.has(s.id))}
-        onNominate={(a, b) => act(() => post('/nominate', { nominatorSeatId: a, nomineeSeatId: b }))}
-      />
+      {(!day.executionDone || day.butcherSeatId || !view.seats.some(s => s.travellerType === 'butcher' && s.isAlive)) && (
+        <NewNomination
+          storytellerOnly={day.bishopNeedsNominee !== undefined}
+          nominators={nominators.filter(s => day.butcherSeatId ? s.id === day.butcherSeatId : !nominatedBy.has(s.id))}
+          nominees={view.seats.filter(s => !s.travellerRole && (day.butcherSeatId || !nominated.has(s.id)))}
+          onNominate={(a, b) => act(() => post('/nominate', { nominatorSeatId: a, nomineeSeatId: b }))}
+        />
+      )}
+      {day.bishopNeedsNominee && <p className="mt-2 text-gold">Nominate a player on the other side from the Bishop before dusk.</p>}
+      {day.butcherSeatId && <p className="mt-2 text-gold">The Butcher may make their extra nomination now.</p>}
 
       {day.nominations.length > 0 && (
         <ol className="mt-4 flex flex-col gap-2">
@@ -95,11 +100,12 @@ export function DayPanel({ view, act, offsetMs }: { view: StView; act: Act; offs
         </ol>
       )}
 
-      {block && !day.executionDone && (
+      {block && (
         <ExecuteBox key={`${block.id}:${needsChoice}`} n={block} view={view} nameOf={nameOf}
           needsChoice={needsChoice}
+          scapegoat={day.scapegoatSeatId}
           swSeatId={day.executionScarletWomanSeatId === undefined ? swFor(block.nomineeSeatId) : day.executionScarletWomanSeatId}
-          onExecute={(sw, survives) => act(() => post('/execute', { nominationId: block.id, scarletWomanTakesOver: sw, survives }))} />
+          onExecute={(sw, survives, substituteSeatId) => act(() => post('/execute', { nominationId: block.id, scarletWomanTakesOver: sw, survives, substituteSeatId }))} />
       )}
       {day.executionDone && <p className="mt-3 text-mist">Today&apos;s execution is done.</p>}
 
@@ -188,36 +194,39 @@ export function DayPanel({ view, act, offsetMs }: { view: StView; act: Act; offs
   );
 }
 
-function NewNomination({ nominators, nominees, onNominate }: {
-  nominators: StView['seats']; nominees: StView['seats']; onNominate: (a: string, b: string) => void;
+function NewNomination({ nominators, nominees, onNominate, storytellerOnly }: {
+  nominators: StView['seats']; nominees: StView['seats']; onNominate: (a: string | null, b: string) => void;
+  storytellerOnly: boolean;
 }) {
   const [by, setBy] = useState('');
   const [of, setOf] = useState('');
   return (
     <div className="mt-4 grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
-      <Select aria-label="Nominator" value={by} onChange={e => setBy(e.target.value)}>
+      {storytellerOnly ? <p className="self-center text-mist">Storyteller nominates</p> : <Select aria-label="Nominator" value={by} onChange={e => setBy(e.target.value)}>
         <option value="">Who nominates?</option>
         {nominators.map(s => <option key={s.id} value={s.id}>{s.displayName}</option>)}
-      </Select>
+      </Select>}
       <Select aria-label="Nominee" value={of} onChange={e => setOf(e.target.value)}>
         <option value="">Who is nominated?</option>
         {nominees.map(s => <option key={s.id} value={s.id}>{s.displayName}{markOf(s)}</option>)}
       </Select>
-      <Button block={false} disabled={!by || !of} onClick={() => { onNominate(by, of); setBy(''); setOf(''); }}>Nominate</Button>
+      <Button block={false} disabled={(!storytellerOnly && !by) || !of}
+        onClick={() => { onNominate(storytellerOnly ? null : by, of); setBy(''); setOf(''); }}>Nominate</Button>
     </div>
   );
 }
 
 function NominationRow({ n, view, day, nameOf, act, post }: {
-  n: NominationView; view: StView; day: DayView; nameOf: (id: string) => string; act: Act; post: (path: string, body: unknown) => Promise<unknown>;
+  n: NominationView; view: StView; day: DayView; nameOf: (id: string | null) => string; act: Act; post: (path: string, body: unknown) => Promise<unknown>;
 }) {
-  const voters = view.seats.filter(s => (s.isAlive && !s.looksDead) || !s.ghostVoteUsed || n.yesSeatIds?.includes(s.id));
+  const voters = view.seats.filter(s => n.yesSeatIds?.includes(s.id) || (day.travellerVoters
+    ? day.travellerVoters.eligible.includes(s.id) : (s.isAlive && !s.looksDead) || !s.ghostVoteUsed));
   const [yes, setYes] = useState<string[]>(n.yesSeatIds ?? []);
   const fullSaved = JSON.stringify([...(n.yesSeatIds ?? [])].sort()) === JSON.stringify([...yes].sort());
   const virginTriggered = n.virgin?.recorded === 'virgin_triggered';
   const virginDeath = virginTriggered && day.deathsToday.some(d => d.cause === 'virgin_trigger' && d.seatId === n.nominatorSeatId);
   const nominee = characterForSeat(view, n.nomineeSeatId)?.name ?? 'nominee';
-  const nominator = characterForSeat(view, n.nominatorSeatId)?.name;
+  const nominator = n.nominatorSeatId ? characterForSeat(view, n.nominatorSeatId)?.name : undefined;
   const nomineeLeft = view.departedSeats?.some(seat => seat.id === n.nomineeSeatId);
   const recordTrigger = (triggered: boolean) => act(() => post('/virgin', { nominationId: n.id, triggered }));
   return (
@@ -225,12 +234,15 @@ function NominationRow({ n, view, day, nameOf, act, post }: {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-lg">{nameOf(n.nominatorSeatId)} <span className="text-mist">→</span> <span className="font-display text-gold">{nameOf(n.nomineeSeatId)}</span></p>
         <div className="flex items-center gap-2">
-          {n.onTheBlock && <span className="rounded-full bg-blood/50 px-3 py-1 font-display text-xs uppercase tracking-widest">On the block</span>}
+          {n.onTheBlock && !n.executed && <span className="rounded-full bg-blood/50 px-3 py-1 font-display text-xs uppercase tracking-widest">On the block</span>}
           {nomineeLeft && <span className="text-sm text-mist">Nominee left</span>}
+          {n.additionalExecution && <span className="text-sm text-mist">Butcher nomination</span>}
+          {n.judgment === 'fail' && <span className="text-sm text-mist">Pardoned by the Judge</span>}
           {n.executed && (
             <>
               <span className="text-sm text-blood-bright">
                 {day.survivedExecutionSeatId === n.nomineeSeatId ? 'executed, survived' : 'executed'}
+                {n.executedSeatId && n.executedSeatId !== n.nomineeSeatId && ` · ${nameOf(n.executedSeatId)} took their place`}
               </span>
               <button className="min-h-12 px-2 text-sm text-mist underline-offset-4 hover:text-parchment hover:underline"
                   onClick={() => act(() => post('/execution-undo', { nominationId: n.id }))}>
@@ -247,7 +259,7 @@ function NominationRow({ n, view, day, nameOf, act, post }: {
         </div>
       </div>
 
-      {n.phoneVote === 'not_started' && !n.executed && !nomineeLeft && (
+      {n.phoneVote === 'not_started' && !n.executed && !n.judgment && !nomineeLeft && (
         <div className="mt-2 flex flex-wrap items-center gap-3">
           <Button block={false} disabled={day.nominations.some(x => x.phoneVote === 'open')}
             onClick={() => act(() => post('/vote-start', { nominationId: n.id }))}>
@@ -256,11 +268,11 @@ function NominationRow({ n, view, day, nameOf, act, post }: {
           <span className="text-sm text-mist">The phones vote in turn, 10 seconds each.</span>
         </div>
       )}
-      {n.phoneVote === 'open' ? (
+      {n.judgment ? null : n.phoneVote === 'open' ? (
         <p className="mt-2 text-gold" role="status">The phones are voting… {n.yesSeatIds?.length ?? 0} yes so far · {n.threshold} needed</p>
-      ) : day.loggingLevel === 'light' ? (
+      ) : day.loggingLevel === 'light' && !day.travellerVoters?.namedVotesRequired ? (
         <div className="mt-2 flex items-center gap-3">
-          <Button variant="ghost" block={false} className="font-body" aria-label="One vote less" disabled={n.executed || n.voteCount <= 0}
+          <Button variant="ghost" block={false} className="font-body" aria-label="One vote less" disabled={n.executed || n.voteCount <= (day.minimumVoteTotal ?? 0)}
             onClick={() => act(() => post('/votes', { nominationId: n.id, delta: -1 }))}>−</Button>
           <span className="w-10 text-center font-display text-3xl text-gold">{n.voteCount}</span>
           <Button variant="ghost" block={false} className="font-body" aria-label="One vote more" disabled={n.executed}
@@ -327,18 +339,24 @@ function NominationRow({ n, view, day, nameOf, act, post }: {
   );
 }
 
-function ExecuteBox({ n, view, nameOf, swSeatId, needsChoice, onExecute }: {
+function ExecuteBox({ n, view, nameOf, swSeatId, needsChoice, scapegoat, onExecute }: {
   n: NominationView; view: StView; nameOf: (id: string) => string; swSeatId: string | null; needsChoice: boolean;
-  onExecute: (sw: boolean, survives?: boolean) => void;
+  scapegoat?: string;
+  onExecute: (sw: boolean, survives?: boolean, substituteSeatId?: string) => void;
 }) {
   const confirm = useConfirm();
   const [sw, setSw] = useState(swSeatId !== null);
   const [outcome, setOutcome] = useState('');
+  const [replace, setReplace] = useState(false);
   const survives = needsChoice && outcome !== '' ? outcome === 'survives' : undefined;
+  const subject = scapegoat && replace ? scapegoat : n.nomineeSeatId;
   return (
     <div className="mt-4 rounded-lg border border-blood-bright/50 bg-blood/15 p-3">
       <p>On the block: <span className="font-display text-gold">{nameOf(n.nomineeSeatId)}</span> ({n.voteCount})</p>
-      {needsChoice && (
+      {scapegoat && <label className="mt-2 flex min-h-12 items-center gap-2">
+        <input type="checkbox" checked={replace} onChange={e => setReplace(e.target.checked)} /> Execute {nameOf(scapegoat)} as the Scapegoat
+      </label>}
+      {needsChoice && !replace && (
         <div className="mt-2">
           <Select aria-label="Execution outcome" value={outcome} onChange={e => setOutcome(e.target.value)}>
             <option value="" disabled>Choose whether the player dies…</option>
@@ -348,17 +366,18 @@ function ExecuteBox({ n, view, nameOf, swSeatId, needsChoice, onExecute }: {
           <p className="mt-1 text-sm text-mist">Other protections still apply.</p>
         </div>
       )}
-      {swSeatId && survives !== true && (
+      {swSeatId && survives !== true && !replace && (
         <label className="mt-2 flex min-h-12 items-center gap-2 text-sm">
           <input type="checkbox" className="h-5 w-5 accent-gold" checked={sw} onChange={e => setSw(e.target.checked)} />
           {takeoverLabel(view, swSeatId, n.nomineeSeatId)}
         </label>
       )}
-      <Button className="mt-2" block={false} disabled={needsChoice && survives === undefined}
+      <Button className="mt-2" block={false} disabled={needsChoice && survives === undefined && !replace}
         onClick={async () => {
-          if (await confirm(`Execute ${nameOf(n.nomineeSeatId)}?`)) onExecute(swSeatId !== null && sw && survives !== true, survives);
+          if (await confirm(`Execute ${nameOf(subject)}?`)) onExecute(!replace && swSeatId !== null && sw && survives !== true,
+            replace ? undefined : survives, replace ? scapegoat : undefined);
         }}>
-        Execute {nameOf(n.nomineeSeatId)}
+        Execute {nameOf(subject)}
       </Button>
     </div>
   );
@@ -370,7 +389,8 @@ function SlayerBox({ view, day, daySeats, swFor, nameOf, onShoot }: {
 }) {
   // Only the real Slayer (or the Drunk who thinks they're the Slayer) can shoot; bluffed shots aren't logged.
   const shooter = slayerShooter(
-    view.seats.map(x => ({ id: x.id, characterId: x.currentCharacterId, isAlive: x.isAlive && !x.looksDead, drunkShownCharacterId: x.drunkShownCharacterId })),
+    view.seats.map(x => ({ id: x.id, characterId: x.abilityCharacterId ?? x.currentCharacterId,
+      isAlive: (x.isAlive && !x.looksDead) || !!x.regainedAbility, drunkShownCharacterId: x.drunkShownCharacterId })),
     day.slayerUsedSeatIds,
   ) ?? '';
   const [target, setTarget] = useState('');
@@ -383,7 +403,7 @@ function SlayerBox({ view, day, daySeats, swFor, nameOf, onShoot }: {
   const swSeatId = hit && target ? swFor(target) : null;
   if (!shooter) return null;
   const shooterSeat = view.seats.find(x => x.id === shooter);
-  const shootingCharacterId = [shooterSeat?.currentCharacterId, shooterSeat?.drunkShownCharacterId]
+  const shootingCharacterId = [shooterSeat?.abilityCharacterId ?? shooterSeat?.currentCharacterId, shooterSeat?.drunkShownCharacterId]
     .find(id => id && moduleOrNull(id)?.dayShot);
   const shootingCharacter = view.characters.find(c => c.id === shootingCharacterId)?.name ?? 'Day';
   const targetCharacter = characterForSeat(view, target)?.name ?? 'target';

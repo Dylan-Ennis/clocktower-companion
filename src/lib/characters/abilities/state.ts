@@ -15,6 +15,7 @@ export interface NightStep {
   seatId: string;
   /** The character whose ability the seat uses (the Drunk's shown Townsfolk). */
   actingAs: string;
+  repeat?: boolean;
   order: number;
   /** What the player chose, or null. */
   action: ActionInput | null;
@@ -134,7 +135,10 @@ function walkNight(input: NightInput, beforeIndex: number): { state: NightState;
         ({ seats, effects } = reviveSeat({ seats, effects }, r.seatId));
       }
       if (revivalEffects) add(revivalEffects);
-      add(confirmed.effects.map(e => withSourceNeeds({ ...e, sourceCharacterId: sourceCharacterOf(e, actingAs) })));
+      add(confirmed.effects.map(e => withSourceNeeds({
+        ...e, sourceCharacterId: sourceCharacterOf(e, actingAs),
+        ...(e.effect === 'used' && seats.some(s => s.seatId === e.seatId && s.repeatAbility) ? { usedInPhase: `N${night}` } : {}),
+      })));
       for (const d of realDeaths(confirmed.deaths, confirmed.effects)) {
         change(d.seatId, { alive: false });
         deaths.push(d);

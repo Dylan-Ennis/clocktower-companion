@@ -1,4 +1,4 @@
-import { getCharacter } from '@/lib/characters';
+import { getCharacter, TRAVELLER_ID } from '@/lib/characters';
 import { effectActiveIn, phaseRank } from '@/lib/characters/abilities/effects';
 import { endedByRevival } from '@/lib/characters/abilities/health';
 import { sourceNeeds } from '@/lib/characters/abilities/state';
@@ -18,7 +18,8 @@ export async function loadActiveEffects(tx: Db, gameId: string, phase: string): 
 
 /** The active effects made before this phase: what a night starts with, without the rows its own steps wrote. */
 export async function loadCarriedEffects(tx: Db, gameId: string, phase: string): Promise<ActiveEffect[]> {
-  return (await activeRows(tx, gameId, phase, phaseRank(phase) - 1)).filter(r => phaseRank(r.phase) < phaseRank(phase)).map(r => r.effect);
+  return (await activeRows(tx, gameId, phase, phaseRank(phase) - 1))
+    .filter(r => phaseRank(r.phase) < phaseRank(phase) || r.effect.effect === 'sober').map(r => r.effect);
 }
 
 const PLAIN_ALIAS = /^[a-z_][a-z0-9_]*$/;
@@ -81,23 +82,35 @@ async function activeRows(tx: Db, gameId: string, phase: string, revivedBy: numb
   const { rows } = await tx.query<{
     phase: string; effect: EffectKind; ends_phase: string | null; seat_id: string; source_seat_id: string | null; source_character_id: string | null;
     acting: string | null; step_action_id: string | null;
+    track_use_phase: boolean; intrinsic_sober: boolean;
     revivals: { phase: string; seat_id: string; acting: string | null; step_action_id: string | null }[];
   }>(
-    `select e.phase, e.effect::text as effect, e.ends_phase, s.id as seat_id, src.id as source_seat_id,
+    `select e.phase, e.effect, e.ends_phase, s.id as seat_id, src.id as source_seat_id, e.intrinsic_sober,
             coalesce(e.source_character_id, np.character_id) as source_character_id, a.character_id_used as acting, e.step_action_id,
+            e.effect = 'used' and exists (
+              select 1 from traveller_ability_actions t where t.game_id = e.game_id and t.ability = 'barista_repeat'
+                and t.phase = $2 and t.target_seat_id = s.id
+            ) as track_use_phase,
             (select coalesce(json_agg(json_build_object('phase', r.phase, 'seat_id', rs.id, 'acting', ra.character_id_used,
                                                        'step_action_id', r.step_action_id)), '[]'::json)
              from revivals r join seats rs on rs.game_id = r.game_id and rs.player_id = r.player_id
              left join night_actions ra on ra.id = r.step_action_id
              where r.game_id = e.game_id and r.player_id in (e.player_id, e.source_player_id)) as revivals
-     from status_effects e
+     from (
+       select e.id, e.game_id, e.phase, e.player_id, e.effect::text as effect, e.ends_phase,
+              e.source_player_id, e.source_character_id, e.step_action_id, false as intrinsic_sober
+       from status_effects e where e.game_id = $1
+       union all
+       select b.id, b.game_id, $3::phase_label, b.player_id, 'sober', null, b.player_id, '${TRAVELLER_ID}', null, true
+       from seats b where b.game_id = $1 and b.traveller_type = 'beggar' and b.traveller_departed_at is null
+     ) e
      left join night_actions a on a.id = e.step_action_id
      join seats s on s.game_id = e.game_id and s.player_id = e.player_id
      left join seats src on src.game_id = e.game_id and src.player_id = e.source_player_id
      left join night_prompts np on np.game_id = e.game_id and np.phase = e.phase and np.seat_id = src.id and np.kind = 'dusk'
      where e.game_id = $1
      order by substring(e.phase from 2)::int, e.phase like 'D%', e.id`,
-    [gameId]);
+    [gameId, `N${phase.slice(1)}`, phase]);
   type Position = { phase: string; acting: string | null; step_action_id: string | null };
   const madeBefore = (made: Position, revival: Position) => {
     // A confirmed step revives its targets before it creates any new effects.
@@ -110,9 +123,12 @@ async function activeRows(tx: Db, gameId: string, phase: string, revivedBy: numb
       row: r,
       effect: {
         seatId: r.seat_id, effect: r.effect, sourceSeatId: r.source_seat_id, sourceCharacterId: r.source_character_id,
-        endsPhase: r.ends_phase, ...sourceNeeds(r.source_character_id, r.effect),
+        ...(r.track_use_phase ? { usedInPhase: r.phase } : {}),
+        endsPhase: r.ends_phase, ...(r.effect === 'sober' ? { needsLiveSource: true, needsHealthySource: !r.intrinsic_sober }
+          : sourceNeeds(r.source_character_id, r.effect)),
       },
     }))
-    .filter(({ row, effect }) => !row.revivals.some(v => phaseRank(v.phase) <= revivedBy && madeBefore(row, v) && endedByRevival(effect, v.seat_id)))
+    .filter(({ row, effect }) => row.intrinsic_sober
+      || !row.revivals.some(v => phaseRank(v.phase) <= revivedBy && madeBefore(row, v) && endedByRevival(effect, v.seat_id)))
     .map(({ row, effect }) => ({ phase: row.phase, effect }));
 }
