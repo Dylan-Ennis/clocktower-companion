@@ -3,7 +3,7 @@ import { expect, test, type Page } from '@playwright/test';
 const GAME = '00000000-0000-4000-8000-000000000001';
 function phone(phase = 'D1', dead = false) {
   return { screen: 'waiting', channelKey: '', displayName: 'Ann', life: { dead: false, ghostVoteUsed: false }, phase, seatNumber: 1,
-    table: { roomCode: 'ABCD', status: 'in_progress', phase, seats: [
+    table: { scriptId: 'trouble-brewing', roomCode: 'ABCD', status: 'in_progress', phase, seats: [
       { seatNumber: 1, name: 'Ann', dead: false, ghostVoteUsed: false },
       { seatNumber: 2, name: 'Bo', dead, ghostVoteUsed: false },
     ], timer: null, now: new Date().toISOString(), winningTeam: null, online: null } };

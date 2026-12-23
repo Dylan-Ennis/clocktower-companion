@@ -33,9 +33,10 @@ test('the Storyteller can deal a saved setup to numbered seats before anyone joi
     await expect(saved).toBeVisible();
 
     const savePath = '**/st/setup-draft';
-    const held = Promise.withResolvers<void>();
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
     await page.route(savePath, async route => {
-      if (route.request().postDataJSON().characterIds[0] === 'washerwoman') await held.promise;
+      if (route.request().postDataJSON().characterIds[0] === 'washerwoman') await held;
       await route.continue();
     });
     try {
@@ -45,7 +46,7 @@ test('the Storyteller can deal a saved setup to numbered seats before anyone joi
       await selector(0).selectOption('chef');
       await expect(page.getByText('Saving character setup…', { exact: true })).toBeVisible();
     } finally {
-      held.resolve();
+      release();
       await page.unrouteAll({ behavior: 'wait' });
     }
     await expect(saved).toBeVisible();
