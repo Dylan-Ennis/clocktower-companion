@@ -25,6 +25,7 @@ export async function startedGame(
     drunkShown?: string; revealRoles?: boolean; groupId?: string; isPractice?: boolean; names?: string[]; playMode?: 'in_person' | 'online';
     /** Default 'trouble-brewing'. */
     scriptId?: string;
+    customRoleIds?: string[];
     /** The Storyteller's own fake Demon info per seat (the Lunatic's), from the seats in seat order. */
     fakeDemonInfo?: (seats: SeatRow[]) => Record<string, InfoDraft>;
   } = {},
@@ -35,7 +36,7 @@ export async function startedGame(
   const st = known.find(k => k.display_name === 'ST');
   const scriptId = opts.scriptId ?? 'trouble-brewing';
   const g = await createGame(db, {
-    groupId, scriptId, playerCount: characters.length,
+    groupId, scriptId, playerCount: characters.length, customRoleIds: opts.customRoleIds,
     storyteller: st ? { playerId: st.id } : { newName: 'ST' }, isPractice: opts.isPractice ?? true, playMode: opts.playMode,
   });
   const seatTokens = new Map<string, string>();
@@ -48,9 +49,10 @@ export async function startedGame(
   const before = await listSeats(db, g.gameId);
   // Who a player is shown to be when their character believes it is another: the Drunk the Monk, the Lunatic a Demon not in play.
   const shownTeam = characters.map(id => moduleFor(id).showsAs).find(t => t !== undefined);
-  const notInPlay = charactersForScript(scriptId).find(c => c.team === shownTeam && !characters.includes(c.id));
+  const roster = charactersForScript(scriptId, opts.customRoleIds);
+  const notInPlay = roster.find(c => c.team === shownTeam && !characters.includes(c.id));
   const drunkShown = shownTeam ? (opts.drunkShown ?? (shownTeam === 'townsfolk' ? 'monk' : notInPlay!.id)) : null;
-  const bluffs = charactersForScript(scriptId)
+  const bluffs = roster
     .filter(c => c.team === 'townsfolk' && !characters.includes(c.id) && c.id !== drunkShown)
     .slice(0, 3)
     .map(c => c.id);

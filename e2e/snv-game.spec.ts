@@ -28,6 +28,50 @@ async function pickPlayer(phone: Page, name: string) {
   await button(phone, 'Confirm').click();
 }
 
+test('a Custom Snake Charmer gives both phones new cards and retires the Imp’s old question', async ({ browser, page }) => {
+  const roles = ['snakecharmer', 'imp', 'monk', 'artist', 'spy'];
+  const group = await page.request.post('/api/groups', { data: { name: 'Custom role swap' } });
+  await expect(group).toBeOK();
+  const { groupCode } = await group.json();
+  const created = await page.request.post('/api/games', { data: {
+    groupCode, scriptId: 'custom', playerCount: roles.length, customRoleIds: roles,
+    storyteller: { newName: 'Storyteller' }, isPractice: true,
+  } });
+  await expect(created).toBeOK();
+  const { gameId, roomCode } = await created.json();
+  const api = '/api/games/' + gameId;
+  const contexts: BrowserContext[] = [];
+  try {
+    for (const name of ['Cora', 'Gray', 'Ada', 'Devin', 'Finch']) {
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+      contexts.push(context);
+      await expect(await context.request.post('/api/join', { data: { roomCode, player: { newName: name } } })).toBeOK();
+    }
+    const { seats } = await (await page.request.get(api + '/st')).json() as StView;
+    await expect(await page.request.post(api + '/st/setup', { data: {
+      assignments: seats.map((seat, i) => ({ seatId: seat.id, characterId: roles[i] })),
+      bluffs: [], drunkShownCharacterId: null, redHerringSeatId: null,
+    } })).toBeOK();
+    await expect(await page.request.post(api + '/st/start', { data: {} })).toBeOK();
+    for (const context of contexts) await expect(await context.request.post(api + '/reveal')).toBeOK();
+    await expect(await page.request.post(api + '/st/dusk')).toBeOK();
+    const [charmer, imp] = await Promise.all(contexts.slice(0, 2).map(context => context.newPage()));
+    await Promise.all([charmer, imp].map(phone => phone.goto('/play/' + gameId)));
+    await button(imp, 'Tap to reveal').click();
+    await expect(imp.getByText('Pick the player you suspect most', { exact: true })).toBeVisible();
+    await pickPlayer(charmer, 'Gray');
+    await button(charmer, 'Tap to reveal').click();
+    await expect(charmer.getByText('Imp', { exact: true })).toBeVisible();
+    await button(imp, 'Tap to reveal').click();
+    await expect(imp.getByText('Snake Charmer', { exact: true })).toBeVisible();
+    const updated = await (await page.request.get(api + '/st')).json() as StView;
+    expect(updated.seats[0]).toMatchObject({ currentCharacterId: 'imp', alignment: 'evil' });
+    expect(updated.seats[1]).toMatchObject({ currentCharacterId: 'snakecharmer', alignment: 'good' });
+  } finally {
+    await Promise.all(contexts.map(context => context.close()));
+  }
+});
+
 async function executeByVote(page: Page, stPath: string, nominator: string, nominee: string, votes: number) {
   await page.getByLabel('Nominator', { exact: true }).selectOption({ label: nominator });
   await page.getByLabel('Nominee', { exact: true }).selectOption({ label: nominee });
@@ -75,7 +119,7 @@ test('Sects & Violets plays as a regular game through a secret swap, executions 
       await expect(await context.request.post('/api/join', {
         data: { roomCode: started.game.roomCode, player: { newName: name } },
       })).toBeOK();
-      if (['Ada', 'Cora', 'Devin'].includes(name)) {
+      if (['Ada', 'Cora', 'Devin', 'Gray'].includes(name)) {
         const phone = await context.newPage();
         await phone.goto('/play/' + gameId);
         phones.set(name, phone);
@@ -110,8 +154,6 @@ test('Sects & Violets plays as a regular game through a secret swap, executions 
       });
 
     await confirm(page, 'Dusk: send prompts');
-    await pickPlayer(phone('Cora'), 'Gray');
-    await expect(page.getByRole('listitem').filter({ hasText: 'Snake Charmer · Cora' })).toContainText('Gray');
 
     const rulings = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Storyteller rulings', exact: true }) });
     const player = rulings.getByRole('combobox', { name: 'Player', exact: true });
@@ -142,10 +184,15 @@ test('Sects & Violets plays as a regular game through a secret swap, executions 
     await expect(coraAlignment).toHaveValue('good');
     await expect(button(page, 'Save role changes')).toBeDisabled();
 
-    await secondPlayer.selectOption(seatId('Gray'));
-    await coraAlignment.selectOption('evil');
-    await rulings.getByRole('combobox', { name: 'Second player alignment' }).selectOption('good');
-    await confirm(page, 'Save role changes');
+    await pickPlayer(phone('Cora'), 'Gray');
+    const charm = page.getByRole('listitem').filter({ hasText: 'Snake Charmer · Cora' });
+    await expect(charm).toContainText('Cora becomes the Vortox.');
+    await expect(charm).toContainText('Gray becomes the Snake Charmer.');
+    await expect(charm).toContainText('Gray is poisoned.');
+    await expect(charm.getByRole('button', { name: 'Change', exact: true })).toHaveCount(0);
+    await button(phone('Gray'), 'Tap to reveal').click();
+    await expect(phone('Gray').getByText('Snake Charmer', { exact: true })).toBeVisible();
+    await phone('Gray').getByRole('button', { name: /^Got it/ }).click();
     await button(phone('Cora'), 'Tap to reveal').click();
     await expect(phone('Cora').getByText('Vortox', { exact: true })).toBeVisible();
     await expect(phone('Cora').getByText(/Townsfolk abilities give false information/)).toBeVisible();

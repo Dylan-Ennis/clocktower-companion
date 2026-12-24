@@ -195,7 +195,8 @@ export function PlayerPhone() {
     try {
       const r = await api<{ prompt: PromptView | null }>(`/api/games/${gameId}/prompt`);
       setPrompt(r.prompt);
-      if (!r.prompt) await refresh();
+      // A swap may have replaced the old question with a role card since the last poll.
+      if (!r.prompt) await reveal();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not open. Try again.');
     } finally {

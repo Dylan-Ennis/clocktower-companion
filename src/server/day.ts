@@ -13,7 +13,7 @@ import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
 import { cancelOpenExile, exilesOn, type ExileView } from '@/server/exileRows';
 import { loadNight, loadSnapshot, lockNightGame, nightNumber, type NightGame, type Rings } from '@/server/nightLoad';
-import { syncRevivedPrompts } from '@/server/nightPhone';
+import { syncRevivedPrompts } from '@/server/nightPrompts';
 import { isUuid } from '@/server/sql';
 import { settleSeats } from '@/server/steps';
 import { activeTraveller, ballotEffects, grantsAbility, mayCastBallot, travellerGrants } from '@/server/travellerAbilityState';

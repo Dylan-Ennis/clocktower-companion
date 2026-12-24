@@ -82,10 +82,11 @@ export async function loadInfoGrimoire(tx: Db, gameId: string, phase: string, lo
     `select np.seat_id, a.target_1_id, a.target_2_id, a.target_3_id, a.repeat_phase is not null as ability_repeat
      from night_prompts np
      join seats s on s.id = np.seat_id
-     join night_actions a on a.game_id = np.game_id and (a.phase = np.phase or a.repeat_phase = np.phase) and a.player_id = s.player_id
+     join night_actions a on a.game_id = np.game_id and (a.phase = np.phase or a.repeat_phase = np.phase or a.after_swap_phase = np.phase)
+                         and a.player_id = s.player_id
                          and a.character_id_used = np.acting_character_id
-     where np.game_id = $1 and np.phase = $2 and np.kind = 'dusk'
-     order by a.submitted_at`,
+     where np.game_id = $1 and np.phase = $2 and np.kind in ('dusk', 'after_swap')
+     order by np.kind = 'after_swap' desc, a.submitted_at`,
     [gameId, phase]);
   const picksOf = new Map<string, string[]>();
   const repeatPicks = new Map<string, string[]>();
@@ -275,7 +276,8 @@ export async function untoldChoices(tx: Db, gameId: string, phase: string, night
   if (!steps.length) return [];
   const { rows: prompts } = await tx.query<{ seat_id: string; header: string | null; answered: boolean }>(
     `select seat_id, header, submitted_at is not null as answered
-     from night_prompts where game_id = $1 and phase = $2 and kind = 'dusk'`, [gameId, phase]);
+     from night_prompts where game_id = $1 and phase = $2 and kind in ('dusk', 'after_swap')
+     order by kind = 'after_swap' desc`, [gameId, phase]);
   return steps.flatMap(([index, { seatId, action }]) => {
     const { seats } = buildNightState(night, index);
     if (!seats.find(s => s.seatId === seatId)?.alive) return [];

@@ -23,6 +23,15 @@ export interface Rings {
   ring: string[];
 }
 
+export const promptKinds = ['dusk', 'triggered', 'repeat', 'after_swap'] as const;
+export type PromptKind = typeof promptKinds[number];
+
+/** The ordinary and triggered prompts share the original key. Extra turns have their own keys. */
+export function actionPhaseColumn(kind: PromptKind) {
+  if (kind === 'after_swap') return 'after_swap_phase';
+  return kind === 'repeat' ? 'repeat_phase' : 'phase';
+}
+
 export interface SnapshotSeat extends FactSeat, TravellerGrant {
   playerId: string;
   displayName: string;
@@ -113,7 +122,7 @@ export async function loadSnapshot(tx: Db, gameId: string, phase: string): Promi
 export type LoadedAction = FactAction & {
   /** The night_actions row: a confirmed step's rows carry it as their step_action_id. */
   id: string;
-  kind: 'dusk' | 'triggered' | 'repeat';
+  kind: PromptKind;
   submittedAt: string;
   /** Set once the Storyteller has confirmed the step. */
   outcome: string | null;
@@ -134,15 +143,17 @@ export async function loadFacts(
   const seatOfPlayer = new Map(snapshot.map(s => [s.playerId, s.seatId]));
   const { rows } = await tx.query<{
     id: string; phase: string; was_exorcised: boolean; player_id: string; character_id_used: string; target_1_id: string | null; target_2_id: string | null; target_3_id: string | null;
-    target_character_id: string | null; submitted_at: string; outcome: string | null; ability_worked: boolean | null; blocked_by_character_id: string | null; prefill_key: string | null; ability_repeat: boolean;
+    target_character_id: string | null; submitted_at: string; outcome: string | null; ability_worked: boolean | null; blocked_by_character_id: string | null; prefill_key: string | null;
+    ability_repeat: boolean; after_swap: boolean;
   }>(
-    `select a.id, coalesce(a.phase, a.repeat_phase) as phase, a.player_id, a.character_id_used, a.target_1_id, a.target_2_id, a.target_3_id, a.target_character_id,
+    `select a.id, coalesce(a.phase, a.repeat_phase, a.after_swap_phase) as phase, a.player_id, a.character_id_used, a.target_1_id, a.target_2_id, a.target_3_id, a.target_character_id,
             a.submitted_at::text as submitted_at, a.outcome::text as outcome, a.ability_worked, a.blocked_by_character_id, a.prefill_key,
-            a.repeat_phase is not null as ability_repeat,
+            a.repeat_phase is not null as ability_repeat, a.after_swap_phase is not null as after_swap,
             exists (select 1 from status_effects e where e.game_id = a.game_id and e.player_id = a.player_id
-                    and e.phase = coalesce(a.phase, a.repeat_phase)
+                    and e.phase = coalesce(a.phase, a.repeat_phase, a.after_swap_phase)
                     and e.effect = 'exorcised') as was_exorcised
-     from night_actions a where a.game_id = $1 and (a.phase in ($2, $3) or a.repeat_phase in ($2, $3)) order by a.submitted_at`,
+     from night_actions a where a.game_id = $1 and (a.phase in ($2, $3) or a.repeat_phase in ($2, $3) or a.after_swap_phase in ($2, $3))
+     order by a.submitted_at`,
     [gameId, phase, `N${nightNumber(phase) - 1}`],
   );
   const targetPlayersOf = (r: (typeof rows)[number]) =>
@@ -162,7 +173,7 @@ export async function loadFacts(
       // Resolve current actions against the live snapshot. The original choice remains in night_actions.
       targetSeatIds: targetPlayersOf(r).flatMap(t => seatOfPlayer.get(t) ?? []),
       targetCharacterId: r.target_character_id,
-      kind: r.ability_repeat ? 'repeat' : getCharacter(r.character_id_used).wake === 'triggered' ? 'triggered' : 'dusk',
+      kind: r.after_swap ? 'after_swap' : r.ability_repeat ? 'repeat' : getCharacter(r.character_id_used).wake === 'triggered' ? 'triggered' : 'dusk',
       submittedAt: r.submitted_at,
       outcome: r.outcome,
       abilityWorked: r.ability_worked,
@@ -311,25 +322,32 @@ export async function loadNight(tx: Db, gameId: string, phase: string, snapshot:
       if (at !== null && turn !== null && at < turn) revivedBeforeTurn.add(seatId);
     }
   }
+  const demonSwaps = actions.flatMap(a => {
+    if (!moduleOrNull(a.actingAs)?.swapsWithDemon) return [];
+    const change = saved.ofAction.get(a.id)?.roleChanges.find(c => c.seatId === a.seatId && getCharacter(c.toCharacterId).team === 'demon');
+    return change ? [{ formerDemon: a.targetSeatIds[0], newDemon: a.seatId, characterId: change.toCharacterId, repeated: a.kind === 'repeat' }] : [];
+  });
   const checklist = buildNightChecklist({
     scriptId: game.script_id, customRoleIds: game.custom_role_ids, night, playerCount: game.player_count, seats: snapshot, revivedBeforeTurn,
-    confirmed: actions.filter(a => a.outcome !== null), ...wakeFacts,
+    confirmed: actions.filter(a => a.outcome !== null), demonSwaps, ...wakeFacts,
   });
-  const repeatPrompts = snapshot.some(s => s.repeatAbility)
-    ? (await tx.query<{ seat_id: string; submitted_at: string | null }>(
-      "select seat_id, submitted_at from night_prompts where game_id = $1 and phase = $2 and kind = 'repeat'", [gameId, phase])).rows
+  const extraPrompts = demonSwaps.length || snapshot.some(s => s.repeatAbility)
+    ? (await tx.query<{ seat_id: string; kind: PromptKind; submitted_at: string | null }>(
+      `select seat_id, kind, submitted_at from night_prompts
+       where game_id = $1 and phase = $2 and kind in ('repeat', 'after_swap') and closed_at is null`, [gameId, phase])).rows
     : [];
   const steps = checklist.flatMap((step): LoadedStep[] => {
     if (step.kind !== 'character') return [];
-    const action = actions.find(a => a.seatId === step.seatId && a.actingAs === step.actingAs && (a.kind === 'repeat') === !!step.repeat) ?? null;
+    const kind = step.afterSwap ? 'after_swap' : step.repeat ? 'repeat' : step.trigger ? 'triggered' : 'dusk';
+    const action = actions.find(a => a.seatId === step.seatId && a.actingAs === step.actingAs && a.kind === kind) ?? null;
     const seat = seatsById.get(step.seatId);
-    const repeat = repeatPrompts.find(p => p.seat_id === step.seatId);
+    const extra = extraPrompts.find(p => p.seat_id === step.seatId && p.kind === kind);
     return [{
       seatId: step.seatId, actingAs: step.actingAs, order: nightOrderFor(step.characterId, getCharacter(step.actingAs), night, game.script_id) ?? Number.POSITIVE_INFINITY,
       action, confirmed: action ? (saved.ofAction.get(action.id) ?? null) : null,
       ...(step.repeat ? { repeat: true } : {}),
       ...(action && saved.revivalEffects.has(action.id) ? { revivalEffects: saved.revivalEffects.get(action.id)! } : {}),
-      waiting: step.repeat ? !!repeat && !repeat.submitted_at : !!seat?.realPrompt && !seat.answered,
+      waiting: step.repeat || step.afterSwap ? !!extra && !extra.submitted_at : !!seat?.realPrompt && !seat.answered,
     }];
   });
   if (saved.byHand) addDeathsByHand(steps, saved.byHand, phase, snapshot, game.script_id);
@@ -492,7 +510,7 @@ async function stepInfoFor(tx: Db, gameId: string, phase: string): Promise<{ ste
      join seats s on s.game_id = i.game_id and s.player_id = i.player_id
      left join seats s1 on s1.game_id = i.game_id and s1.player_id = i.shown_player_1_id
      left join seats s2 on s2.game_id = i.game_id and s2.player_id = i.shown_player_2_id
-     where i.game_id = $1 and i.phase = $2 and not ${OWN_NIGHT_INFO_SQL}
+     where i.game_id = $1 and i.phase = $2 and i.info_type <> 'role_reminder' and not ${OWN_NIGHT_INFO_SQL}
      order by i.sent_at`,
     [gameId, phase]);
   return rows.map(r => ({ stepActionId: r.step_action_id, seatId: r.seat_id, draft: draftOf(r) }));

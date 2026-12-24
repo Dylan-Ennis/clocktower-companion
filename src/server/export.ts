@@ -76,12 +76,15 @@ export async function exportGroup(db: Db, groupId: string): Promise<Record<strin
     // Table and column names come from the fixed list above and the database catalogue, never from input.
     const select = columns.map(c => `"${c}"`);
     if (table === 'night_actions') {
-      // Both ordinary and repeat actions export the night in the same column.
+      // All turns export the night in the same column.
       const phase = columns.indexOf('phase');
       const repeatPhase = columns.indexOf('repeat_phase');
-      select[phase] = 'coalesce(phase, repeat_phase) as phase';
+      const afterSwapPhase = columns.indexOf('after_swap_phase');
+      select[phase] = 'coalesce(phase, repeat_phase, after_swap_phase) as phase';
       columns[repeatPhase] = 'ability_repeat';
       select[repeatPhase] = 'repeat_phase is not null as ability_repeat';
+      columns[afterSwapPhase] = 'after_swap';
+      select[afterSwapPhase] = 'after_swap_phase is not null as after_swap';
     }
     const sql = `select ${select.join(', ')} from ${table} where ${usesGroup ? where : where.replaceAll('$2', '$1')}`;
     const params = usesGroup && usesGames ? [groupId, gameIds] : usesGroup ? [groupId] : usesGames ? [gameIds] : [];
@@ -165,6 +168,7 @@ const EXPORT_README = [
   'In night_actions.csv, target_3_id holds a third player pick and target_character_id holds',
   'the character picked. prefill_key saves the app\'s suggestion at confirmation so the app can',
   'flag a step whose suggestion has changed. A step_action_id links back to night_actions.csv.',
+  'The after_swap flag marks a new Demon’s choice on the night of a character swap.',
   'In info_given.csv, shown_player_ids and shown_character_ids give the full lists where saved.',
   '',
   'For a death with cause ability, source_character_id names the character responsible and',

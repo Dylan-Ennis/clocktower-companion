@@ -14,8 +14,9 @@ import { exileIsOpen } from '@/server/exileRows';
 import { grantsAbility, travellerGrants } from '@/server/travellerAbilityState';
 import { autoSendInfoAtDawn, dropInfoForTheDeadAtDawn, recheckInfoAtDawn, tellChoicesAtDawn } from '@/server/nightInfo';
 import { duskWasSent, loadNight, loadSnapshot, loadWakeFacts, lockNightGame, nightNumber, requireNight, type NightGame, type Rings } from '@/server/nightLoad';
-import { HIDDEN_PROMPT, loadPromptHistory, writePrompt, writeRepeatPrompt } from '@/server/nightPhone';
-import { genericStep, hasOutOfDateStep } from '@/server/steps';
+import { HIDDEN_PROMPT } from '@/server/nightPhone';
+import { loadPromptHistory, writePrompt, writeRepeatPrompt } from '@/server/nightPrompts';
+import { genericStep, hasOutOfDateStep, pendingDemonSwap } from '@/server/steps';
 
 // The rest of the server reads these from here.
 export {
@@ -152,12 +153,15 @@ export async function dawn(db: Db, gameId: string): Promise<Rings> {
     );
     if (held.length) throw new AppError('INVALID_STATE', 'The Demon’s prompt is still hidden. Release it first.');
     const night = await loadNight(tx, gameId, phase, snapshot);
+    if (pendingDemonSwap(night)) throw new AppError('INVALID_STATE', 'Finish the earlier night choices and rulings before dawn.');
     if (hasOutOfDateStep(night)) throw new AppError('INVALID_STATE', 'Check the steps marked out of date');
     const players = new Map(snapshot.map(s => [s.seatId, s.playerId]));
 
-    const judgedActions = game.script_id === CUSTOM_SCRIPT_ID
-      ? night.actions.filter(action => !sourceScriptForCharacter(action.actingAs)?.storytellerRulings)
-      : getScript(game.script_id).storytellerRulings ? [] : night.actions;
+    const judgedActions = night.actions.filter(action => {
+      if (moduleFor(action.actingAs).swapsWithDemon) return true;
+      const script = game.script_id === CUSTOM_SCRIPT_ID ? sourceScriptForCharacter(action.actingAs) : getScript(game.script_id);
+      return !script?.storytellerRulings;
+    });
     for (const a of judgedActions) {
       const step = night.steps.findIndex(s => s.action?.id === a.id);
       // Made drunk by choosing whom they chose (the Goon), so not yet so just before their step.

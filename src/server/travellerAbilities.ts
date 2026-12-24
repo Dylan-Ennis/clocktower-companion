@@ -11,7 +11,7 @@ import { writeEffect } from '@/server/effects';
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
 import { lockNightGame, nightNumber, type Rings } from '@/server/nightLoad';
-import { refreshGrantedPrompt } from '@/server/nightPhone';
+import { refreshGrantedPrompt } from '@/server/nightPrompts';
 import { saveTravellerUse, travellerUsed } from '@/server/travellerAbilityState';
 
 export type TravellerAction =

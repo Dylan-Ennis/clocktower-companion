@@ -105,14 +105,17 @@ function withPicks(prefill: StepResult, choices: StepChoice[], picks: Picks): St
 /** A character's night step: the suggestion in words, the choices the Storyteller has, then Confirm. */
 export function StepBox({ row, actor, names, act, post }: { row: NightRowCharacter; actor: string; names: Names; act: Act; post: Post }) {
   const step = row.step!;
+  if (step.automatic && !step.confirmed) {
+    return <p className="mt-2 text-mist">Waiting for earlier night choices and rulings.</p>;
+  }
   if (step.confirmed && !step.outOfDate) {
     const revived = step.confirmed.revivals[0];
     const survivors = step.revivalPreviews?.[revived]?.survivors ?? step.survivors;
     return (
       <div className="mt-3 rounded-lg border border-gold/30 bg-ink/50 p-3">
-        <p className="font-display text-xs uppercase tracking-[0.2em] text-gold">Confirmed</p>
+        <p className="font-display text-xs uppercase tracking-[0.2em] text-gold">{step.automatic ? 'Resolved automatically' : 'Confirmed'}</p>
         <Lines lines={sentences(step.confirmed, actor, names, survivors, row.worked)} />
-        <ChangeButton seatId={row.seatId} repeat={row.repeat} act={act} post={post} />
+        {!step.automatic && <ChangeButton seatId={row.seatId} repeat={row.repeat} act={act} post={post} />}
       </div>
     );
   }

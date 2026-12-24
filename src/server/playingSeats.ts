@@ -10,7 +10,7 @@ import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
 import { cancelOpenExile } from '@/server/exileRows';
 import { duskWasSent, loadSnapshot, loadWakeFacts, lockNightGame, nightNumber, type NightGame, type Rings } from '@/server/nightLoad';
-import { loadPromptHistory, releaseWaiting, writePrompt } from '@/server/nightPhone';
+import { loadPromptHistory, releaseWaiting, writePrompt } from '@/server/nightPrompts';
 import { isUuid } from '@/server/sql';
 
 export async function refreshTravellerCount(tx: Db, gameId: string): Promise<void> {

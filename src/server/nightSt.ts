@@ -1,6 +1,6 @@
 import type { Db } from '@/server/db';
 import { getCharacter, type SpecialStepKind } from '@/lib/characters';
-import { KILL_OUTCOMES, starpassCandidate, suggestKill, type KillOutcome, type KillSuggestion } from '@/lib/rules/kill';
+import { KILL_OUTCOMES, killSuggestion, starpassCandidate, suggestKill, type KillOutcome, type KillSuggestion } from '@/lib/rules/kill';
 import { moduleFor } from '@/lib/characters/abilities/registry';
 import { resolution } from '@/lib/characters/abilities/resolution';
 import { buildNightState, judgedAt, standingAt } from '@/lib/characters/abilities/state';
@@ -12,12 +12,13 @@ import { appearsDeadSql } from '@/server/effects';
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
 import {
-  duskWasSent, loadFacts, loadNight, loadSnapshot, lockNightGame, nightNumber, requireNight, usesKillBox, type LoadedAction, type Rings, type SnapshotSeat,
+  actionPhaseColumn, duskWasSent, loadNight, loadSnapshot, lockNightGame, nightNumber, requireNight, usesKillBox,
+  type LoadedAction, type LoadedNight, type PromptKind, type Rings, type SnapshotSeat,
 } from '@/server/nightLoad';
-import { releaseWaiting, syncRevivedPrompts, writePrompt } from '@/server/nightPhone';
+import { releaseWaiting, syncRevivedPrompts, writePrompt } from '@/server/nightPrompts';
 import { answersOnTrigger, hasInfoTurn, loadInfoGrimoire, sentInfoFor, startingInfoRevival, untoldChoices, type SentInfo } from '@/server/nightInfo';
 import { isUuid } from '@/server/sql';
-import { applyResolution, genericStep, stepResults, toStepResult, undoStep } from '@/server/steps';
+import { applyResolution, genericStep, pendingDemonSwap, requireKillUnlocked, stepResults, toStepResult, undoStep } from '@/server/steps';
 
 export type TriggerState = 'not_triggered' | 'ready' | 'sent' | 'submitted';
 export interface Submission {
@@ -35,6 +36,7 @@ export interface NightRowCharacter {
   characterId: string;
   actingAs: string;
   repeat?: boolean;
+  afterSwap?: boolean;
   isDrunk: boolean;
   hints: string[];
   /** The character whose ability poisoned this seat, 'storyteller' for the ST's own call, or null. */
@@ -53,6 +55,7 @@ export interface NightRowCharacter {
   step: {
     /** Today's suggestion, and what the Storyteller may change in it. */
     prefill: StepResult; choices: StepChoice[];
+    automatic?: boolean;
     confirmed: StepResult | null;
     /** Confirmed, but the suggestion has changed since: the Storyteller must confirm again before dawn. */
     outOfDate: boolean;
@@ -104,7 +107,7 @@ export interface NightView {
 export { KILL_OUTCOMES, type KillOutcome, type KillSuggestion };
 
 interface PromptState {
-  seat_id: string; kind: 'dusk' | 'triggered' | 'repeat'; record_as: string; submitted_at: string | null; closed_at: string | null; preset: RavenPreset | null;
+  seat_id: string; kind: PromptKind; record_as: string; submitted_at: string | null; closed_at: string | null; preset: RavenPreset | null;
   waits_for_seat_id: string | null; released_at: string | null;
 }
 
@@ -130,9 +133,11 @@ async function confirmedKill(db: Db, gameId: string, phase: string, kill: Loaded
   };
 }
 
-/** Tonight's kill: the first dusk action by a character with a kill box (the Imp). */
-function killActionOf(actions: LoadedAction[]): LoadedAction | undefined {
-  return actions.find(a => a.kind === 'dusk' && usesKillBox(a.actingAs));
+/** The kill belongs to the actual Imp, including one who just became the Demon. */
+function killActionOf(night: LoadedNight): LoadedAction | undefined {
+  const killer = night.checklist.find(s => s.kind === 'character' && !s.repeat && s.characterId === s.actingAs && usesKillBox(s.actingAs));
+  if (killer?.kind !== 'character') return undefined;
+  return night.actions.find(a => a.seatId === killer.seatId && a.actingAs === killer.actingAs && a.kind !== 'repeat');
 }
 
 /** The Storyteller's live night: the checklist in official order, built from the dusk snapshot. */
@@ -160,7 +165,7 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
   const diedTonight = new Set(died.map(d => d.seat_id));
   const stillDead = new Set(died.filter(d => !d.is_alive).map(d => d.seat_id));
   const locked = prompts.some(p => p.kind === 'triggered');
-  const impAction = killActionOf(actions);
+  const impAction = killActionOf(tonight);
   const confirmed = await confirmedKill(db, gameId, phase, impAction, snapshot);
 
   const asSubmission = (a: LoadedAction | undefined): Submission | null => (a
@@ -207,12 +212,13 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
     const revivalActionId = infoKind ? startingInfoRevival(tonight, step.seatId) : null;
     // What was told at Start belongs to who they really are (the Lunatic acts as a Demon).
     const startInfoKind = night === 1 ? startInfoKindFor(step.characterId) : null;
-    const dusk = prompts.find(p => p.seat_id === step.seatId && p.kind === (step.repeat ? 'repeat' : 'dusk'));
+    const kind = step.afterSwap ? 'after_swap' : step.repeat ? 'repeat' : 'dusk';
+    const dusk = prompts.find(p => p.seat_id === step.seatId && p.kind === kind);
     const realPrompt = dusk?.record_as === 'night_action';
-    const own = actions.find(a => a.seatId === step.seatId && a.kind === (step.repeat ? 'repeat' : 'dusk'));
+    const own = actions.find(a => a.seatId === step.seatId && a.kind === kind);
     const index = tonight.steps.findIndex(s => s.seatId === step.seatId && s.actingAs === step.actingAs && !!s.repeat === !!step.repeat);
     const generic = genericStep(tonight, index);
-    const isImpRow = !step.repeat && usesKillBox(step.actingAs) && night > 1 && realPrompt;
+    const isImpRow = !step.repeat && step.characterId === step.actingAs && usesKillBox(step.actingAs) && night > 1 && realPrompt;
     let trigger: NightRowCharacter['trigger'] = null;
     if (getCharacter(step.actingAs).wake === 'triggered') {
       const tp = prompts.find(p => p.seat_id === step.seatId && p.kind === 'triggered');
@@ -226,6 +232,7 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
       characterId: step.characterId,
       actingAs: step.actingAs,
       ...(step.repeat ? { repeat: true } : {}),
+      ...(step.afterSwap ? { afterSwap: true } : {}),
       isDrunk: step.isDrunk,
       hints: step.hints,
       poisonedBy: standing.poisonedBy,
@@ -235,12 +242,15 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
       submission: realPrompt && dusk?.submitted_at ? asSubmission(own) : null,
       kill: isImpRow
         ? {
-            suggestion: own ? suggestKill(step.seatId, own.targetSeatIds[0], snapshot, facts) : null,
+            suggestion: !own ? null : step.afterSwap
+              ? killSuggestion(moduleFor(step.actingAs).resolve!(own, buildNightState(tonight, index)))
+              : suggestKill(step.seatId, own.targetSeatIds[0], snapshot, facts),
             confirmed: own === impAction ? confirmed : null,
             locked,
           }
         : null,
       step: generic && {
+        ...(moduleFor(step.actingAs).swapsWithDemon ? { automatic: true } : {}),
         prefill: generic.prefill, choices: generic.suggestion.choices, confirmed: generic.confirmed, outOfDate: generic.outOfDate,
         survivors: generic.suggestion.survivors ?? [],
         ...(generic.suggestion.revivalResults && {
@@ -277,18 +287,19 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
     };
   }));
 
-  const duskPrompts = snapshot.map(s => prompts.find(p => p.seat_id === s.seatId && p.kind === 'dusk'));
+  const duskPrompts = snapshot.map(s => prompts.find(p => p.seat_id === s.seatId && p.kind === 'after_swap')
+    ?? prompts.find(p => p.seat_id === s.seatId && p.kind === 'dusk'));
   const held = prompts.flatMap(p => (p.waits_for_seat_id && !p.released_at && !p.closed_at ? [{ seatId: p.seat_id, waitsForSeatId: p.waits_for_seat_id }] : []));
   return {
     phase,
     isNight: true,
     promptsOpen: true,
     canDusk: false,
-    canDawn: held.length === 0,
+    canDawn: held.length === 0 && !pendingDemonSwap(tonight),
     progress: {
-      submitted: duskPrompts.filter(p => p?.submitted_at).length,
+      submitted: duskPrompts.filter(p => p?.submitted_at || p?.closed_at).length,
       total: snapshot.length,
-      waitingOnSeatIds: snapshot.filter((_, i) => !duskPrompts[i]?.submitted_at).map(s => s.seatId),
+      waitingOnSeatIds: snapshot.filter((_, i) => !duskPrompts[i]?.submitted_at && !duskPrompts[i]?.closed_at).map(s => s.seatId),
     },
     held,
     rows,
@@ -317,7 +328,7 @@ export async function setPoisonOverride(db: Db, gameId: string, seatId: string, 
 }
 
 /** Lets a player choose again (a mis-tap, a phone that died). */
-export async function reopenPrompt(db: Db, gameId: string, seatId: string, kind: 'dusk' | 'triggered' | 'repeat'): Promise<Rings> {
+export async function reopenPrompt(db: Db, gameId: string, seatId: string, kind: PromptKind): Promise<Rings> {
   return db.transaction(async tx => {
     const game = await lockNightGame(tx, gameId);
     const phase = requireNight(game);
@@ -343,7 +354,7 @@ export async function reopenPrompt(db: Db, gameId: string, seatId: string, kind:
         [gameId, phase, seat.playerId]);
     }
     if (p.record_as === 'night_action') {
-      const phaseColumn = kind === 'repeat' ? 'repeat_phase' : 'phase';
+      const phaseColumn = actionPhaseColumn(kind);
       const { rows: [a] } = await tx.query<{ id: string; outcome: string | null }>(
         `select id, outcome from night_actions where game_id = $1 and ${phaseColumn} = $2 and player_id = $3`,
         [gameId, phase, seat.playerId]);
@@ -359,7 +370,7 @@ export async function reopenPrompt(db: Db, gameId: string, seatId: string, kind:
     }
     await tx.query('update night_prompts set submitted_at = null where id = $1', [p.id]);
     // The Demon's open question says whom the Lunatic chose: it follows when either chooses again.
-    const refreshed = kind === 'dusk'
+    const refreshed = kind === 'dusk' || kind === 'after_swap'
       ? await releaseWaiting(tx, gameId, phase, p.waits_for_seat_id ? seatIn(snapshot, p.waits_for_seat_id) : seat, snapshot, 'st', false) : [];
     const revived = await syncRevivedPrompts(tx, gameId, phase);
     await logEvent(tx, { gameId, phase, actor: 'st', type: 'prompt_reopened', payload: { seatId, kind } });
@@ -378,17 +389,11 @@ export async function releasePrompt(db: Db, gameId: string, seatId: string): Pro
     const phase = requireNight(game);
     const snapshot = await loadSnapshot(tx, gameId, phase);
     seatIn(snapshot, seatId);
-    const waiting = (await promptStates(tx, gameId, phase)).find(p => p.seat_id === seatId && p.waits_for_seat_id !== null);
+    const waiting = (await promptStates(tx, gameId, phase)).find(p => p.seat_id === seatId && !p.closed_at && p.waits_for_seat_id !== null);
     if (!waiting) throw new AppError('INVALID_STATE', 'This prompt is not waiting for anyone');
     const released = await releaseWaiting(tx, gameId, phase, seatIn(snapshot, waiting.waits_for_seat_id!), snapshot, 'st');
     return { ring: released.length ? [...released, game.st_channel_key] : [] };
   });
-}
-
-async function requireKillUnlocked(tx: Db, gameId: string, phase: string): Promise<void> {
-  const { rows } = await tx.query(
-    `select 1 from night_prompts where game_id = $1 and phase = $2 and kind = 'triggered' limit 1`, [gameId, phase]);
-  if (rows.length) throw new AppError('KILL_LOCKED', 'The kill is locked: a triggered prompt has already been sent');
 }
 
 /**
@@ -401,8 +406,7 @@ export async function confirmKill(db: Db, gameId: string, input: ConfirmedKill):
     const phase = requireNight(game);
     if (nightNumber(phase) < 2) throw new AppError('INVALID_STATE', 'The Imp does not kill on the first night');
     const snapshot = await loadSnapshot(tx, gameId, phase);
-    const { actions } = await loadFacts(tx, gameId, phase, snapshot);
-    const impAction = killActionOf(actions);
+    const impAction = killActionOf(await loadNight(tx, gameId, phase, snapshot));
     if (!impAction) throw new AppError('INVALID_STATE', 'Wait for the Imp to choose');
     await requireKillUnlocked(tx, gameId, phase);
 

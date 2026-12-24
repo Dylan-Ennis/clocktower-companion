@@ -1,6 +1,7 @@
 import { characterNightOrder, getCharacter, TRAVELLER_ID } from '@/lib/characters';
 import { effectActiveIn, phaseRank } from '@/lib/characters/abilities/effects';
 import { endedByRevival } from '@/lib/characters/abilities/health';
+import { moduleOrNull } from '@/lib/characters/abilities/registry';
 import { sourceNeeds } from '@/lib/characters/abilities/state';
 import type { ActiveEffect, EffectKind } from '@/lib/characters/abilities/types';
 import type { Db } from '@/server/db';
@@ -121,7 +122,10 @@ async function activeRows(tx: Db, gameId: string, phase: string, revivedBy: numb
       || stepOrder(made.phase, made.acting, scriptId) - stepOrder(revival.phase, revival.acting, scriptId)) <= 0;
   };
   return rows
-    .filter(r => effectActiveIn({ phase: r.phase, effect: r.effect, endsPhase: r.ends_phase }, phase))
+    .filter(r => effectActiveIn({
+      phase: r.phase, effect: r.effect, endsPhase: r.ends_phase,
+      permanent: !!r.source_character_id && moduleOrNull(r.source_character_id)?.effectTraits?.[r.effect]?.permanent,
+    }, phase))
     .map(r => ({
       row: r,
       effect: {
