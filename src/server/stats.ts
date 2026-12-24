@@ -2,6 +2,7 @@ import type { Db } from '@/server/db';
 import { getCharacter } from '@/lib/characters';
 import { computeStats, type GroupStats } from '@/lib/stats';
 import { AppError } from '@/server/errors';
+import { ABILITY_OUTCOME_NAMES, abilityOutcomeRows, totalAbilityOutcomes, type AbilityOutcomeNames, type AbilityOutcomeTotals } from '@/server/abilityOutcomes';
 
 export interface StatsView extends GroupStats {
   group: { name: string; groupCode: string };
@@ -15,6 +16,8 @@ export interface StatsView extends GroupStats {
   scriptId: string | null;
   /** Scripts that have ended games (practice counted only if included): what the filter offers. */
   availableScriptIds: string[];
+  abilityOutcomes: AbilityOutcomeTotals;
+  abilityOutcomeNames: AbilityOutcomeNames;
 }
 
 /** Stats for one group, from ended games only, so a game in progress reveals nothing. */
@@ -39,6 +42,7 @@ export async function groupStats(db: Db, groupId: string, opts: { includePractic
     `select s.game_id, s.player_id, s.starting_character_id, s.final_alignment from seats s
      where s.game_id = any($1) and s.starting_character_id is not null and s.final_alignment is not null`,
     [games.map(g => g.id)]);
+  const abilities = await abilityOutcomeRows(db, games.filter(g => g.script_id === 'trouble-brewing').map(g => g.id));
 
   const stats = computeStats(
     games.map(g => ({ id: g.id, scriptId: g.script_id, playerCount: g.player_count, winningTeam: g.winning_team, storytellerPlayerId: g.storyteller_player_id })),
@@ -55,6 +59,8 @@ export async function groupStats(db: Db, groupId: string, opts: { includePractic
     includePractice: opts.includePractice,
     scriptId,
     availableScriptIds: available.map(a => a.script_id),
+    abilityOutcomes: totalAbilityOutcomes(abilities),
+    abilityOutcomeNames: ABILITY_OUTCOME_NAMES,
     players: Object.fromEntries(players.map(p => [p.id, p.display_name])),
     characters: Object.fromEntries(stats.byCharacter.map(c => {
       const ch = getCharacter(c.characterId);
