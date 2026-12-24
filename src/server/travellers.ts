@@ -6,7 +6,7 @@ import type { Db } from '@/server/db';
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
 import { duskWasSent, lockNightGame, type NightGame, type Rings } from '@/server/nightLoad';
-import { writePrompt } from '@/server/nightPhone';
+import { writePrompt } from '@/server/nightPrompts';
 import { playingChannels, refreshTravellerCount, removePlayingSeat } from '@/server/playingSeats';
 import { createPlayer, playerNamed } from '@/server/players';
 

@@ -31,9 +31,10 @@ export function nightAfter(phase: string, nights: number): string {
  * end, it runs from its own phase through that end. Without one, it lasts its own phase only,
  * except that poison from a night also lasts the day after it.
  */
-export function effectActiveIn(e: { phase: string; effect: EffectKind; endsPhase: string | null }, phase: string): boolean {
+export function effectActiveIn(e: { phase: string; effect: EffectKind; endsPhase: string | null; permanent?: boolean }, phase: string): boolean {
   if (PERMANENT_EFFECTS.includes(e.effect)) return true;
   if (e.endsPhase !== null) return phaseRank(e.phase) <= phaseRank(phase) && phaseRank(phase) <= phaseRank(e.endsPhase);
+  if (e.permanent) return phaseRank(e.phase) <= phaseRank(phase);
   return phase === e.phase || (e.effect === 'poisoned' && e.phase.startsWith('N') && phase === dayOf(numberOf(e.phase)));
 }
 

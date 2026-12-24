@@ -1,10 +1,11 @@
-import { charactersForScript, getCharacter, getScript, TRAVELLER_ID, type Alignment } from '@/lib/characters';
+import { charactersForScript, getScript, TRAVELLER_ID, type Alignment } from '@/lib/characters';
 import { MAX_MESSAGE } from '@/server/chat';
 import type { Db } from '@/server/db';
 import { recordRuledDeath, undoRuledExecution } from '@/server/day';
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
 import { lockNightGame, type NightGame, type Rings } from '@/server/nightLoad';
+import { notifyRoleChange } from '@/server/roleChanges';
 import { isUuid } from '@/server/sql';
 
 export interface StorytellerMessage {
@@ -138,21 +139,10 @@ async function changeRoles(tx: Db, game: NightGame, phase: string, changes: Role
     await tx.query(
       'update seats set current_character_id = $2, current_alignment = $3 where id = $1',
       [seat.id, change.characterId, change.alignment]);
-    const roleChanged = change.characterId !== seat.current_character_id;
-    if (roleChanged) {
-      if (phase.startsWith('N')) {
-        await tx.query('update night_prompts set closed_at = now() where game_id = $1 and phase = $2 and seat_id = $3 and closed_at is null',
-          [gameId, phase, seat.id]);
-      }
-      await tx.query(
-        `insert into info_given (game_id, phase, player_id, info_type, shown_character_id, info_is_true, released_at)
-         values ($1, $2, $3, 'role_reminder', $4, 'true', now())`,
-        [gameId, phase, seat.player_id, change.characterId]);
-    }
-    const body = roleChanged
-      ? `Your character is now ${getCharacter(change.characterId).name}. Your alignment is ${change.alignment}.`
-      : `Your alignment is now ${change.alignment}.`;
-    await logEvent(tx, { gameId, phase, actor: 'st', type: 'storyteller_message', payload: { seatId: seat.id, body } });
+    await notifyRoleChange(tx, gameId, phase, {
+      seatId: seat.id, playerId: seat.player_id, alignment: change.alignment,
+      characterId: change.characterId === seat.current_character_id ? null : change.characterId,
+    });
   }
   if (assigned.length) {
     await logEvent(tx, { gameId, phase, actor: 'st', type: 'storyteller_role_changes', payload: assigned.map(a => a.change) });

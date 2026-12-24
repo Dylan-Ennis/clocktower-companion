@@ -120,7 +120,7 @@
       "trigger": null,
       "abilityText": "Each night, pick a living player. If you find the Demon, trade characters and alignments with them. The new Snake Charmer is poisoned.",
       "hints": [
-        "If a valid choice reaches a Demon, record the swap before the new Demon acts."
+        "A healthy Snake Charmer who picks a living Demon swaps roles and alignments automatically. The new Snake Charmer is poisoned."
       ],
       "promptTargets": "alive"
     },

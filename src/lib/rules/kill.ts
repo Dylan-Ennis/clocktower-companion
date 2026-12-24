@@ -6,7 +6,7 @@
 import { getCharacter } from '@/lib/characters';
 import { starpassTo } from '@/lib/characters/abilities/deaths';
 import { moduleFor, moduleOrNull } from '@/lib/characters/abilities/registry';
-import type { ActiveEffect, NightState, SeatState } from '@/lib/characters/abilities/types';
+import type { ActiveEffect, NightState, Resolution, SeatState } from '@/lib/characters/abilities/types';
 import type { FactSeat, NightFacts } from '@/lib/rules/nightFacts';
 
 export { deathBlockedBy } from '@/lib/characters/abilities/deaths';
@@ -94,6 +94,10 @@ export function suggestKill(impSeatId: string, targetSeatId: string, seats: Fact
   const shield = facts.protectedSeatId === null ? [] : [protectionOn(facts.protectedSeatId, seats, facts, stateFrom(seats, unhealthy))];
   const state = stateFrom(seats, unhealthy, shield);
   const r = moduleFor(demon.characterId).resolve!({ seatId: impSeatId, actingAs: demon.characterId, targetSeatIds: [targetSeatId] }, state);
+  return killSuggestion(r);
+}
+
+export function killSuggestion(r: Resolution): KillSuggestion {
   return {
     outcome: r.outcome as KillOutcome,
     diedSeatId: r.deaths[0]?.seatId ?? null,

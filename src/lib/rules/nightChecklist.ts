@@ -33,6 +33,8 @@ export interface NightContext extends WakeFacts {
   revivedBeforeTurn?: ReadonlySet<string>;
   /** Steps the Storyteller has confirmed tonight. They stay on the list even if what woke them is taken back, so they can be too. */
   confirmed?: { seatId: string; actingAs: string }[];
+  /** A Snake Charmer trade moves the Demon's turn to the player who made the pick. */
+  demonSwaps?: { formerDemon: string; newDemon: string; characterId: string; repeated: boolean }[];
 }
 
 export type ChecklistStep =
@@ -43,6 +45,7 @@ export type ChecklistStep =
       characterId: string;
       actingAs: string;
       repeat?: boolean;
+      afterSwap?: boolean;
       isDrunk: boolean;
       trigger: Trigger | null;
       hints: string[];
@@ -118,6 +121,7 @@ export function buildNightChecklist(ctx: NightContext): ChecklistStep[] {
   const takesOver = firstNight ? [] : charactersForScript(ctx.scriptId, ctx.customRoleIds).filter(c => moduleFor(c.id).onDemonDeath);
 
   ctx.seats.forEach((seat, index) => {
+    if (ctx.demonSwaps?.some(swap => swap.formerDemon === seat.seatId)) return;
     const revived = !!ctx.revivedBeforeTurn?.has(seat.seatId);
     const alive = seat.aliveAtDusk || revived;
     const canAct = alive || seat.regainedAbility === true || !!moduleFor(seat.characterId).actsWhenDead;
@@ -138,7 +142,18 @@ export function buildNightChecklist(ctx: NightContext): ChecklistStep[] {
     if (order !== null && (wakes(acting) || toldAtStart || startingInfoAgain || newStartingInfo)) {
       const step = characterStep(seat, acting);
       entries.push({ order, step });
-      if (step.kind === 'character' && seat.repeatAbility && acting.wake === 'dusk') entries.push({ order, step: { ...step, repeat: true } });
+      const swap = ctx.demonSwaps?.find(s => s.newDemon === seat.seatId);
+      if (step.kind === 'character' && seat.repeatAbility && acting.wake === 'dusk' && (!swap || swap.repeated)) {
+        entries.push({ order, step: { ...step, repeat: true } });
+      }
+      if (swap) {
+        const demon = getCharacter(swap.characterId);
+        const changed = { ...seat, characterId: demon.id };
+        const turn = characterStep(changed, demon);
+        if (turn.kind === 'character' && wakesTonight(demon, asSeat(changed, index), ctx.night, ctx, ctx.seats)) {
+          entries.push({ order: orderOf(demon)!, step: { ...turn, afterSwap: true } });
+        }
+      }
     }
   });
 

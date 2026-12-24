@@ -57,7 +57,7 @@ export async function abilityOutcomeRows(db: Db, gameIds: string[]): Promise<Gam
               count(*) filter (where a.was_poisoned and a.ability_worked is false and exists (
                 select 1 from status_effects e
                 left join seats source on source.game_id = e.game_id and source.player_id = e.source_player_id
-                where e.game_id = a.game_id and e.phase = coalesce(a.phase, a.repeat_phase) and e.player_id = a.player_id
+                where e.game_id = a.game_id and e.phase = coalesce(a.phase, a.repeat_phase, a.after_swap_phase) and e.player_id = a.player_id
                   and e.effect = 'poisoned' and coalesce(e.source_character_id, source.starting_character_id) = r.poisoner
               ))::int as poisoned_actions_disabled
        from night_actions a left join seats s on s.game_id = a.game_id and s.player_id = a.player_id

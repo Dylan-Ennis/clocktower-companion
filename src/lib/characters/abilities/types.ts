@@ -226,9 +226,11 @@ export interface CharacterModule {
    * sets neither. Trouble Brewing's effects keep what they had. One that is `untilNextStep` ends
    * when its source's next step is done: that step makes it again if it goes on (the Pukka's poison).
    */
-  effectTraits?: Partial<Record<EffectKind, { needsLiveSource?: boolean; needsHealthySource?: boolean; untilNextStep?: true }>>;
+  effectTraits?: Partial<Record<EffectKind, { needsLiveSource?: boolean; needsHealthySource?: boolean; untilNextStep?: true; permanent?: true }>>;
   /** The suggested result of this character's night step, which the Storyteller confirms. `state` is the night just before it. */
   resolve?(action: ActionInput, state: NightState): Resolution;
+  /** Resolve this pick in night order and transfer the Demon's turn immediately on a successful trade. */
+  swapsWithDemon?: true;
   /** The sentence someone else reads when this character's step sends them info (default: the plain one for that kind of info). */
   stepInfoText?(draft: InfoDraft, ctx: InfoContext): string;
   /** This character acts because they died (the Moonchild). Everyone else who is dead when their step comes does nothing. */
