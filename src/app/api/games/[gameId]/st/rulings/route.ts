@@ -7,7 +7,7 @@ import { saveRuling, type Ruling } from '@/server/storytellerRulings';
 
 function readRuling(value: unknown): Ruling {
   const input = obj(value);
-  const kind = oneOf(input, 'kind', ['roles', 'note', 'death', 'execution', 'undo_execution']);
+  const kind = oneOf(input, 'kind', ['roles', 'note', 'death', 'death_effect', 'execution', 'undo_execution']);
   if (kind === 'roles') {
     if (!Array.isArray(input.changes) || input.changes.length === 0 || input.changes.length > 15) {
       throw new AppError('BAD_REQUEST', 'Choose the seats to change');
@@ -21,6 +21,7 @@ function readRuling(value: unknown): Ruling {
     }) };
   }
   const seatId = str(input, 'seatId', 64);
+  if (kind === 'death_effect') return { kind, seatId, targetSeatId: input.targetSeatId === null ? null : str(input, 'targetSeatId', 64) };
   if (kind === 'note') return { kind, seatId, note: str(input, 'note', 500) };
   if (kind === 'undo_execution') return { kind, seatId };
   const sourceSeatId = optStr(input, 'sourceSeatId', 64) ?? undefined;

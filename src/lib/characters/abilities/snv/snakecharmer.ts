@@ -20,7 +20,7 @@ export const snakecharmer: CharacterModule = {
         { seatId: target.seatId, toCharacterId: me.characterId, toAlignment: me.alignment },
       ],
       effects: [{
-        seatId: target.seatId, effect: 'poisoned', sourceSeatId: target.seatId, sourceCharacterId: 'snakecharmer', needsLiveSource: true,
+        seatId: target.seatId, effect: 'poisoned', sourceSeatId: target.seatId, sourceCharacterId: me.characterId, needsLiveSource: true,
       }],
     });
   },

@@ -6,12 +6,22 @@ export type EffectKind = 'poisoned' | 'drunk' | 'protected' | 'safe' | 'master' 
   | 'appears_dead' | 'grandchild' | 'used' | 'exorcised' | 'sober';
 export type DeathCause = 'demon_kill' | 'execution' | 'slayer_shot' | 'starpass_self_kill' | 'virgin_trigger' | 'ability' | 'exile' | 'other';
 
+/** The Storyteller's choice for a specific death. Undoing that death also ends the effect. */
+export interface DeathChoice {
+  deathId: string;
+  effect: 'drunk' | 'poisoned';
+  targets: string[];
+  targetSeatId: string | null;
+}
+
 export interface SeatState {
   seatId: string; seatNumber: number;
   characterId: string;            // real character now
-  abilityCharacterId?: string;   // a Traveller using a borrowed ability
+  abilityCharacterId?: string;   // works as this character without changing the holder's role
   gainedTonight?: boolean;
-  regainedAbility?: boolean;     // a dead player temporarily has their ability
+  regainedAbility?: boolean;     // a dead player still has their ability
+  retainedBy?: string;
+  deathChoice?: DeathChoice;
   repeatAbility?: boolean;
   shownCharacterId: string | null; // what the player believes they are (Drunk)
   alignment: Alignment;            // the side they are on now, which an ability can change
@@ -213,6 +223,22 @@ export interface CharacterModule {
   prompt?(base: PlayerPrompt, ctx: PromptContext): PlayerPrompt | null;
   /** When this prompt asks for a character, list only good characters. */
   promptGoodCharacter?: true;
+  /** A successful character choice gives the chooser that ability, keeping their own role. */
+  borrowsAbility?: true;
+  /** The Storyteller may grant the chosen character to the target before later turns. */
+  changesCharacter?: true;
+  /** Minions killed by this Demon keep their powers. The Storyteller chooses one of these neighbours. */
+  retainsKilledMinions?(seats: { seatId: string; characterId: string }[], minionId: string): string[];
+  /** At death the Storyteller chooses the player who becomes drunk. */
+  drunkOnDeath?: 'drunk';
+  /** The Storyteller gives a private reading only after a Demon attack. */
+  demonDeathReading?: true;
+  /** A night choice the Storyteller needs to see during the following day. */
+  dayChoice?: 'curse' | 'claim';
+  /** A day without an execution can end the game. */
+  needsDailyExecution?: true;
+  /** Effects tied to current roles and seating, re-evaluated whenever either changes. */
+  ongoingEffects?(holder: SeatState, seats: SeatState[]): ActiveEffect[];
   wakes?(ctx: WakeContext): boolean;     // default: has a night order for ctx.night
   resolveAuto?(action: ActionInput, state: NightState): ActiveEffect[]; // Poisoner, Monk, Butler
   /** The effect `resolveAuto` makes, and whether it needs a live source; declared with `resolveAuto`. */

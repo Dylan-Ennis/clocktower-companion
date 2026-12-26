@@ -10,18 +10,15 @@ import { winSuggestion, type WinReason, type WinSuggestion } from '@/server/endG
 import { nightView, type NightView } from '@/server/nightSt';
 import { isUuid } from '@/server/sql';
 import { storytellerRulingsView, type RulingsView } from '@/server/storytellerRulings';
-import { travellerGrants } from '@/server/travellerAbilityState';
+import { abilityGrants, type AbilityGrant } from '@/server/travellerAbilityState';
 
-export interface StSeat {
+export interface StSeat extends AbilityGrant {
   id: string;
   playerId: string;
   seatNumber: number;
   displayName: string;
   travellerRole?: string;
   travellerType?: string;
-  abilityCharacterId?: string;
-  regainedAbility?: boolean;
-  repeatAbility?: boolean;
   baristaTruth?: boolean;
   released: boolean;
   currentCharacterId: string | null;
@@ -108,7 +105,10 @@ export async function stView(db: Db, gameId: string): Promise<StView> {
     ? await storytellerRulingsView(db, g.id, g.current_phase)
     : null;
   const hasTravellers = g.status === 'in_progress' && g.current_phase && seatRows.some(seat => seat.traveller_type && !seat.departed);
-  const grants = hasTravellers ? await travellerGrants(db, gameId, g.current_phase!) : new Map();
+  const grants = g.status === 'in_progress' && g.current_phase
+    ? await abilityGrants(db, gameId, g.current_phase, seatRows.filter(s => !s.departed)
+      .map(s => ({ seatId: s.id, characterId: s.current_character_id, travellerType: s.traveller_type })))
+    : new Map<string, AbilityGrant>();
   const effects = hasTravellers && seatRows.some(seat => !seat.departed && seat.traveller_type === 'barista')
     ? liveEffects(await loadActiveEffects(db, gameId, g.current_phase!), seatRows.map(seat => ({
       seatId: seat.id, characterId: seat.current_character_id ?? '', alive: seat.is_alive && !seat.departed, ...grants.get(seat.id),

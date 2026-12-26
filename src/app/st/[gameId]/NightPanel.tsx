@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { StorytellerThread } from '@/components/chat/StorytellerThread';
 import { Button, Card, Select, teamStyle } from '@/components/ui';
 import { useConfirm } from '@/components/ui/Confirm';
 import { moduleOrNull } from '@/lib/characters/abilities/registry';
@@ -42,7 +43,9 @@ export function NightPanel({ view, act }: { view: StView; act: Act }) {
 
   async function dawn() {
     // An info change still on its way lands first, so dawn sends what the ST last chose.
-    if (await confirm(dawnQuestion(night, nameOf, view.seats.filter(s => !s.isAlive).map(s => s.id)))) act(async () => { await flushSaves(); await post('dawn'); });
+    const unresolved = view.seats.filter(s => s.deathChoice && !s.deathChoice.targetSeatId).map(s => s.displayName);
+    const warning = unresolved.length ? `Check the death effects for ${unresolved.join(', ')} in the grimoire. ` : '';
+    if (await confirm(warning + dawnQuestion(night, nameOf, view.seats.filter(s => !s.isAlive).map(s => s.id)))) act(async () => { await flushSaves(); await post('dawn'); });
   }
 
   return (
@@ -73,7 +76,10 @@ export function NightPanel({ view, act }: { view: StView; act: Act }) {
               const role = view.characters.find(c => moduleOrNull(c.id)?.finalThreeWin)?.name;
               const condition = role ? `Three players are alive, the ${role} is one of them and nobody was executed today`
                 : 'Three players are alive and nobody was executed today';
-              const ok = view.end.mayorHint
+              const warning = view.day?.noExecutionWarning;
+              const ok = warning
+                ? await confirm(`The ${charName(warning)} is active. Evil wins if today ends without an execution. Continue to night?`, 'Go to night')
+                : view.end.mayorHint
                 ? await confirm(`${condition}: by the rules good wins now. Go to night anyway?`, 'Go to night')
                 : await confirm('Dusk: send every phone its night prompt?');
               if (ok) act(() => post('dusk'));
@@ -123,12 +129,13 @@ function CharacterRow({ row, nameOf, charName, teamOf, post, act, view }: {
   view: StView;
 }) {
   const confirm = useConfirm();
+  const [messaging, setMessaging] = useState(false);
   const shown = row.actingAs !== row.characterId ? row.actingAs : null;
   const night = view.night as NightView;
   const held = night.held.find(h => h.seatId === row.seatId);
   const source = view.seats.find(seat => seat.id === row.seatId);
   const targetId = row.submission?.targetSeatIds[0];
-  const ruledTarget = view.storytellerRulings && !row.kill && !row.step && row.realPrompt && teamOf(row.characterId) === 'demon'
+  const ruledTarget = view.storytellerRulings && row.worked && !row.kill && !row.step && row.realPrompt && teamOf(row.characterId) === 'demon'
     && source?.isAlive && source.currentCharacterId === row.characterId
     ? view.seats.find(seat => seat.id === targetId && seat.isAlive)
     : undefined;
@@ -141,7 +148,9 @@ function CharacterRow({ row, nameOf, charName, teamOf, post, act, view }: {
           </span>
           {row.isDrunk && shown && <span className="text-sm text-mist"> (thinks {charName(shown)})</span>}
           <span className="text-mist"> · {nameOf(row.seatId)}</span>
-          {row.repeat && <span className="text-sm text-gold"> · Second use</span>}
+          {row.repeat && !shown && <span className="text-sm text-gold"> · Second use</span>}
+          {source?.retainedBy && <span className="text-sm text-gold"> · Keeps ability</span>}
+          {row.drunkAtTurn && !row.isDrunk && <span className="text-sm text-ember"> · Impaired by drunkenness</span>}
         </p>
         <PoisonControl row={row} onSet={poisoned => act(() => post('poison', { seatId: row.seatId, poisoned }))} />
       </div>
@@ -156,7 +165,7 @@ function CharacterRow({ row, nameOf, charName, teamOf, post, act, view }: {
         ) : row.submission ? (
           <>
             <span>Chose <span className="font-display text-gold">{chosen(row.submission, nameOf, charName)}</span></span>
-            {!row.kill?.locked && !(row.step?.automatic && row.step.confirmed?.roleChanges.length) && (
+            {!row.kill?.locked && !row.step?.locked && !row.gainedAbility && !(row.step?.automatic && row.step.confirmed?.roleChanges.length) && (
               <button className="min-h-12 text-sm text-mist underline-offset-4 hover:text-parchment hover:underline"
                 onClick={async () => {
                   const undo = row.kill?.confirmed ? ' This also undoes the confirmed kill.' : row.step?.confirmed ? ' This also undoes the confirmed result.' : '';
@@ -188,11 +197,17 @@ function CharacterRow({ row, nameOf, charName, teamOf, post, act, view }: {
       )}
       {row.toldAtDawn.map(id => <p key={id} className="mt-2 text-sm text-mist">{nameOf(id)} learns this choice at dawn.</p>)}
       {row.step && <StepBox row={row} actor={charName(row.actingAs)} names={{ nameOf, charName, night: night.phase }} act={act} post={post} />}
-      {/* Their phone still let them choose, so nothing gave the death away; they just learn nothing. */}
       {row.diedTonight && !row.kill && !row.raven && (
         <p className="mt-2 rounded-lg border border-blood-bright/40 bg-ink/60 px-3 py-2 text-sm text-parchment">
-          Died tonight, so they get no information.
+          {row.demonDeathReading ? 'Killed by the Demon. Send two names privately.' : view.storytellerRulings
+            ? 'Died tonight. Check any death ability before dawn.' : 'Died tonight, so they get no information.'}
         </p>
+      )}
+      {view.storytellerRulings && !row.info && !row.raven && (
+        <details className="mt-2" onToggle={event => setMessaging(event.currentTarget.open)}>
+          <summary className="cursor-pointer text-sm text-gold">Message {nameOf(row.seatId)} privately</summary>
+          {messaging && <StorytellerThread path={`/api/games/${view.game.id}/st/storyteller`} seatId={row.seatId} />}
+        </details>
       )}
       {row.info && <InfoBox row={row} view={view} act={act} post={post} />}
       {row.trigger && !row.raven?.answer && <TriggerBox row={row} nameOf={nameOf} act={act} post={post} />}

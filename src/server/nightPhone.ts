@@ -10,7 +10,7 @@ import { actionPhaseColumn, loadSnapshot, lockNightGame, type PromptKind, type R
 import { answerRavenkeeper, answersOnTrigger } from '@/server/nightInfo';
 import { releaseWaiting } from '@/server/nightPrompts';
 import { isUuid } from '@/server/sql';
-import { resolveDemonSwap } from '@/server/steps';
+import { resolveImmediateChoices } from '@/server/steps';
 
 /**
  * What a phone may see of its own open prompt. The player list comes from the dusk snapshot,
@@ -198,7 +198,7 @@ export async function submitPrompt(db: Db, seat: SeatRow, input: {
     const me = snapshot.find(s => s.seatId === seat.id);
     const released = me && p.kind === 'dusk'
       ? await releaseWaiting(tx, seat.gameId, p.phase, me, snapshot, `seat:${seat.id}`) : [];
-    const changed = p.record_as === 'night_action' ? await resolveDemonSwap(tx, seat.gameId, p.phase, snapshot) : [];
+    const changed = p.record_as === 'night_action' ? await resolveImmediateChoices(tx, seat.gameId, p.phase, snapshot) : [];
     return { ring: [game.st_channel_key, ...released, ...changed] };
   });
 }

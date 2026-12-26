@@ -17,17 +17,56 @@ const row = (more: Partial<NightRowCharacter> = {}): NightRowCharacter => ({
   realPrompt: true, submission: { targetSeatIds: ['s1', 's2', 's3'], at: '' }, kill: null, step: null, trigger: null, diedTonight: false, info: null, raven: null, toldAtDawn: [], ...more,
 });
 const nightOf = (...rows: NightRowCharacter[]): NightView => ({
-  phase: 'N3', isNight: true, promptsOpen: true, canDusk: false, canDawn: true, progress: { submitted: 4, total: 4, waitingOnSeatIds: [] }, held: [], rows,
+  phase: 'N3', isNight: true, promptsOpen: true, canDusk: false, canDawn: true,
+  progress: { submitted: 4, total: 4, waitingOnSeatIds: [] }, held: [], rows, impairedSeatIds: [],
 });
-const renderNight = (night: NightView) => {
+const renderNight = (night: NightView, extra: Partial<StView> = {}) => {
   const view = {
     game: { id: 'g', playMode: 'in_person' }, night, seats: Object.entries(NAMES).map(([id, displayName]) => ({ id, displayName })),
     characters: Object.entries(CHARACTERS).map(([id, name]) => ({ id, name, team: 'demon' })),
+    ...extra,
   } as unknown as StView;
   return renderToStaticMarkup(createElement(ConfirmProvider, null, createElement(NightPanel, { view, act: async () => undefined })));
 };
 const html = (r: NightRowCharacter) => renderNight(nightOf(r));
 const die = (...seatIds: string[]) => seatIds.map(seatId => ({ seatId, cause: 'demon_kill' as const }));
+
+it('offers a private reading after a Demon attack instead of saying that the Sage learns nothing', () => {
+  const sage = row({ actingAs: 'sage', characterId: 'sage', realPrompt: false, submission: null, diedTonight: true, demonDeathReading: true });
+  const output = renderNight(nightOf(sage), { storytellerRulings: { notes: {}, executedSeatIds: [], latestReplies: {} } });
+  expect(output).toContain('Send two names privately');
+  expect(output).toContain('Message Di privately');
+  expect(output).not.toContain('get no information');
+});
+
+it('shows a borrowed ability as a completed choice and protects its original submission', () => {
+  const output = html(row({
+    actingAs: 'philosopher', characterId: 'philosopher', gainedAbility: 'dreamer',
+    submission: { targetSeatIds: [], characterId: 'dreamer', at: '' },
+    step: step({ confirmed: result({ outcome: 'recorded' }), automatic: true }),
+  }));
+  expect(output).toContain('gains the dreamer ability');
+  expect(output).not.toContain('Nothing happens.');
+  expect(output).not.toContain('Reopen');
+});
+
+it('marks a player made drunk by another ability even while their own prompt stays open', () => {
+  const output = html(row({
+    characterId: 'dreamer', actingAs: 'dreamer', drunkAtTurn: true, worked: false, submission: null,
+  }));
+  expect(output).toContain('Impaired by drunkenness');
+  expect(output).toContain('Waiting for their choice');
+});
+
+it('shows a committed role change as a Storyteller confirmation and keeps the choice locked', () => {
+  const output = html(row({
+    characterId: 'pithag', actingAs: 'pithag', step: step({ locked: true, confirmed: result({ outcome: 'recorded' }) }),
+  }));
+  expect(output).toContain('Confirmed');
+  expect(output).not.toContain('Resolved automatically');
+  expect(output).not.toContain('Reopen');
+  expect(output).not.toContain('>Change<');
+});
 
 it('only shows the Dusk instruction and button when another night can start', () => {
   const day = { ...nightOf(), phase: 'D2', isNight: false, promptsOpen: false, canDawn: false };

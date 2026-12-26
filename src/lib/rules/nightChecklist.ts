@@ -35,6 +35,32 @@ export interface NightContext extends WakeFacts {
   confirmed?: { seatId: string; actingAs: string }[];
   /** A Snake Charmer trade moves the Demon's turn to the player who made the pick. */
   demonSwaps?: { formerDemon: string; newDemon: string; characterId: string; repeated: boolean }[];
+  /** A role or ability acquired after dusk gets a separate turn in the night order. */
+  gainedTurns?: GainedTurn[];
+}
+
+export interface GainedTurn {
+  seatId: string;
+  characterId: string;
+  actingAs: string;
+  source: string;
+}
+
+/** A borrowed charm can itself cause a swap. Save that choice in the second-use slot
+ * so the subsequent Demon turn still has its own slot. */
+export function gainedPromptKind(turn: GainedTurn): 'repeat' | 'after_swap' {
+  return moduleFor(turn.actingAs).swapsWithDemon ? 'repeat' : 'after_swap';
+}
+
+/** A new ability wakes only if its turn is still ahead, including starting information. */
+export function gainedOrder(turn: GainedTurn, night: number, scriptId: string): number | null {
+  const acting = getCharacter(turn.actingAs);
+  const after = characterNightOrder(getCharacter(turn.source), night, scriptId);
+  if (after === null) return null;
+  const order = characterNightOrder(acting, night, scriptId);
+  if (order !== null) return order > after ? order : null;
+  if (acting.actionType === 'info_only' && acting.firstNightOrder !== null) return after + 0.5;
+  return null;
 }
 
 export type ChecklistStep =
@@ -139,7 +165,9 @@ export function buildNightChecklist(ctx: NightContext): ChecklistStep[] {
       ?? (newStartingInfo ? characterNightOrder(acting, 1, ctx.scriptId) : null);
     const toldAtStart = firstNight && !!moduleFor(seat.characterId).info?.atStart;
     const startingInfoAgain = revived && moduleFor(acting.id).info?.repeatOnRevival;
-    if (order !== null && (wakes(acting) || toldAtStart || startingInfoAgain || newStartingInfo)) {
+    const replacement = ctx.gainedTurns?.find(t => t.seatId === seat.seatId && t.characterId !== seat.characterId);
+    const changedBeforeTurn = replacement && order !== null && order > (orderOf(getCharacter(replacement.source)) ?? Infinity);
+    if (order !== null && !changedBeforeTurn && (wakes(acting) || toldAtStart || startingInfoAgain || newStartingInfo)) {
       const step = characterStep(seat, acting);
       entries.push({ order, step });
       const swap = ctx.demonSwaps?.find(s => s.newDemon === seat.seatId);
@@ -156,6 +184,18 @@ export function buildNightChecklist(ctx: NightContext): ChecklistStep[] {
       }
     }
   });
+
+  for (const turn of ctx.gainedTurns ?? []) {
+    const seat = ctx.seats.find(s => s.seatId === turn.seatId);
+    const order = gainedOrder(turn, ctx.night, ctx.scriptId);
+    if (!seat?.aliveAtDusk || order === null || ctx.demonSwaps?.some(s => s.formerDemon === seat.seatId)) continue;
+    const acting = getCharacter(turn.actingAs);
+    const step = characterStep({ ...seat, characterId: turn.characterId }, acting);
+    if (step.kind === 'character') {
+      const extra = gainedPromptKind(turn) === 'repeat' ? { repeat: true } : { afterSwap: true };
+      entries.push({ order, step: { ...step, ...extra } });
+    }
+  }
 
   // Array.prototype.sort is stable, so equal orders keep seat order.
   return entries.sort((a, b) => a.order - b.order).map(e => e.step);
