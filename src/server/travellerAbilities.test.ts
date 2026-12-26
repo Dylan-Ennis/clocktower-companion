@@ -11,6 +11,7 @@ import { revealNext } from '@/server/phone';
 import { castVote, startVote, voteNow } from '@/server/phoneVote';
 import { createTestDb } from '@/server/testDb';
 import { stView } from '@/server/stView';
+import { tableView } from '@/server/table';
 import { addTraveller } from '@/server/travellers';
 import { applyTravellerAbility } from '@/server/travellerAbilities';
 
@@ -52,7 +53,9 @@ it('applies both night vote modifiers to the named ballot and clears them the ne
 
   const { nominationId } = await addNomination(db, g.gameId, empath.id, poisoner.id);
   await setVotes(db, g.gameId, nominationId, { yesSeatIds: [chef.id, monk.id] });
-  expect((await dayView(db, g.gameId))?.nominations[0].voteCount).toBe(-2);
+  const day = await dayView(db, g.gameId);
+  expect(day?.nominations[0].voteCount).toBe(-2);
+  expect(day?.voteWeights).toEqual({ [chef.id]: -3 });
 
   await openNight(db, g.gameId);
   await dawn(db, g.gameId);
@@ -87,12 +90,21 @@ it('applies the Bureaucrat’s weight when players cast their votes from their p
   const { nominationId } = await addNomination(db, g.gameId, empath.id, monk.id);
   const startedAt = new Date();
   await startVote(db, g.gameId, nominationId, { now: startedAt });
+  const before = await tableView(db, g.gameId, { now: startedAt });
+  expect(before.online?.vote).toMatchObject({ voteCount: 0, settled: [] });
+  expect(before.online?.vote).not.toHaveProperty('voteWeights');
   const seats = await listSeats(db, g.gameId);
   for (const [i] of seats.entries()) {
     const now = new Date(startedAt.getTime() + i + 1);
     const vote = await voteNow(db, g.gameId, 'D1', now);
     const voter = seats.find(s => s.id === vote?.clock.currentSeatId)!;
     await castVote(db, voter, nominationId, voter.id === chef.id, { now });
+    if (voter.id === chef.id) {
+      const after = await tableView(db, g.gameId, { now });
+      expect(after.online?.vote).toMatchObject({ voteCount: 3 });
+      expect(after.online?.vote?.settled.filter(v => v.yes)).toEqual([{ seatNumber: chef.seatNumber, yes: true }]);
+      expect((await stView(db, g.gameId)).day?.nominations[0]).toMatchObject({ liveVoteCount: 3, yesSeatIds: [chef.id] });
+    }
   }
   expect((await dayView(db, g.gameId))?.nominations[0]).toMatchObject({ voteCount: 3, phoneVote: 'closed' });
 });

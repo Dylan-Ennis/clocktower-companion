@@ -19,7 +19,7 @@ export type Life = { dead: boolean; ghostVoteUsed: boolean };
  */
 type InGame = {
   displayName: string; life: Life; phase: string | null; table: TableView; seatNumber: number;
-  /** The player's own choice last night, only on their turn. Never part of the public table. */
+  /** The player's own choice last night, until they vote. Never part of the public table. */
   masterSeatNumber?: number;
   storyteller?: { latestMessageId: string | null };
   travellerAction?: TravellerPhoneAction;
@@ -63,7 +63,9 @@ export async function phoneView(db: Db, seat: SeatRow): Promise<PhoneView> {
     [seat.gameId, seat.playerId],
   );
   const inGame: InGame = { displayName: seat.displayName, life, phase, table: await tableView(db, seat.gameId), seatNumber: seat.seatNumber };
-  if (!life.dead && phase?.startsWith('D') && inGame.table.online?.vote?.currentSeatNumber === seat.seatNumber) {
+  const vote = inGame.table.online?.vote;
+  if (!life.dead && phase?.startsWith('D') && vote?.order.includes(seat.seatNumber)
+      && !vote.settled.some(v => v.seatNumber === seat.seatNumber)) {
     // Read the choice the phone made. Checking whether the ability worked would give away poison.
     const { rows: [choice] } = await db.query<{ character_id_used: string; seat_number: number }>(
       `select a.character_id_used, s.seat_number from night_actions a

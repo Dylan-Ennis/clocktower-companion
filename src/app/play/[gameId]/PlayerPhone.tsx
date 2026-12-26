@@ -31,6 +31,7 @@ import type { PhoneView as PlayerView } from '@/server/phone';
 type PhoneView = { channelKey: string } & PlayerView;
 
 const POLL_MS = 4000;
+const VOTE_POLL_MS = 1000;
 
 /** The screen the Traveller pop-up may sit on: the waiting screen, or one Traveller's exile. Null on any other. */
 function helpSpot(v: PhoneView): string | null {
@@ -129,20 +130,26 @@ export function PlayerPhone() {
     }
   }, [gameId, observeDrawing]);
 
+  const watchingHands = view?.screen === 'waiting' && view.table.online?.vote?.raisedSeatNumbers !== undefined;
   useEffect(() => {
-    // The first fetch happens right away; then poll, and refetch whenever the phone wakes up.
-    const first = window.setTimeout(refresh, 0);
-    const id = window.setInterval(refresh, POLL_MS);
+    // A raised hand can change within a single turn. Keep the fallback quick while voting,
+    // and let a slow request finish before starting another poll.
+    let stopped = false;
+    const poll = async () => {
+      await refresh();
+      if (!stopped) id = window.setTimeout(poll, watchingHands ? VOTE_POLL_MS : POLL_MS);
+    };
+    let id = window.setTimeout(poll, 0);
     const onVisible = () => { if (document.visibilityState === 'visible') refresh(); };
     document.addEventListener('visibilitychange', onVisible);
     window.addEventListener('focus', refresh);
     return () => {
-      window.clearTimeout(first);
-      window.clearInterval(id);
+      stopped = true;
+      window.clearTimeout(id);
       document.removeEventListener('visibilitychange', onVisible);
       window.removeEventListener('focus', refresh);
     };
-  }, [refresh]);
+  }, [refresh, watchingHands]);
 
   useDoorbell(view?.channelKey, refresh);
 
@@ -230,13 +237,13 @@ export function PlayerPhone() {
   }
 
   // Online games: nominate and vote from the phone.
-  async function dayAction(path: 'nominate' | 'vote' | 'exile' | 'traveller-ability', body: Record<string, unknown>) {
+  async function dayAction(path: 'nominate' | 'vote' | 'vote/hand' | 'exile' | 'traveller-ability', body: Record<string, unknown>) {
     setBusy(true);
     setError('');
     setRefusal('');
     try {
       await api(`/api/games/${gameId}/${path}`, { method: 'POST', body });
-      if (path !== 'vote') setSheet(null);
+      if (path !== 'vote' && path !== 'vote/hand') setSheet(null);
       await refresh();
     } catch (err) {
       setRefusal(err instanceof ApiError ? err.message : 'Could not send. Try again.');
@@ -332,10 +339,12 @@ export function PlayerPhone() {
     };
     // A vote going round takes over every waiting phone: it is public, and someone may be up.
     if (waiting && online?.vote) {
+      const { nominationId } = online.vote;
       return (
         <>
           <VoteSheet table={view.table} vote={online.vote} mySeatNumber={view.seatNumber} offsetMs={offsetMs ?? 0} busy={busy}
-            masterSeatNumber={view.masterSeatNumber} onVote={yes => dayAction('vote', { yes })} />
+            masterSeatNumber={view.masterSeatNumber} onVote={yes => dayAction('vote', { nominationId, yes })}
+            onHand={raised => dayAction('vote/hand', { nominationId, raised })} />
           <ErrorText>{refusal || error}</ErrorText>
         </>
       );

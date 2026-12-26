@@ -5,6 +5,7 @@ import { daySeats, executionDoneOn, nominationsOn } from '@/server/day';
 import { appearsDeadSql } from '@/server/effects';
 import { exilesOn } from '@/server/exileRows';
 import { voteNow } from '@/server/phoneVote';
+import { supportsHandSignals } from '@/server/phoneVoteState';
 import { isUuid } from '@/server/sql';
 import { activeTraveller } from '@/server/travellerAbilityState';
 
@@ -42,6 +43,7 @@ export type OnlineTable = {
   executionDone?: boolean;
   nominations: { nominatorSeatNumber: number | null; nomineeSeatNumber: number; voteCount: number | null; onTheBlock: boolean; additionalExecution?: boolean }[];
   vote: {
+    nominationId: string;
     nomineeSeatNumber: number;
     nominatorSeatNumber: number | null;
     /** Everyone who votes, in turn: clockwise from the seat after the nominee, nominee last. */
@@ -50,6 +52,10 @@ export type OnlineTable = {
     currentSeatNumber: number | null;
     turnEndsAt: string | null;
     settled: { seatNumber: number; yes: boolean }[];
+    /** Only the weight of votes already cast is public, never a player's weight before they vote. */
+    voteCount: number;
+    /** Uncounted, reversible hands in voting order. Absent on scripts without this control. */
+    raisedSeatNumbers?: number[];
   } | null;
   bishop?: boolean;
   butcherSeatNumber?: number;
@@ -127,18 +133,20 @@ export async function tableView(db: Db, gameId: string, opts: { now?: Date } = {
     playMode: g.play_mode,
     scriptId: g.script_id,
     ...(g.custom_role_ids ? { customRoleIds: g.custom_role_ids } : {}),
-    online: g.play_mode === 'online' ? await onlineTable(db, gameId, byDay ? g.current_phase! : null, opts.now ?? new Date()) : null,
+    online: g.play_mode === 'online'
+      ? await onlineTable(db, gameId, byDay ? g.current_phase! : null, opts.now ?? new Date(), supportsHandSignals(g.script_id, g.custom_role_ids))
+      : null,
   };
 }
 
-async function onlineTable(db: Db, gameId: string, dayPhase: string | null, now: Date): Promise<OnlineTable> {
+async function onlineTable(db: Db, gameId: string, dayPhase: string | null, now: Date, showHands: boolean): Promise<OnlineTable> {
   if (!dayPhase) return { nominations: [], vote: null, exile: null, exiledTodaySeatNumbers: [] };
   const { rows: seats } = await db.query<{ player_id: string; id: string; seat_number: number; traveller_type: string | null }>(
     'select player_id, id, seat_number, traveller_type from seats where game_id = $1', [gameId]);
   const numberOfPlayer = new Map(seats.map(s => [s.player_id, s.seat_number]));
   const numberOfSeat = new Map(seats.map(s => [s.id, s.seat_number]));
   const noms = await nominationsOn(db, gameId, dayPhase);
-  const open = await voteNow(db, gameId, dayPhase, now);
+  const open = await voteNow(db, gameId, dayPhase, now, showHands);
   const openNom = open && noms.find(n => n.id === open.nominationId);
   const exiles = await exilesOn(db, gameId, dayPhase);
   const exile = exiles.find(e => e.outcome === null);
@@ -161,12 +169,15 @@ async function onlineTable(db: Db, gameId: string, dayPhase: string | null, now:
     })),
     vote: open && openNom
       ? {
+          nominationId: open.nominationId,
           nomineeSeatNumber: numberOfPlayer.get(openNom.nominee_id)!,
           nominatorSeatNumber: openNom.nominator_id ? numberOfPlayer.get(openNom.nominator_id) ?? null : null,
           order: (openNom.voting_order ?? []).map(id => numberOfSeat.get(id)!),
           currentSeatNumber: open.clock.currentSeatId ? numberOfSeat.get(open.clock.currentSeatId)! : null,
           turnEndsAt: open.clock.turnEndsAt === null ? null : new Date(open.clock.turnEndsAt).toISOString(),
           settled: open.clock.settled.map(v => ({ seatNumber: numberOfSeat.get(v.seatId)!, yes: v.yes })),
+          voteCount: open.voteCount,
+          ...(open.raisedSeatIds ? { raisedSeatNumbers: open.raisedSeatIds.map(number) } : {}),
         }
       : null,
     exile: exile

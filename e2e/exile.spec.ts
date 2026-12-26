@@ -159,10 +159,14 @@ test('the pop-up never hides a vote or an exile, and a refusal stays readable', 
     // So does a vote.
     await openHelp();
     await expect(help).toBeVisible();
+    await chef.setViewportSize({ width: 320, height: 568 });
     await g.stApi('nominate', { nominatorSeatId: g.seats[2].id, nomineeSeatId: g.seats[4].id });
     await g.stPage.getByRole('button', { name: 'Start the vote' }).click();
     await expect(chef.getByRole('heading', { name: 'Vote on P5' })).toBeVisible();
     await expect(help).toHaveCount(0);
+    await expect(chef.getByRole('list', { name: 'Travellers at the table' })).toHaveCount(0);
+    await expect(chef.getByRole('button', { name: 'Yes', exact: true })).toBeInViewport({ ratio: 1 });
+    await expect(chef.getByRole('button', { name: 'No', exact: true })).toBeInViewport({ ratio: 1 });
   } finally {
     await g.close();
   }

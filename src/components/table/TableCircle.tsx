@@ -1,6 +1,6 @@
 import { seatPositions, shortName } from './layout';
 import type { ReactNode } from 'react';
-import type { TableSeat } from '@/server/table';
+import type { OnlineTable, TableSeat } from '@/server/table';
 
 export type TableSeatView = TableSeat;
 
@@ -11,7 +11,15 @@ export type TableRoleGuess = { name: string; iconUrl?: string };
 export type TableCentre = { label?: string; main?: string; sub?: string };
 
 /** A phone vote drawn on the seats: who is on trial, whose turn it is, and the votes so far. */
-export type TableVoteMarks = { nominee: number; current: number | null; yes: number[]; no: number[] };
+export type TableVoteMarks = { nominee: number; current: number | null; yes: number[]; no: number[]; raised?: number[] };
+
+export function voteMarks(vote: NonNullable<OnlineTable['vote']>): TableVoteMarks {
+  return {
+    nominee: vote.nomineeSeatNumber, current: vote.currentSeatNumber, raised: vote.raisedSeatNumbers,
+    yes: vote.settled.filter(v => v.yes).map(v => v.seatNumber),
+    no: vote.settled.filter(v => !v.yes).map(v => v.seatNumber),
+  };
+}
 type Mark = 'nominee' | 'current' | 'yes' | 'no' | 'waiting';
 function markOf(v: TableVoteMarks | undefined, seat: number): Mark | undefined {
   if (!v) return undefined;
@@ -117,6 +125,7 @@ export function TableCircle({ seats, shape, pill, centre, votes, className, draw
           const nx = Math.min(f.w - half - 2, Math.max(half + 2, x));
           const hw = r * 0.85;
           const mark = markOf(votes, s.seatNumber);
+          const raised = votes?.raised?.includes(s.seatNumber);
           const guess = guesses?.get(s.seatNumber);
           const hitRadius = Math.max(19, r + 5);
           const badgeX = x + r * 0.72;
@@ -124,6 +133,7 @@ export function TableCircle({ seats, shape, pill, centre, votes, className, draw
           const seatColor = s.travellerRole ? '#c4b5fd' : GOLD;
           return (
             <g key={s.seatNumber} data-seat={s.seatNumber} data-dead={s.dead ? 'true' : 'false'} data-ghost={ghost} data-vote={mark}
+              data-hand={raised ? 'raised' : undefined}
               opacity={mark === 'no' ? 0.55 : 1}
               role={onSeatPress ? 'button' : undefined}
               tabIndex={onSeatPress ? 0 : undefined}
@@ -194,6 +204,12 @@ export function TableCircle({ seats, shape, pill, centre, votes, className, draw
               {mark === 'yes' && s.dead && (
                 <circle cx={x} cy={y - r * 0.9} r={r * 0.35} fill={GOLD} />
               )}
+              {raised && (
+                <g transform={`translate(${x + r * 0.95},${y - r * 0.95})`}>
+                  <circle r={r * 0.74} fill={INK} stroke={GOLD} strokeWidth={1.5} />
+                  <text y={r * 0.37} textAnchor="middle" fill={PARCHMENT} style={{ fontSize: r }}>✋</text>
+                </g>
+              )}
               {ghost === 'ready' && (
                 <g transform={`translate(${nx + textWidth / 2 - fs * 0.35},${nameY - fs * 0.32}) scale(${fs / 16})`}>
                   <path d="M-6,7 V-1 A6,6 0 0 1 6,-1 V7 L3,5 L0,7 L-3,5 Z" fill={PARCHMENT} />
@@ -207,7 +223,8 @@ export function TableCircle({ seats, shape, pill, centre, votes, className, draw
         {drawing}
       </svg>
 
-      {seats.some(s => s.travellerRole) && (
+      {/* During a vote the circle has a fixed height. Keep the ability list on the regular table. */}
+      {!votes && seats.some(s => s.travellerRole) && (
         <ul aria-label="Travellers at the table" className="flex flex-wrap justify-center gap-2 text-sm">
           {seats.filter(s => s.travellerRole).map(s => (
             <li key={s.seatNumber} className="max-w-full rounded-lg border border-violet-300/30 bg-ink/75 px-3 py-1 [overflow-wrap:anywhere]">
@@ -227,6 +244,7 @@ export function TableCircle({ seats, shape, pill, centre, votes, className, draw
               Seat {s.seatNumber}, {s.name}, {lifeLabel(s)}
               {guess && `, your guess: ${guess.name}`}
               {votes && ({ nominee: ', nominated', current: ', voting now', yes: ', voted yes', no: ', voted no', waiting: '' } as const)[markOf(votes, s.seatNumber)!]}
+              {votes?.raised?.includes(s.seatNumber) && ', hand raised'}
             </li>
           );
         })}

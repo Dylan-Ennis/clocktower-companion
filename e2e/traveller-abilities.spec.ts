@@ -90,9 +90,12 @@ for (const config of configs) {
         await phone.getByRole('button', { name: 'Confirm choice' }).click();
         await expect((await control(page, 'Bureaucrat')).getByText('Choice saved.')).toBeVisible();
         await st('dawn');
+        await st('logging', { level: 'full' });
         const nomination = await st('nominate', { nominatorSeatId: seats[1].id, nomineeSeatId: seats[3].id });
         await st('votes', { nominationId: nomination.nominationId, yesSeatIds: [seats[0].id] });
         expect((await read()).day?.nominations[0].voteCount).toBe(3);
+        await page.reload();
+        await expect(page.getByText('3 yes · 3 needed', { exact: true })).toBeVisible();
       } else if (config.type === 'matron') {
         const panel = await control(page, 'Matron');
         await panel.getByLabel('Swap 1, player 1').selectOption({ label: 'P1' });

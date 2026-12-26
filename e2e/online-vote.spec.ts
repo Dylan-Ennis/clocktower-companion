@@ -63,6 +63,12 @@ test('nominating and voting on the phone, in turn', async ({ browser }) => {
   await expect(bo.getByText('Next: you')).toBeVisible();
   await expect(ann.getByText('Your turn')).toBeVisible();
   await expect(bo.getByRole('button', { name: 'Yes', exact: true })).toHaveCount(0);
+  await bo.getByRole('button', { name: 'Raise hand', exact: true }).click();
+  await expect(ann.locator('[data-seat="2"][data-hand="raised"]')).toBeVisible();
+  await expect(ann.locator('[data-seat="2"][data-vote="yes"]')).toHaveCount(0);
+  await expect(stPage.getByText('Bo has their hand up.')).toBeVisible();
+  await bo.getByRole('button', { name: 'Lower hand', exact: true }).click();
+  await expect(ann.locator('[data-seat="2"][data-hand="raised"]')).toHaveCount(0);
   await ann.getByRole('button', { name: 'Yes', exact: true }).click();
   await expect(bo.getByText('Your turn')).toBeVisible();
   await bo.getByRole('button', { name: 'Yes', exact: true }).click();

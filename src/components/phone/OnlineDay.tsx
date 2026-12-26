@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { Button } from '@/components/ui';
 import { useCountdown } from '@/components/table/useCountdown';
 import type { TableView } from '@/server/table';
-import { TableCircle } from '@/components/table/TableCircle';
+import { TableCircle, voteMarks } from '@/components/table/TableCircle';
 import { SheetHeader } from './TableSheet';
 import { TravellerHelpButton } from './TravellerHelp';
 
@@ -15,37 +15,49 @@ import { TravellerHelpButton } from './TravellerHelp';
  */
 
 type Online = NonNullable<TableView['online']>;
+type Vote = NonNullable<Online['vote']>;
 const nameOf = (table: TableView, seatNumber: number | null) => seatNumber === null ? 'The Storyteller'
   : table.seats.find(s => s.seatNumber === seatNumber)?.name ?? `Seat ${seatNumber}`;
+
+function masterReminder(table: TableView, vote: Vote, seat: number): string {
+  const master = nameOf(table, seat);
+  const ballot = vote.settled.find(v => v.seatNumber === seat);
+  if (ballot) return `Your master ${master} voted ${ballot.yes ? 'Yes' : 'No'}.`;
+  if (!vote.order.includes(seat)) return `Your master ${master} has no vote. Vote No.`;
+  if (!vote.raisedSeatNumbers) return `Vote Yes only if your master ${master} votes Yes too.`;
+  return vote.raisedSeatNumbers.includes(seat)
+    ? `Your master ${master} has their hand up. You may vote Yes.`
+    : `Your master ${master} has their hand down. Hold your vote.`;
+}
 
 /**
  * Shown to everyone while a vote goes round: who is on trial in large letters, then the table with
  * whose turn it is (a glowing seat), who is next, and the votes so far.
  */
-export function VoteSheet({ table, vote, mySeatNumber, offsetMs, busy, masterSeatNumber, onVote }: {
-  table: TableView; vote: NonNullable<Online['vote']>; mySeatNumber: number; offsetMs: number; busy: boolean;
+export function VoteSheet({ table, vote, mySeatNumber, offsetMs, busy, masterSeatNumber, onVote, onHand }: {
+  table: TableView; vote: Vote; mySeatNumber: number; offsetMs: number; busy: boolean;
   masterSeatNumber?: number;
   onVote: (yes: boolean) => void;
+  onHand: (raised: boolean) => void;
 }) {
   const left = useCountdown(vote.turnEndsAt, offsetMs);
   const myTurn = vote.currentSeatNumber === mySeatNumber;
-  const yes = vote.settled.filter(v => v.yes);
-  const no = vote.settled.filter(v => !v.yes);
+  const marks = voteMarks(vote);
   const at = vote.currentSeatNumber === null ? -1 : vote.order.indexOf(vote.currentSeatNumber);
   const next = at >= 0 ? vote.order[at + 1] ?? null : null;
+  const canSignal = vote.raisedSeatNumbers && at >= 0 && vote.order.indexOf(mySeatNumber) > at;
+  const handUp = vote.raisedSeatNumbers?.includes(mySeatNumber);
   const who = (n: number | null) => (n === mySeatNumber ? 'you' : nameOf(table, n));
   const nominee = nameOf(table, vote.nomineeSeatNumber);
-  const master = myTurn && masterSeatNumber !== undefined ? nameOf(table, masterSeatNumber) : null;
-  const masterVote = vote.settled.find(v => v.seatNumber === masterSeatNumber);
   return (
-    <div className="flex flex-1 flex-col items-center justify-between gap-2 pb-[4dvh] text-center">
+    <div className="flex flex-1 flex-col items-center justify-between gap-2 text-center [overflow-wrap:anywhere]">
       <div className="w-full">
         <p className="sky-ink font-display text-sm uppercase tracking-[0.3em] text-gold">
           {who(vote.nominatorSeatNumber) === 'you' ? 'You' : nameOf(table, vote.nominatorSeatNumber)} nominated
         </p>
-        <h1 className="mx-auto mt-1 w-fit rounded-2xl bg-ink/80 px-6 py-1 font-display text-parchment">
+        <h1 className="mx-auto mt-1 w-fit max-w-full rounded-2xl bg-ink/80 px-4 py-1 font-display text-parchment">
           <span className="sr-only">Vote on </span>
-          <span className="text-5xl tracking-wide">{vote.nomineeSeatNumber === mySeatNumber ? `${nominee} (you)` : nominee}</span>
+          <span className="text-[clamp(1.5rem,5.6dvh,3rem)] leading-none tracking-wide">{vote.nomineeSeatNumber === mySeatNumber ? `${nominee} (you)` : nominee}</span>
         </h1>
       </div>
 
@@ -53,9 +65,9 @@ export function VoteSheet({ table, vote, mySeatNumber, offsetMs, busy, masterSea
         seats={table.seats}
         shape="tall"
         pill
-        votes={{ nominee: vote.nomineeSeatNumber, current: vote.currentSeatNumber, yes: yes.map(v => v.seatNumber), no: no.map(v => v.seatNumber) }}
-        centre={{ label: 'Yes', main: String(yes.length) }}
-        className="h-[calc(94dvh-22rem)] min-h-56 w-full"
+        votes={marks}
+        centre={{ label: 'Yes', main: String(vote.voteCount ?? marks.yes.length) }}
+        className="h-[calc(94dvh-22rem)] min-h-44 w-full"
       />
 
       <div className="w-full rounded-2xl bg-ink/80 px-4 py-2">
@@ -64,12 +76,8 @@ export function VoteSheet({ table, vote, mySeatNumber, offsetMs, busy, masterSea
           {left && vote.currentSeatNumber !== null && <span className="ml-2 tabular-nums text-gold">{left}</span>}
         </p>
         <p className="min-h-6 text-mist">{next !== null ? `Next: ${who(next)}` : vote.currentSeatNumber !== null ? 'Last to vote' : ''}</p>
-        {master && (
-          <p className="mt-2 text-gold">
-            {masterVote
-              ? `Your master ${master} voted ${masterVote.yes ? 'Yes' : 'No'}.`
-              : `Vote Yes only if your master ${master} votes Yes too.`}
-          </p>
+        {masterSeatNumber !== undefined && (
+          <p className="mt-1 text-lg leading-snug text-gold" role="status">{masterReminder(table, vote, masterSeatNumber)}</p>
         )}
       </div>
       <div className="grid w-full grid-cols-2 gap-3">
@@ -78,6 +86,15 @@ export function VoteSheet({ table, vote, mySeatNumber, offsetMs, busy, masterSea
             <Button onClick={() => onVote(true)} disabled={busy} className="min-h-16 text-lg">Yes</Button>
             <Button variant="ghost" onClick={() => onVote(false)} disabled={busy} className="min-h-16 text-lg">No</Button>
           </>
+        ) : canSignal ? (
+          <div className="col-span-2">
+            <Button variant="ghost" aria-pressed={handUp} disabled={busy} onClick={() => onHand(!handUp)}>
+              {handUp ? 'Lower hand' : 'Raise hand'}
+            </Button>
+            <p className="mt-1 text-base text-parchment">
+              {handUp ? 'Your hand is up. You can still change your mind.' : 'Signal Yes now. Vote when called.'}
+            </p>
+          </div>
         ) : null}
       </div>
     </div>
