@@ -1,5 +1,6 @@
 import type { Db } from '@/server/db';
 import { getCharacter, getScript, TRAVELLER_ID, type Team } from '@/lib/characters';
+import { moduleOrNull } from '@/lib/characters/abilities/registry';
 import type { SeatRow } from '@/server/games';
 import { hasOpenPrompt } from '@/server/nightPhone';
 import { PUBLIC_LIFE_SQL, publiclyAlive, tableView, type PublicLifeRow, type TableView } from '@/server/table';
@@ -18,6 +19,8 @@ export type Life = { dead: boolean; ghostVoteUsed: boolean };
  */
 type InGame = {
   displayName: string; life: Life; phase: string | null; table: TableView; seatNumber: number;
+  /** The player's own choice last night, only on their turn. Never part of the public table. */
+  masterSeatNumber?: number;
   storyteller?: { latestMessageId: string | null };
   travellerAction?: TravellerPhoneAction;
 };
@@ -60,6 +63,16 @@ export async function phoneView(db: Db, seat: SeatRow): Promise<PhoneView> {
     [seat.gameId, seat.playerId],
   );
   const inGame: InGame = { displayName: seat.displayName, life, phase, table: await tableView(db, seat.gameId), seatNumber: seat.seatNumber };
+  if (!life.dead && phase?.startsWith('D') && inGame.table.online?.vote?.currentSeatNumber === seat.seatNumber) {
+    // Read the choice the phone made. Checking whether the ability worked would give away poison.
+    const { rows: [choice] } = await db.query<{ character_id_used: string; seat_number: number }>(
+      `select a.character_id_used, s.seat_number from night_actions a
+       join seats s on s.game_id = a.game_id and s.player_id = a.target_1_id
+       where a.game_id = $1 and a.player_id = $2 and a.phase = $3`, [seat.gameId, seat.playerId, `N${phase.slice(1)}`]);
+    if (choice && moduleOrNull(choice.character_id_used)?.autoEffect?.effect === 'master') {
+      inGame.masterSeatNumber = choice.seat_number;
+    }
+  }
   const travellerAction = await travellerPhoneAction(db, seat, inGame.table, life.dead, life.ghostVoteUsed);
   if (travellerAction) inGame.travellerAction = travellerAction;
   if (getScript(game.script_id).storytellerRulings) {

@@ -315,7 +315,7 @@ function KillBox({ row, nameOf, view, act, post }: {
     kill_succeeded: 'The target dies',
     blocked_by_monk: names.protector ? `Blocked by the ${names.protector}` : 'Blocked by protection',
     blocked_by_soldier: names.survivor ? `The ${names.survivor} survives` : 'The target survives',
-    mayor_redirect: names.redirector ? `${names.redirector}: someone else dies` : 'Another player dies instead',
+    mayor_redirect: names.redirector ? `${names.redirector}: redirect the attack` : 'Redirect the attack',
     poisoned_no_effect: `${names.demon} poisoned or drunk: no kill`,
     recorded: 'No effect',
   };
@@ -328,6 +328,7 @@ function KillBox({ row, nameOf, view, act, post }: {
       <div className="mt-3 rounded-lg border border-gold/30 bg-ink/50 p-3">
         <p className="font-display text-xs uppercase tracking-[0.2em] text-gold">Kill confirmed</p>
         <p className="mt-1">
+          {c.redirectSeatId && <>Redirected to {nameOf(c.redirectSeatId)} · </>}
           {c.diedSeatId ? <><span className="text-blood-bright">{nameOf(c.diedSeatId)}</span> dies</> : outcomeLabels[c.outcome]}
           {c.outcome === 'mayor_redirect' && <> (instead of the {names.redirector ?? 'chosen player'})</>}
           {c.newImpSeatId && <> · {nameOf(c.newImpSeatId)} becomes the {names.demon}</>}
@@ -349,14 +350,14 @@ function KillBox({ row, nameOf, view, act, post }: {
 }
 
 function KillForm({ suggestion, confirmed, demonSeatId, target, demonName, outcomeLabels, description, view, onConfirm }: {
-  confirmed: { outcome: KillOutcome; diedSeatId: string | null; newImpSeatId: string | null } | null;
+  confirmed: NonNullable<NightRowCharacter['kill']>['confirmed'];
   suggestion: KillSuggestion; demonSeatId: string; target: string; demonName: string;
   outcomeLabels: Record<KillOutcome, string>; description: string; view: StView;
   onConfirm: (body: { outcome: KillOutcome; diedSeatId: string | null; newImpSeatId: string | null }) => void;
 }) {
   // "Change" starts from what was confirmed; a first confirm starts from the suggestion.
-  const [outcome, setOutcome] = useState<KillOutcome>(confirmed?.outcome ?? suggestion.outcome);
-  const [redirect, setRedirect] = useState(confirmed?.outcome === 'mayor_redirect' ? (confirmed.diedSeatId ?? '') : '');
+  const [outcome, setOutcome] = useState<KillOutcome>(confirmed?.redirectSeatId ? 'mayor_redirect' : confirmed?.outcome ?? suggestion.outcome);
+  const [redirect, setRedirect] = useState(confirmed?.redirectSeatId ?? (confirmed?.outcome === 'mayor_redirect' ? confirmed.diedSeatId ?? '' : ''));
   const [newImp, setNewImp] = useState(confirmed?.newImpSeatId ?? suggestion.newImpSeatId ?? '');
   // A confirmed kill has already changed the seats (a death, a new Imp): keep those choices listed.
   const listed = (s: StView['seats'][number]) => s.isAlive || s.id === confirmed?.diedSeatId || s.id === confirmed?.newImpSeatId;
@@ -373,12 +374,15 @@ function KillForm({ suggestion, confirmed, demonSeatId, target, demonName, outco
       <p className="mt-1">{description}</p>
       <div className="mt-2 grid gap-2 sm:grid-cols-2">
         <Select aria-label="Kill outcome" value={outcome} onChange={e => setOutcome(e.target.value as KillOutcome)}>
-          {(Object.keys(outcomeLabels) as KillOutcome[]).map(o => <option key={o} value={o}>{outcomeLabels[o]}</option>)}
+          {(Object.keys(outcomeLabels) as KillOutcome[]).map(o => <option key={o} value={o}
+            disabled={o === 'mayor_redirect' && !suggestion.mayorTargeted}>{outcomeLabels[o]}</option>)}
         </Select>
         {outcome === 'mayor_redirect' && (
           <Select aria-label="Who dies instead" value={redirect} onChange={e => setRedirect(e.target.value)}>
-            <option value="">Who dies instead?</option>
-            {view.seats.filter(s => s.id !== demonSeatId && listed(s)).map(s => <option key={s.id} value={s.id}>{s.displayName}</option>)}
+            <option value="">Redirect to whom?</option>
+            {view.seats.filter(s => s.id !== demonSeatId && s.id !== target).map(s => (
+              <option key={s.id} value={s.id}>{s.displayName}{listed(s) ? '' : ' (dead)'}</option>
+            ))}
           </Select>
         )}
         {starpass && minions.length > 0 && (

@@ -7,7 +7,7 @@ import { isHealthy, isImpaired } from '@/lib/characters/abilities/health';
 import { moduleFor, moduleOrNull } from '@/lib/characters/abilities/registry';
 import { buildNightState, effectsInPlay } from '@/lib/characters/abilities/state';
 import type { DeathCause, NightState } from '@/lib/characters/abilities/types';
-import { demonSuccessor, onTheBlock, scriptExtendsGame, virginTrigger, voteThreshold, type DaySeat } from '@/lib/rules/day';
+import { demonSuccessor, masterVotesFor, onTheBlock, scriptExtendsGame, slayerShot, virginTrigger, voteThreshold, type DaySeat, type MasterVote } from '@/lib/rules/day';
 import { loadActiveEffects, publiclyAliveSql, writeEffect } from '@/server/effects';
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
@@ -57,6 +57,7 @@ export interface DayView {
   exiles: ExileView[];
   deathsToday: { deathId: string; seatId: string; cause: string }[];
   executionDone: boolean;
+  masterVotes?: MasterVote[];
   noExecutionWarning?: string;
   nightChoices?: { kind: 'curse' | 'claim'; seatId: string; targetSeatId: string; characterId?: string }[];
   execution: { needsChoice: 'survives' | null };
@@ -157,7 +158,7 @@ export function seatOf(seats: DaySeatRow[], seatId: string): DaySeatRow {
 }
 
 export interface NomRow {
-  id: string; nominator_id: string | null; nominee_id: string; vote_count: number; alive_count: number; threshold_needed: number;
+  id: string; phase: string; nominator_id: string | null; nominee_id: string; vote_count: number; alive_count: number; threshold_needed: number;
   on_the_block: boolean; executed: boolean;
   executed_player_id: string | null;
   additional_execution: boolean;
@@ -171,7 +172,7 @@ export interface NomRow {
 
 export async function nominationsOn(tx: Db, gameId: string, phase: string): Promise<NomRow[]> {
   const { rows } = await tx.query<NomRow>(
-    `select n.id, n.nominator_id, n.nominee_id, n.vote_count, n.alive_count, n.threshold_needed, n.on_the_block, n.executed,
+    `select n.id, n.phase, n.nominator_id, n.nominee_id, n.vote_count, n.alive_count, n.threshold_needed, n.on_the_block, n.executed,
             n.voting_started_at, n.voting_closed_at, n.voting_order, n.voting_departures,
             n.executed_player_id, n.additional_execution, n.judgment, n.tallied_at,
             s.traveller_departed_at is not null as nominee_departed
@@ -243,6 +244,26 @@ async function loadDayAbilities(tx: Db, gameId: string): Promise<DayAbilityRow[]
   const { rows } = await tx.query<DayAbilityRow>(
     'select id, player_id, character_id, target_id, result::text as result, phase from day_abilities where game_id = $1', [gameId]);
   return rows;
+}
+
+/** The same ruling controls the day log, the phone vote and the Storyteller's confirmation. */
+async function nominationRuling(tx: Db, gameId: string, n: NomRow, nominee: DaySeatRow, nominator?: DaySeatRow,
+  abilities?: DayAbilityRow[]): Promise<VirginView | null> {
+  if (!nominator || !moduleFor(nominee.characterId).onNominated) return null;
+  const before = await nominatedBefore(tx, gameId, n.nominee_id, n.id);
+  const recorded = (abilities ?? await loadDayAbilities(tx, gameId)).find(a =>
+    a.character_id === nominee.characterId && a.player_id === n.nominee_id && a.target_id === n.nominator_id && a.phase === n.phase);
+  return { ...virginTrigger(nominee, nominator, before), recorded: (recorded?.result as VirginView['recorded']) ?? null };
+}
+
+export async function requireNominationVote(tx: Db, gameId: string, n: NomRow, seats: DaySeatRow[]): Promise<void> {
+  const nominee = seats.find(s => s.playerId === n.nominee_id)!;
+  const nominator = seats.find(s => s.playerId === n.nominator_id);
+  const ruling = await nominationRuling(tx, gameId, n, nominee, nominator);
+  if (ruling?.recorded === 'virgin_triggered') throw new AppError('INVALID_STATE', 'The nominator was executed. There is no vote.');
+  if (ruling && !ruling.recorded && (ruling.triggers || ruling.registrationPossible)) {
+    throw new AppError('INVALID_STATE', 'Resolve the nomination ability before voting.');
+  }
 }
 
 function dayShotSpent(seat: DaySeatRow, phase: string, records: DayAbilityRow[]): boolean {
@@ -321,12 +342,7 @@ export async function dayView(db: Db, gameId: string): Promise<DayView | null> {
   for (const n of noms) {
     const nominator = n.nominator_id ? seatByPlayer.get(n.nominator_id) : undefined;
     const nominee = seatByPlayer.get(n.nominee_id)!;
-    let virgin: VirginView | null = null;
-    if (nominator && moduleFor(nominee.characterId).onNominated) {
-      const before = await nominatedBefore(db, gameId, n.nominee_id, n.id);
-      const rec = today.find(a => a.character_id === nominee.characterId && a.player_id === n.nominee_id && a.target_id === n.nominator_id);
-      virgin = { ...virginTrigger(nominee, nominator, before), recorded: (rec?.result as 'virgin_triggered' | 'no_effect') ?? null };
-    }
+    const virgin = await nominationRuling(db, gameId, n, nominee, nominator, today);
     const mine = votes.filter(v => v.nomination_id === n.id);
     nominations.push({
       id: n.id, nominatorSeatId: nominator?.seatId ?? null, nomineeSeatId: nominee.seatId, voteCount: n.vote_count,
@@ -361,6 +377,7 @@ export async function dayView(db: Db, gameId: string): Promise<DayView | null> {
   const survivor = today.find(a => a.result === 'execution_survived');
   const noExecutionWarning = !executionDone && seats.find(s => s.alive && !s.impaired && moduleFor(s.characterId).needsDailyExecution)?.characterId;
   const nightChoices = await choicesForDay(db, gameId, day, seats, aliveCount);
+  const masterVotes = masterVotesFor(seats);
 
   return {
     phase,
@@ -373,6 +390,7 @@ export async function dayView(db: Db, gameId: string): Promise<DayView | null> {
     exiles: await exilesOn(db, gameId, phase),
     deathsToday: deaths.filter(d => d.phase === phase).map(d => ({ deathId: d.id, seatId: seatByPlayer.get(d.player_id)!.seatId, cause: d.cause })),
     executionDone,
+    ...(masterVotes.length ? { masterVotes } : {}),
     ...(noExecutionWarning ? { noExecutionWarning } : {}),
     ...(nightChoices.length ? { nightChoices } : {}),
     execution: { needsChoice: preview?.needsChoice ?? null },
@@ -426,6 +444,7 @@ export async function addNomination(
     const additional = done && !!butcher && butcher.seatId === nominator?.seatId;
     if (additional && noms.some(n => n.additional_execution)) throw new AppError('BAD_REQUEST', 'The Butcher has already made their extra nomination');
     if (done && butcher && !additional) throw new AppError('BAD_REQUEST', 'Only the Butcher may nominate after the execution');
+    if (done && opts.byPhone && !additional) throw new AppError('INVALID_STATE', 'Today’s execution is done.');
     if (!additional && nominator && noms.some(n => n.nominator_id === nominator.playerId)) {
       throw new AppError('BAD_REQUEST', 'They have already nominated today');
     }
@@ -491,6 +510,7 @@ export async function setVotes(db: Db, gameId: string, nominationId: string, inp
     const priorYes = new Set(before.filter(v => v.voted_yes).map(v => v.voter_id));
     await clearVotes(tx, n.id);
     const seats = await daySeats(tx, gameId, nightNumber(phase));
+    await requireNominationVote(tx, gameId, n, seats);
     const voudon = activeTraveller(seats, 'voudon')?.seatId;
     const living = (s: DaySeatRow) => s.publiclyAlive || votedWhileAlive.has(s.playerId);
     const voters = seats.filter(s => s.departedAt ? priorYes.has(s.playerId) : mayCastBallot(s, voudon, living(s)));
@@ -786,10 +806,12 @@ export async function recordSlayerShot(
     const shotId = shotIds.includes(ability) ? ability : shotIds[0];
     if (!shotId) throw new AppError('BAD_REQUEST', 'Nobody in this script has a day shot');
     if (dayShotSpent(shooter, phase, await loadDayAbilities(tx, gameId))) throw new AppError('BAD_REQUEST', 'They have already used their shot');
+    const shot = slayerShot(shooter, target, false);
+    const hit = input.hit && (shot.hit || shot.registrationPossible);
     await tx.query(
       `insert into day_abilities (game_id, phase, player_id, character_id, target_id, result) values ($1, $2, $3, $6, $4, $5)`,
-      [gameId, phase, shooter.playerId, target.playerId, input.hit ? 'slayer_hit' : 'slayer_miss', shotId]);
-    if (input.hit && target.alive) {
+      [gameId, phase, shooter.playerId, target.playerId, hit ? 'slayer_hit' : 'slayer_miss', shotId]);
+    if (hit) {
       const aliveBefore = seats.filter(s => s.alive).length;
       // Credited to the day shot that was taken: the shooter's own character when it has one.
       await killSeat(tx, gameId, phase, target, 'slayer_shot', shooter.playerId, shotId);
@@ -797,7 +819,7 @@ export async function recordSlayerShot(
     } else if (input.scarletWomanTakesOver) {
       throw new AppError('BAD_REQUEST', 'Nobody died, so the Scarlet Woman cannot take over');
     }
-    await logEvent(tx, { gameId, phase, actor: 'st', type: 'slayer_shot', payload: input });
+    await logEvent(tx, { gameId, phase, actor: 'st', type: 'slayer_shot', payload: { ...input, hit } });
     return { ring: everyone(game, seats) };
   });
 }
@@ -811,6 +833,11 @@ export async function recordVirgin(db: Db, gameId: string, nominationId: string,
     const nominator = seats.find(s => s.playerId === n.nominator_id);
     if (!nominator) throw new AppError('BAD_REQUEST', 'The Storyteller cannot trigger this nomination ability');
     if (!moduleFor(virgin.characterId).onNominated) throw new AppError('BAD_REQUEST', 'That nominee is not the Virgin');
+    if (triggered) {
+      const ruling = await nominationRuling(tx, gameId, n, virgin, nominator);
+      if (!ruling?.triggers && !ruling?.registrationPossible) throw new AppError('INVALID_STATE', 'The nomination ability cannot trigger here.');
+      if (n.voting_started_at && !n.voting_closed_at) throw new AppError('INVALID_STATE', 'The phones are still voting on this nomination.');
+    }
     // A result can be changed until a death hangs off it (undo that death first).
     if (await virginDeath(tx, gameId, phase, nominator.playerId)) throw new AppError('INVALID_STATE', 'Undo the death first');
     const { rows: previous } = await tx.query<{ result: string }>(

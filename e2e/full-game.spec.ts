@@ -80,11 +80,15 @@ test('a whole game, start to finish', async ({ browser }) => {
   // ---------------------------------------------------------------- night 1
   expect((await st.post(`/api/games/${game.gameId}/st/dusk`)).ok()).toBe(true);
   for (const [i, page] of phones.entries()) {
+    // The private action and the decoys share a fixed confirmation bar, even on a short phone.
+    if (ROLES[i] === 'poisoner') await page.setViewportSize({ width: 320, height: 568 });
     await page.getByRole('button', { name: 'Tap to reveal' }).click();
     const choices = page.locator('ul[aria-label="Players"] button:not([disabled])');
     await expect(choices.first()).toBeVisible();
+    const confirm = page.getByRole('button', { name: 'Confirm' });
+    await expect(confirm).toBeInViewport({ ratio: 1 });
     await choices.first().click();
-    await page.getByRole('button', { name: 'Confirm' }).click();
+    await confirm.click();
     await expect(page.getByText('Waiting for the Storyteller…')).toBeVisible();
     await showsNoCharacter(page, NAMES[i]);
   }

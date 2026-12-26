@@ -38,6 +38,8 @@ export type TableView = {
 };
 
 export type OnlineTable = {
+  /** A completed execution ends ordinary nominations for the day. */
+  executionDone?: boolean;
   nominations: { nominatorSeatNumber: number | null; nomineeSeatNumber: number; voteCount: number | null; onTheBlock: boolean; additionalExecution?: boolean }[];
   vote: {
     nomineeSeatNumber: number;
@@ -145,14 +147,16 @@ async function onlineTable(db: Db, gameId: string, dayPhase: string | null, now:
     ? await daySeats(db, gameId, Number(dayPhase.slice(1))) : [];
   const bishop = !!activeTraveller(travellers, 'bishop');
   const butcher = activeTraveller(travellers, 'butcher');
-  const canNominateAgain = butcher && !noms.some(n => n.additional_execution) && await executionDoneOn(db, gameId, dayPhase);
+  const executionDone = await executionDoneOn(db, gameId, dayPhase);
+  const canNominateAgain = butcher && !noms.some(n => n.additional_execution) && executionDone;
   return {
     nominations: noms.map(n => ({
       nominatorSeatNumber: n.nominator_id ? numberOfPlayer.get(n.nominator_id) ?? null : null,
       nomineeSeatNumber: numberOfPlayer.get(n.nominee_id)!,
       // A count only once it is final: after the phones voted, or when the Storyteller entered one.
       voteCount: n.tallied_at || n.voting_closed_at || (!n.voting_started_at && n.vote_count !== 0) ? n.vote_count : null,
-      onTheBlock: n.on_the_block,
+      // A vote stays in the log after an execution, but the candidate is no longer on the block.
+      onTheBlock: n.on_the_block && !n.executed && n.additional_execution === executionDone,
       ...(n.additional_execution ? { additionalExecution: true } : {}),
     })),
     vote: open && openNom
@@ -175,6 +179,7 @@ async function onlineTable(db: Db, gameId: string, dayPhase: string | null, now:
       : null,
     exiledTodaySeatNumbers: exiles.filter(e => e.outcome !== 'cancelled').map(e => number(e.travellerSeatId)),
     ...(bishop ? { bishop: true } : {}),
+    ...(executionDone ? { executionDone: true } : {}),
     ...(canNominateAgain ? { butcherSeatNumber: butcher.seatNumber } : {}),
   };
 }

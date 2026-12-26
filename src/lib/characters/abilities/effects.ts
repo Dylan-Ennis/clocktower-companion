@@ -29,13 +29,14 @@ export function nightAfter(phase: string, nights: number): string {
 /**
  * Whether an effect made in `e.phase` is active in `phase`. A permanent kind always is. With an
  * end, it runs from its own phase through that end. Without one, it lasts its own phase only,
- * except that poison from a night also lasts the day after it.
+ * except that poison and a choice of master also last through the following day.
  */
 export function effectActiveIn(e: { phase: string; effect: EffectKind; endsPhase: string | null; permanent?: boolean }, phase: string): boolean {
   if (PERMANENT_EFFECTS.includes(e.effect)) return true;
   if (e.endsPhase !== null) return phaseRank(e.phase) <= phaseRank(phase) && phaseRank(phase) <= phaseRank(e.endsPhase);
   if (e.permanent) return phaseRank(e.phase) <= phaseRank(phase);
-  return phase === e.phase || (e.effect === 'poisoned' && e.phase.startsWith('N') && phase === dayOf(numberOf(e.phase)));
+  const throughDay = e.effect === 'poisoned' || e.effect === 'master';
+  return phase === e.phase || (throughDay && e.phase.startsWith('N') && phase === dayOf(numberOf(e.phase)));
 }
 
 /** Whether a player looks dead but is really alive (the Zombuul after its first death). For the table they are dead. */

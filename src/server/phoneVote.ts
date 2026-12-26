@@ -1,6 +1,6 @@
 import type { Db } from '@/server/db';
 import { voteClock, voteOrder, type VoteClock } from '@/lib/rules/voteClock';
-import { addNomination, daySeats, everyone, lockDay, nominationsOn, nominationToday, recomputeBlock, seatOf, type DaySeatRow, type NomRow } from '@/server/day';
+import { addNomination, daySeats, everyone, executionDoneOn, lockDay, nominationsOn, nominationToday, recomputeBlock, requireNominationVote, seatOf, type DaySeatRow, type NomRow } from '@/server/day';
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
 import { exileIsOpen } from '@/server/exileRows';
@@ -69,6 +69,8 @@ export async function startVote(db: Db, gameId: string, nominationId: string, cl
     if (n.voting_started_at) throw new AppError('INVALID_STATE', 'This vote has already happened');
     if (n.executed || n.judgment) throw new AppError('INVALID_STATE', 'This nomination has already been decided');
     if (n.nominee_departed) throw new AppError('INVALID_STATE', 'The nominated player has left the game');
+    await requireNominationVote(tx, gameId, n, seats);
+    if (!n.additional_execution && await executionDoneOn(tx, gameId, phase)) throw new AppError('INVALID_STATE', 'Today’s execution is done.');
     if (openVote(await nominationsOn(tx, gameId, phase))) throw new AppError('INVALID_STATE', 'Another vote is still going');
     if (await exileIsOpen(tx, gameId)) throw new AppError('INVALID_STATE', 'Close the exile first');
     const nominee = seats.find(s => s.playerId === n.nominee_id)!;

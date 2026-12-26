@@ -1,7 +1,8 @@
 import { createTestDb } from '@/server/testDb';
 import { addNomination, dayView, deleteNomination, execute, markDeath, recordSlayerShot, recordVirgin, setGhostVote, setLoggingLevel, setVotes, undoDeath, undoExecution } from '@/server/day';
-import { executedToday, openNight } from '@/server/night';
-import { toDay1, toDay2 } from '@/server/dayTestKit';
+import { dawn, executedToday, openNight } from '@/server/night';
+import { DAY_GAME, toDay1, toDay2 } from '@/server/dayTestKit';
+import { openPrompt, submitPrompt } from '@/server/nightPhone';
 import type { StartedGame } from '@/server/nightTestKit';
 import { stView } from '@/server/stView';
 import type { Db } from '@/server/db';
@@ -141,6 +142,45 @@ describe('executions (Review Focus 2)', () => {
     const { rows } = await db.query<{ result: string }>(`select result::text as result from day_abilities where game_id = $1`, [g.gameId]);
     expect(rows).toEqual([{ result: 'slayer_hit' }]);
     expect((await view()).slayerUsedSeatIds).toEqual([id('slayer')]);
+  });
+  it('spends a poisoned Slayer’s shot without killing the Demon even if a hit was selected', async () => {
+    await openNight(db, g.gameId);
+    const poisoner = g.seatOf('poisoner');
+    const prompt = (await openPrompt(db, poisoner))!;
+    await submitPrompt(db, poisoner, { promptId: prompt.promptId, targetSeatIds: [id('slayer')] });
+    await dawn(db, g.gameId);
+    await recordSlayerShot(db, g.gameId, { shooterSeatId: id('slayer'), targetSeatId: id('imp'), hit: true, scarletWomanTakesOver: false });
+    expect(await seatState('imp')).toMatchObject({ is_alive: true });
+    expect(await view()).toMatchObject({ slayerUsedSeatIds: [id('slayer')], shotsToday: [{ hit: false }] });
+  });
+
+  it('lets the Storyteller choose a hit when the Recluse registers as the Demon', async () => {
+    g = await toDay1(db, DAY_GAME.map(c => c === 'saint' ? 'recluse' : c));
+    await recordSlayerShot(db, g.gameId, { shooterSeatId: id('slayer'), targetSeatId: id('recluse'), hit: true, scarletWomanTakesOver: false });
+    expect(await seatState('recluse')).toMatchObject({ is_alive: false, death_cause: 'slayer_shot' });
+    expect(await seatState('imp')).toMatchObject({ is_alive: true });
+  });
+
+  it('spends the shot as a miss when the target is the dead former Demon', async () => {
+    const n = await nominate('chef', 'imp');
+    await setVotes(db, g.gameId, n, { count: 6 });
+    await execute(db, g.gameId, n, { scarletWomanTakesOver: true });
+    await recordSlayerShot(db, g.gameId, {
+      shooterSeatId: id('slayer'), targetSeatId: id('imp'), hit: true, scarletWomanTakesOver: false,
+    });
+    const day = await view();
+    expect(day.shotsToday).toMatchObject([{ targetSeatId: id('imp'), hit: false }]);
+    expect(day.slayerUsedSeatIds).toEqual([id('slayer')]);
+    expect(day.deathsToday).toHaveLength(1);
+  });
+
+  it('does not execute a nominator when the Virgin was already dead', async () => {
+    await markDeath(db, g.gameId, id('virgin'));
+    const n = await nominate('chef', 'virgin');
+    expect((await nom(n)).virgin).toMatchObject({ triggers: false, registrationPossible: false });
+    await expect(recordVirgin(db, g.gameId, n, true)).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    expect((await view()).executionDone).toBe(false);
+    expect((await seatState('chef')).is_alive).toBe(true);
   });
 
   it('the Scarlet Woman becomes the Imp when the Imp is executed (Review Focus 4)', async () => {
