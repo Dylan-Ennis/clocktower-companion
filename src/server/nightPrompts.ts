@@ -3,7 +3,7 @@ import { getCharacter } from '@/lib/characters';
 import { buildNightState } from '@/lib/characters/abilities/state';
 import { moduleFor } from '@/lib/characters/abilities/registry';
 import type { PastChoice } from '@/lib/characters/abilities/types';
-import { actingCharacterFor, type NightSeat } from '@/lib/rules/nightChecklist';
+import { actingCharacterFor, gainedOrder, gainedPromptKind, type GainedTurn, type NightSeat } from '@/lib/rules/nightChecklist';
 import { DECOY_PROMPT, duskPromptFor, type PlayerPrompt, type PromptHistory } from '@/lib/rules/prompts';
 import { loadCarriedEffects } from '@/server/effects';
 import { logEvent, type EventActor } from '@/server/events';
@@ -101,6 +101,28 @@ export async function writeNewDemonPrompt(
     prompt, waitsForSeatId: lunatic?.seatId,
   });
   if (lunatic?.answered) await releaseWaiting(tx, gameId, phase, lunatic, snapshot, 'system');
+}
+
+/** Keep the original choice for the Storyteller. Use the extra role-change slot only if the
+ * new ability actually asks for a choice later tonight. */
+export async function writeGainedPrompt(
+  tx: Db, gameId: string, phase: string, scriptId: string, snapshot: SnapshotSeat[], turn: GainedTurn,
+): Promise<void> {
+  const night = nightNumber(phase);
+  const holder = snapshot.find(s => s.seatId === turn.seatId);
+  if (!holder?.aliveAtDusk || gainedOrder(turn, night, scriptId) === null) return;
+  const seat: NightSeat = {
+    seatId: turn.seatId, characterId: turn.characterId, abilityCharacterId: turn.actingAs,
+    aliveAtDusk: true, drunkShownCharacterId: null,
+  };
+  const prompt = duskPromptFor(seat, night, null, {
+    ...await loadWakeFacts(tx, gameId, night), seats: snapshot, lastNight: null, lastActed: null, used: false,
+  });
+  if (prompt.recordAs !== 'night_action') return;
+  await writePrompt(tx, {
+    gameId, phase, seatId: turn.seatId, kind: gainedPromptKind(turn), characterId: turn.characterId,
+    actingCharacterId: turn.actingAs, aliveAtDusk: true, prompt,
+  });
 }
 
 /** Give a borrowed or restored ability its normal prompt while preserving the physical dusk snapshot. */

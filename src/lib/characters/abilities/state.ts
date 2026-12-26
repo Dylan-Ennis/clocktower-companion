@@ -21,6 +21,8 @@ export interface NightStep {
   action: ActionInput | null;
   /** What the Storyteller confirmed for this step, or null. */
   confirmed: Resolution | null;
+  /** An ability gained in this turn takes effect before the next character wakes. */
+  gainedAbility?: string;
   /** Effects of the revived player's starting information, applied after revival and before any deaths in this step. */
   revivalEffects?: ActiveEffect[];
 }
@@ -57,6 +59,23 @@ export function sourceNeeds(characterId: string | null, effect: EffectKind): { n
     needsLiveSource: auto?.needsLiveSource ?? traits?.needsLiveSource ?? false,
     needsHealthySource: traits?.needsHealthySource ?? false,
   };
+}
+
+/** Ongoing effects follow the actual players even when they move, change roles, or die. */
+export function effectsInPlay(effects: ActiveEffect[], seats: SeatState[], cleared?: ReadonlySet<string>): ActiveEffect[] {
+  const ongoing = seats.flatMap(s => moduleOrNull(s.characterId)?.ongoingEffects?.(s, seats) ?? []);
+  const current = liveEffects([...effects, ...ongoing.filter(e => e.effect !== 'poisoned' || !cleared?.has(e.seatId))], seats);
+  for (const seat of seats) {
+    const choice = seat.deathChoice;
+    if (!choice?.targetSeatId || seat.alive || !isHealthy(seat, current)) continue;
+    const source = seat.retainedBy ? seats.find(s => s.seatId === seat.retainedBy) : seat;
+    if (!source || (seat.retainedBy && (!source.alive || cleared?.has(choice.targetSeatId)))) continue;
+    current.push({
+      seatId: choice.targetSeatId, effect: choice.effect, sourceSeatId: source.seatId, sourceCharacterId: source.characterId,
+      needsLiveSource: !!seat.retainedBy, needsHealthySource: true,
+    });
+  }
+  return current;
 }
 
 /**
@@ -111,7 +130,7 @@ function walkNight(input: NightInput, beforeIndex: number): { state: NightState;
     seats = seats.map(s => (s.seatId === seatId ? { ...s, ...to } : s));
   };
   const now = (): NightState => ({
-    night, seats, effects: liveEffects(effects, seats), seed,
+    night, seats, effects: effectsInPlay(effects, seats, poisonClearedSeatIds), seed,
     ...(poisonClearedSeatIds.size ? { poisonClearedSeatIds } : {}),
     ...(lastNight ? { lastNight } : {}), ...(deaths.length ? { deaths: [...deaths] } : {}), ...(today ? { today } : {}),
     ...(deathsBeforeRevival.size ? { deathsBeforeRevival } : {}),
@@ -120,13 +139,13 @@ function walkNight(input: NightInput, beforeIndex: number): { state: NightState;
   add(input.carried);
   add(Object.keys(overrides).filter(seatId => overrides[seatId] === true).map(storytellerPoison));
 
-  for (const [index, { seatId, actingAs, action, confirmed, revivalEffects }] of input.steps.slice(0, beforeIndex).entries()) {
+  for (const [index, { seatId, actingAs, action, confirmed, revivalEffects, gainedAbility }] of input.steps.slice(0, beforeIndex).entries()) {
     const resolveAuto = moduleOrNull(actingAs)?.resolveAuto;
     if (action && resolveAuto) {
       const state = now();
       const actor = state.seats.find(s => s.seatId === seatId);
       // As nightFacts: whoever poisoned the actor still spoils this choice if they died since.
-      if (actor && isHealthy(actor, liveEffects(effects, input.seats))) addAutomatic(resolveAuto(action, state).map(withSourceNeeds), index);
+      if (actor && isHealthy(actor, effectsInPlay(effects, input.seats, poisonClearedSeatIds))) addAutomatic(resolveAuto(action, state).map(withSourceNeeds), index);
     }
     if (confirmed) {
       effects = effects.filter(e => !endsWithStep(e, seatId, actingAs));
@@ -143,7 +162,10 @@ function walkNight(input: NightInput, beforeIndex: number): { state: NightState;
         change(d.seatId, { alive: false });
         deaths.push(d);
       }
-      for (const c of confirmed.roleChanges) change(c.seatId, { characterId: c.toCharacterId, alignment: c.toAlignment });
+      if (gainedAbility) change(seatId, { abilityCharacterId: gainedAbility });
+      for (const c of confirmed.roleChanges) change(c.seatId, {
+        characterId: c.toCharacterId, alignment: c.toAlignment, ...(c.alignmentOnly ? {} : { abilityCharacterId: undefined }),
+      });
     }
   }
   return { state: now(), automatic };

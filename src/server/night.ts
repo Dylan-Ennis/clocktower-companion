@@ -11,12 +11,12 @@ import { appearsDeadSql, writeEffect } from '@/server/effects';
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
 import { exileIsOpen } from '@/server/exileRows';
-import { grantsAbility, travellerGrants } from '@/server/travellerAbilityState';
+import { abilityGrants } from '@/server/travellerAbilityState';
 import { autoSendInfoAtDawn, dropInfoForTheDeadAtDawn, recheckInfoAtDawn, tellChoicesAtDawn } from '@/server/nightInfo';
 import { duskWasSent, loadNight, loadSnapshot, loadWakeFacts, lockNightGame, nightNumber, requireNight, type NightGame, type Rings } from '@/server/nightLoad';
 import { HIDDEN_PROMPT } from '@/server/nightPhone';
 import { loadPromptHistory, writePrompt, writeRepeatPrompt } from '@/server/nightPrompts';
-import { genericStep, hasOutOfDateStep, pendingDemonSwap } from '@/server/steps';
+import { genericStep, hasOutOfDateStep, pendingImmediateChoice, resolvesImmediately } from '@/server/steps';
 
 // The rest of the server reads these from here.
 export {
@@ -75,10 +75,10 @@ export async function openNight(db: Db, gameId: string): Promise<Rings> {
        from seats s where s.game_id = $1 and s.traveller_departed_at is null order by s.seat_number`,
       [gameId],
     );
-    const grants = rows.some(s => grantsAbility(s.traveller_type)) ? await travellerGrants(tx, gameId, phase) : undefined;
+    const grants = await abilityGrants(tx, gameId, phase, rows.map(s => ({ seatId: s.id, characterId: s.current_character_id, travellerType: s.traveller_type })));
     const seats = rows.map((s): NightSeat => ({
       seatId: s.id, characterId: s.current_character_id, drunkShownCharacterId: s.drunk_shown_character_id, aliveAtDusk: s.is_alive,
-      looksDead: s.looks_dead, ...grants?.get(s.id),
+      looksDead: s.looks_dead, ...grants.get(s.id),
     }));
     const historyOf = await loadPromptHistory(tx, gameId, phase);
     const asked = seats.map(seat => ({ seat, prompt: duskPromptFor(seat, night, wakeFacts.becameDemonTodaySeatId, { seats, ...historyOf(seat), ...wakeFacts }) }));
@@ -153,12 +153,12 @@ export async function dawn(db: Db, gameId: string): Promise<Rings> {
     );
     if (held.length) throw new AppError('INVALID_STATE', 'The Demon’s prompt is still hidden. Release it first.');
     const night = await loadNight(tx, gameId, phase, snapshot);
-    if (pendingDemonSwap(night)) throw new AppError('INVALID_STATE', 'Finish the earlier night choices and rulings before dawn.');
+    if (pendingImmediateChoice(night)) throw new AppError('INVALID_STATE', 'Finish the earlier night choices and rulings before dawn.');
     if (hasOutOfDateStep(night)) throw new AppError('INVALID_STATE', 'Check the steps marked out of date');
     const players = new Map(snapshot.map(s => [s.seatId, s.playerId]));
 
     const judgedActions = night.actions.filter(action => {
-      if (moduleFor(action.actingAs).swapsWithDemon) return true;
+      if (resolvesImmediately(action.actingAs) || moduleFor(action.actingAs).dayChoice) return true;
       const script = game.script_id === CUSTOM_SCRIPT_ID ? sourceScriptForCharacter(action.actingAs) : getScript(game.script_id);
       return !script?.storytellerRulings;
     });

@@ -19,7 +19,7 @@ import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
 import { loadNight, loadSnapshot, lockNightGame, placeWithoutStep, requireNight, usesKillBox, type LoadedNight, type LoadedStep, type Rings, type SnapshotSeat } from '@/server/nightLoad';
 import { writeStepInfo } from '@/server/nightInfo';
-import { syncRevivedPrompts, writeNewDemonPrompt } from '@/server/nightPrompts';
+import { syncRevivedPrompts, writeGainedPrompt, writeNewDemonPrompt } from '@/server/nightPrompts';
 import { notifyRoleChange } from '@/server/roleChanges';
 
 /**
@@ -396,12 +396,17 @@ export function hasOutOfDateStep(night: LoadedNight): boolean {
   return night.steps.some((_, i) => genericStep(night, i)?.outOfDate);
 }
 
-function waitingForSwap(step: LoadedStep): boolean {
-  return !!step.action && !step.confirmed && !!moduleOrNull(step.actingAs)?.swapsWithDemon;
+export function resolvesImmediately(actingAs: string): boolean {
+  const ability = moduleOrNull(actingAs);
+  return !!(ability?.swapsWithDemon || ability?.borrowsAbility);
 }
 
-export function pendingDemonSwap(night: LoadedNight): boolean {
-  return night.steps.some(waitingForSwap);
+function waitingForResolution(step: LoadedStep): boolean {
+  return !!step.action && !step.confirmed && resolvesImmediately(step.actingAs);
+}
+
+export function pendingImmediateChoice(night: LoadedNight): boolean {
+  return night.steps.some(waitingForResolution);
 }
 
 export async function requireKillUnlocked(tx: Db, gameId: string, phase: string): Promise<void> {
@@ -425,22 +430,22 @@ async function cancelOldDemonTurn(tx: Db, gameId: string, phase: string, night: 
 
 /**
  * A phone can submit before an earlier actor. Resolve the pick under the game lock as soon
- * as those turns have established the Snake Charmer's health and the target's identity.
+ * as those turns have established the chooser's health and the target's identity.
  */
-export async function resolveDemonSwap(tx: Db, gameId: string, phase: string, snapshot: SnapshotSeat[]): Promise<string[]> {
-  const actor = snapshot.find(s => s.answered && moduleOrNull(s.actingAs)?.swapsWithDemon);
-  if (!actor) return [];
-  const { rows } = await tx.query(
-    `select 1 from night_actions where game_id = $1 and (phase = $2 or repeat_phase = $2)
-       and character_id_used = $3 and outcome is null`, [gameId, phase, actor.actingAs]);
-  if (!rows.length) return [];
+export async function resolveImmediateChoices(tx: Db, gameId: string, phase: string, snapshot: SnapshotSeat[]): Promise<string[]> {
+  if (!snapshot.some(s => s.answered && resolvesImmediately(s.actingAs))) return [];
+  const { rows } = await tx.query<{ character_id_used: string }>(
+    `select character_id_used from night_actions where game_id = $1 and (phase = $2 or repeat_phase = $2 or after_swap_phase = $2)
+       and outcome is null`, [gameId, phase]);
+  if (!rows.some(r => resolvesImmediately(r.character_id_used))) return [];
   const night = await loadNight(tx, gameId, phase, snapshot);
+  const ring: string[] = [];
   for (const [index, step] of night.steps.entries()) {
-    if (!waitingForSwap(step)) continue;
+    if (!waitingForResolution(step)) continue;
     if (night.steps.slice(0, index).some(s => {
       const ability = moduleOrNull(s.actingAs);
       return (s.waiting && !!ability?.resolveAuto) || (!s.confirmed && !!ability?.resolve && (s.waiting || !!s.action));
-    })) return [];
+    })) return ring;
 
     const action = step.action!;
     const result = genericStep(night, index)!.suggestion;
@@ -452,9 +457,17 @@ export async function resolveDemonSwap(tx: Db, gameId: string, phase: string, sn
     });
     // A Goon may change alignment without a trade. Keep its usual dawn notification.
     step.confirmed = result;
+    if (moduleOrNull(step.actingAs)?.borrowsAbility && action.targetCharacterId && result.abilityWorked) {
+      step.gainedAbility = action.targetCharacterId;
+      await writeGainedPrompt(tx, gameId, phase, night.scriptId, snapshot, {
+        seatId: step.seatId, characterId: step.actingAs, actingAs: action.targetCharacterId, source: step.actingAs,
+      });
+      await tx.query("update night_prompts set closed_at = now() where game_id = $1 and phase = $2 and seat_id = $3 and kind = $4",
+        [gameId, phase, step.seatId, action.kind]);
+      ring.push(snapshot.find(s => s.seatId === step.seatId)!.channelKey);
+    }
     if (!demon) continue;
 
-    const ring: string[] = [];
     for (const change of result.roleChanges) {
       const seat = snapshot.find(s => s.seatId === change.seatId)!;
       await notifyRoleChange(tx, gameId, phase, {
@@ -466,7 +479,7 @@ export async function resolveDemonSwap(tx: Db, gameId: string, phase: string, sn
     await writeNewDemonPrompt(tx, gameId, phase, snapshot, step.seatId, demon.toCharacterId);
     return ring;
   }
-  return [];
+  return ring;
 }
 
 /** Locks the night and finds a seat's generic step in it, or refuses. */
@@ -484,11 +497,11 @@ async function lockStep(tx: Db, gameId: string, seatId: string, repeat = false) 
     const waiting = mine.some(i => night.steps[i].waiting);
     throw new AppError('INVALID_STATE', waiting ? 'Wait for this player to choose' : 'There is no step to confirm for this player tonight');
   }
-  if (moduleOrNull(found.step.actingAs)?.swapsWithDemon) {
+  if (resolvesImmediately(found.step.actingAs) || (moduleOrNull(found.step.actingAs)?.changesCharacter && found.confirmed)) {
     throw new AppError('INVALID_STATE', 'This choice resolves automatically.');
   }
   return { phase, ring: [game.st_channel_key], playerId: seat.playerId, chose: repeat ? !!found.step.action : seat.realPrompt && seat.answered,
-    found, pendingSwap: pendingDemonSwap(night) };
+    found, pendingSwap: pendingImmediateChoice(night) };
 }
 
 /**
@@ -539,7 +552,7 @@ export async function confirmStep(db: Db, gameId: string, input: { seatId: strin
     await tx.query('update night_actions set prefill_key = $2 where id = $1', [actionId, suggestionKey(found.suggestion, input.result)]);
     await logEvent(tx, { gameId, phase, actor: 'st', type: 'step_confirmed', payload: { seatId: input.seatId, result: toStepResult(chosen) } });
     const revived = await syncRevivedPrompts(tx, gameId, phase);
-    const changed = pendingSwap ? await resolveDemonSwap(tx, gameId, phase, await loadSnapshot(tx, gameId, phase)) : [];
+    const changed = pendingSwap ? await resolveImmediateChoices(tx, gameId, phase, await loadSnapshot(tx, gameId, phase)) : [];
     return { ring: [...ring, ...revived, ...changed] };
   });
 }

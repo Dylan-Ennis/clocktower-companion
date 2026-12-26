@@ -1,10 +1,13 @@
 import { charactersForScript, getScript, TRAVELLER_ID, type Alignment } from '@/lib/characters';
+import { moduleOrNull } from '@/lib/characters/abilities/registry';
+import { buildNightState, standingAt } from '@/lib/characters/abilities/state';
 import { MAX_MESSAGE } from '@/server/chat';
 import type { Db } from '@/server/db';
-import { recordRuledDeath, undoRuledExecution } from '@/server/day';
+import { daySeats, recordRuledDeath, seatOf, undoRuledExecution } from '@/server/day';
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
-import { lockNightGame, type NightGame, type Rings } from '@/server/nightLoad';
+import { loadNight, loadSnapshot, lockNightGame, nightNumber, type NightGame, type Rings } from '@/server/nightLoad';
+import { writeGainedPrompt } from '@/server/nightPrompts';
 import { notifyRoleChange } from '@/server/roleChanges';
 import { isUuid } from '@/server/sql';
 
@@ -32,6 +35,7 @@ export type Ruling =
   | { kind: 'roles'; changes: RoleAssignment[] }
   | { kind: 'note'; seatId: string; note: string }
   | { kind: 'death'; seatId: string; sourceSeatId?: string; cause: 'ability' | 'demon_kill' | 'other' }
+  | { kind: 'death_effect'; seatId: string; targetSeatId: string | null }
   | { kind: 'execution'; seatId: string; sourceSeatId?: string }
   | { kind: 'undo_execution'; seatId: string };
 
@@ -132,16 +136,37 @@ async function changeRoles(tx: Db, game: NightGame, phase: string, changes: Role
     if (change.characterId !== seat.current_character_id || change.alignment !== seat.current_alignment) assigned.push({ change, seat });
   }
   for (const { change, seat } of assigned) {
+    // A choice alone doesn't change a role. Link a matching, single-seat ruling to the choice
+    // so it takes effect in night order, retaining the old turn and any later prompt.
+    const snapshot = phase.startsWith('N') && changes.length === 1 && change.characterId !== seat.current_character_id
+      ? await loadSnapshot(tx, gameId, phase) : [];
+    const night = snapshot.some(s => moduleOrNull(s.actingAs)?.changesCharacter)
+      ? await loadNight(tx, gameId, phase, snapshot) : null;
+    const index = night?.steps.findIndex(s => moduleOrNull(s.actingAs)?.changesCharacter && !s.confirmed
+      && s.action?.targetSeatIds[0] === seat.id && s.action.targetCharacterId === change.characterId) ?? -1;
+    const source = index < 0 ? null : night!.steps[index];
+    if (source) {
+      if (!standingAt(buildNightState(night!, index), source.seatId).worked) {
+        throw new AppError('INVALID_STATE', 'That ability is impaired. Check the player’s health before changing the role.');
+      }
+      if (snapshot.some(s => s.seatId !== seat.id && s.characterId === change.characterId)) {
+        throw new AppError('INVALID_STATE', 'That character is already in play.');
+      }
+      await tx.query("update night_actions set outcome = 'recorded', ability_worked = true where id = $1", [source.action!.id]);
+    }
     await tx.query(
-      `insert into role_changes (game_id, phase, player_id, from_character_id, to_character_id, from_alignment, to_alignment, cause)
-       values ($1, $2, $3, $4, $5, $6, $7, 'ability')`,
-      [gameId, phase, seat.player_id, seat.current_character_id, change.characterId, seat.current_alignment, change.alignment]);
+      `insert into role_changes (game_id, phase, player_id, from_character_id, to_character_id, from_alignment, to_alignment, cause, source_character_id, step_action_id)
+       values ($1, $2, $3, $4, $5, $6, $7, 'ability', $8, $9)`,
+      [gameId, phase, seat.player_id, seat.current_character_id, change.characterId, seat.current_alignment, change.alignment, source?.actingAs ?? null, source?.action?.id ?? null]);
     await tx.query(
       'update seats set current_character_id = $2, current_alignment = $3 where id = $1',
       [seat.id, change.characterId, change.alignment]);
     await notifyRoleChange(tx, gameId, phase, {
       seatId: seat.id, playerId: seat.player_id, alignment: change.alignment,
       characterId: change.characterId === seat.current_character_id ? null : change.characterId,
+    });
+    if (source) await writeGainedPrompt(tx, gameId, phase, scriptId, snapshot, {
+      seatId: seat.id, characterId: change.characterId, actingAs: change.characterId, source: source.actingAs,
     });
   }
   if (assigned.length) {
@@ -169,6 +194,20 @@ export async function saveRuling(db: Db, gameId: string, ruling: Ruling, expecte
         return recordRuledDeath(tx, game, phase, {
           seatId: ruling.seatId, sourceSeatId: ruling.sourceSeatId, cause: ruling.kind === 'execution' ? 'execution' : ruling.cause,
         });
+      case 'death_effect': {
+        const seats = await daySeats(tx, gameId, nightNumber(phase));
+        const choice = seatOf(seats, ruling.seatId).deathChoice;
+        if (!choice) throw new AppError('INVALID_STATE', 'This player has no death effect to resolve.');
+        const direction = ruling.targetSeatId ? choice.targets.indexOf(ruling.targetSeatId) : -1;
+        if (ruling.targetSeatId && direction < 0) throw new AppError('INVALID_TARGETS', 'Choose one of the eligible players.');
+        await logEvent(tx, {
+          gameId, phase, actor: 'st', type: 'death_effect', payload: {
+            seatId: ruling.seatId, deathId: choice.deathId, targetSeatId: ruling.targetSeatId, effect: choice.effect,
+            ...(choice.effect === 'poisoned' && direction >= 0 ? { direction } : {}),
+          },
+        });
+        return { ring: [game.st_channel_key] };
+      }
       case 'undo_execution':
         return undoRuledExecution(tx, game, phase, ruling.seatId);
     }

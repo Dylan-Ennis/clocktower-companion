@@ -24,6 +24,7 @@ const markOf = (s: StView['seats'][number]) => (s.isAlive && !s.looksDead ? '' :
 
 /** The day, logged in a few taps: nominations, votes, the block, the execution, and public abilities. */
 export function DayPanel({ view, act, offsetMs }: { view: StView; act: Act; offsetMs: number }) {
+  const confirm = useConfirm();
   const day = view.day as DayView;
   const gameId = view.game.id;
   const post = (path: string, body: unknown) => api(`/api/games/${gameId}/st${path}`, { method: 'POST', body });
@@ -70,6 +71,32 @@ export function DayPanel({ view, act, offsetMs }: { view: StView; act: Act; offs
       </div>
 
       <DayTimer view={view} act={act} offsetMs={offsetMs} />
+
+      {day.noExecutionWarning && (
+        <p className="mt-3 rounded-lg border border-ember/50 bg-ember/10 p-3 text-parchment">
+          The {view.characters.find(c => c.id === day.noExecutionWarning)?.name} is active. Evil wins if today ends without an execution. Exile does not count.
+        </p>
+      )}
+      {day.nightChoices?.map((choice, i) => {
+        const target = nameOf(choice.targetSeatId);
+        const cursed = choice.kind === 'curse';
+        const triggered = cursed && nominatedBy.has(choice.targetSeatId) && alive.some(s => s.id === choice.targetSeatId);
+        const claim = view.characters.find(c => c.id === choice.characterId)?.name;
+        const source = nameOf(choice.seatId);
+        return (
+          <div key={i} className="mt-3 rounded-lg border border-gold/25 p-3">
+            <p>{cursed ? `${source} cursed ${target}. ${triggered ? 'They nominated and die. The nomination stands.' : 'They die if they nominate.'}`
+              : `${source} chose ${target} to claim ${claim} today.`}</p>
+            {(triggered || (!cursed && !day.executionDone)) && (
+              <Button className="mt-2" block={false} variant="ghost" onClick={async () => {
+                if (!(await confirm(cursed ? `Record ${target}’s death?` : `Execute ${target} for breaking the claim?`))) return;
+                const outcome = cursed ? { kind: 'death', cause: 'ability' } : { kind: 'execution' };
+                await act(() => post('/rulings', { phase: day.phase, ...outcome, seatId: choice.targetSeatId, sourceSeatId: choice.seatId }));
+              }}>{cursed ? 'Record curse death' : 'Record execution'}</Button>
+            )}
+          </div>
+        );
+      })}
 
       {day.extraDay && (
         <p className="mt-3 rounded-lg border border-gold/30 bg-gold/10 p-3 text-gold">

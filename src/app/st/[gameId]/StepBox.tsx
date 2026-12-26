@@ -114,8 +114,10 @@ export function StepBox({ row, actor, names, act, post }: { row: NightRowCharact
     return (
       <div className="mt-3 rounded-lg border border-gold/30 bg-ink/50 p-3">
         <p className="font-display text-xs uppercase tracking-[0.2em] text-gold">{step.automatic ? 'Resolved automatically' : 'Confirmed'}</p>
-        <Lines lines={sentences(step.confirmed, actor, names, survivors, row.worked)} />
-        {!step.automatic && <ChangeButton seatId={row.seatId} repeat={row.repeat} act={act} post={post} />}
+        {row.gainedAbility
+          ? <p className="mt-1">{names.nameOf(row.seatId)} gains the {names.charName(row.gainedAbility)} ability.</p>
+          : <Lines lines={sentences(step.confirmed, actor, names, survivors, row.worked)} />}
+        {!step.automatic && !step.locked && <ChangeButton seatId={row.seatId} repeat={row.repeat} act={act} post={post} />}
       </div>
     );
   }

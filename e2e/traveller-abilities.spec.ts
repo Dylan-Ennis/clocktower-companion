@@ -113,8 +113,9 @@ for (const config of configs) {
         await recipient.getByRole('button', { name: 'Traveller action', exact: true }).click();
         await recipient.getByRole('button', { name: 'Accept', exact: true }).click();
         await panel.getByRole('button', { name: 'Reveal character', exact: true }).click();
-        const harlotCard = await (await visitor.request.post('/api/games/' + gameId + '/reveal')).json();
-        expect(harlotCard.card).toMatchObject({ text: expect.stringContaining('Clockmaker') });
+        await expect(panel.getByText('Tonight’s choice is resolved.')).toBeVisible();
+        await phone.getByRole('button', { name: 'Tap to reveal', exact: true }).click();
+        await expect(phone.getByText('P1 is the Clockmaker.', { exact: true })).toBeVisible();
       }
     } finally {
       await Promise.all(contexts.map(c => c.close()));

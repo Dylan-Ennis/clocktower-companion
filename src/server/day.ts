@@ -3,9 +3,9 @@ import { CUSTOM_SCRIPT_ID, charactersForScript, getCharacter, type Alignment } f
 import { deathOutcome, seemingDeath } from '@/lib/characters/abilities/deaths';
 import { appearsDead, dayOf, phaseRank } from '@/lib/characters/abilities/effects';
 import { executionResult } from '@/lib/characters/abilities/execution';
-import { isHealthy, isImpaired, liveEffects } from '@/lib/characters/abilities/health';
+import { isHealthy, isImpaired } from '@/lib/characters/abilities/health';
 import { moduleFor, moduleOrNull } from '@/lib/characters/abilities/registry';
-import { buildNightState } from '@/lib/characters/abilities/state';
+import { buildNightState, effectsInPlay } from '@/lib/characters/abilities/state';
 import type { DeathCause, NightState } from '@/lib/characters/abilities/types';
 import { demonSuccessor, onTheBlock, scriptExtendsGame, virginTrigger, voteThreshold, type DaySeat } from '@/lib/rules/day';
 import { loadActiveEffects, publiclyAliveSql, writeEffect } from '@/server/effects';
@@ -16,7 +16,7 @@ import { loadNight, loadSnapshot, lockNightGame, nightNumber, type NightGame, ty
 import { syncRevivedPrompts } from '@/server/nightPrompts';
 import { isUuid } from '@/server/sql';
 import { settleSeats } from '@/server/steps';
-import { activeTraveller, ballotEffects, grantsAbility, mayCastBallot, travellerGrants } from '@/server/travellerAbilityState';
+import { abilityGrants, activeTraveller, ballotEffects, mayCastBallot, type AbilityGrant } from '@/server/travellerAbilityState';
 
 /** A nomination of a player whose ability reacts to it (the Virgin): what should happen and what was recorded. */
 export interface VirginView { triggers: boolean; registrationPossible: boolean; recorded: 'virgin_triggered' | 'no_effect' | null }
@@ -57,6 +57,8 @@ export interface DayView {
   exiles: ExileView[];
   deathsToday: { deathId: string; seatId: string; cause: string }[];
   executionDone: boolean;
+  noExecutionWarning?: string;
+  nightChoices?: { kind: 'curse' | 'claim'; seatId: string; targetSeatId: string; characterId?: string }[];
   execution: { needsChoice: 'survives' | null };
   executionScarletWomanSeatId: string | null;
   survivedExecutionSeatId: string | null;
@@ -75,7 +77,7 @@ export interface DayView {
 }
 
 /** `alive` is the truth, for the rules of the game. What players see and may do goes by `publiclyAlive`. */
-export interface DaySeatRow extends DaySeat {
+export interface DaySeatRow extends DaySeat, AbilityGrant {
   travellerType: string | null;
   repeatAbility?: boolean;
   voteWeight?: number;
@@ -111,13 +113,18 @@ export async function daySeats(tx: Db, gameId: string, day: number): Promise<Day
                     and np.seat_id = s.id and np.kind = 'dusk' and not np.alive_at_dusk) as dead_at_dusk_before_death
      from seats s where s.game_id = $1 order by s.seat_number`,
     [gameId]);
-  const grants = rows.some(s => grantsAbility(s.traveller_type)) ? await travellerGrants(tx, gameId, dayOf(day)) : undefined;
-  const effects = liveEffects(active, rows.map(r => ({ seatId: r.id, characterId: r.current_character_id, alive: r.is_alive && !r.traveller_departed_at, ...grants?.get(r.id) })));
+  const grants = await abilityGrants(tx, gameId, dayOf(day), rows.filter(s => !s.traveller_departed_at)
+    .map(s => ({ seatId: s.id, characterId: s.current_character_id, travellerType: s.traveller_type })));
+  const effects = effectsInPlay(active, rows.filter(r => !r.traveller_departed_at).map(r => ({
+    seatId: r.id, seatNumber: r.seat_number, characterId: r.current_character_id, shownCharacterId: null,
+    alignment: r.current_alignment ?? getCharacter(r.current_character_id).defaultAlignment,
+    alive: r.is_alive, aliveAtDusk: r.is_alive, ...grants.get(r.id),
+  })));
   const seats: DaySeatRow[] = rows.map(r => ({
     seatId: r.id, seatNumber: r.seat_number, characterId: r.current_character_id,
     alive: r.is_alive && !r.traveller_departed_at, publiclyAlive: r.publicly_alive && !r.traveller_departed_at,
     departedAt: r.traveller_departed_at, travellerType: r.traveller_type,
-    ...grants?.get(r.id),
+    ...grants.get(r.id),
     alignment: r.current_alignment ?? getCharacter(r.current_character_id).defaultAlignment,
     impaired: isImpaired(r.id, effects), effects, playerId: r.player_id, channelKey: r.channel_key, ghostVoteUsed: r.ghost_vote_used,
     diedInPhase: r.died_in_phase, deadAtDuskBeforeDeath: r.dead_at_dusk_before_death,
@@ -265,6 +272,28 @@ export async function extraDayOn(tx: Db, gameId: string, phase: string, scriptId
   return active ? { endsOnPhase: active.ends_phase } : null;
 }
 
+/** Only the Storyteller sees the choices that still matter this morning. */
+async function choicesForDay(db: Db, gameId: string, day: number, seats: DaySeatRow[], aliveCount: number) {
+  const actors = seats.filter(s => (s.alive || s.regainedAbility) && !s.impaired && moduleFor(s.characterId).dayChoice);
+  if (!actors.length) return [];
+  const byPlayer = new Map(seats.map(s => [s.playerId, s]));
+  const { rows } = await db.query<{
+    player_id: string; character_id_used: string; target_1_id: string; target_character_id: string | null;
+  }>(
+    `select player_id, character_id_used, target_1_id, target_character_id from night_actions
+     where game_id = $1 and (phase = $2 or repeat_phase = $2 or after_swap_phase = $2)
+       and player_id = any($3::uuid[]) and ability_worked and target_1_id is not null
+     order by submitted_at`, [gameId, `N${day}`, actors.map(s => s.playerId)]);
+  return rows.flatMap(r => {
+    const actor = byPlayer.get(r.player_id);
+    const target = byPlayer.get(r.target_1_id);
+    const kind = moduleFor(r.character_id_used).dayChoice;
+    if (!kind || actor?.characterId !== r.character_id_used || !target || target.departedAt) return [];
+    if (kind === 'curse' && aliveCount <= 3) return [];
+    return [{ kind, seatId: actor.seatId, targetSeatId: target.seatId, ...(r.target_character_id ? { characterId: r.target_character_id } : {}) }];
+  });
+}
+
 /** The ST's day log, or null outside the day. */
 export async function dayView(db: Db, gameId: string): Promise<DayView | null> {
   const { rows: [game] } = await db.query<{
@@ -330,6 +359,8 @@ export async function dayView(db: Db, gameId: string): Promise<DayView | null> {
     && preview?.dies && !appearsDead(nominee.seatId, preview.effects)
     ? demonSuccessor(seats, nominee.seatId, seats.filter(s => s.alive).length) : null;
   const survivor = today.find(a => a.result === 'execution_survived');
+  const noExecutionWarning = !executionDone && seats.find(s => s.alive && !s.impaired && moduleFor(s.characterId).needsDailyExecution)?.characterId;
+  const nightChoices = await choicesForDay(db, gameId, day, seats, aliveCount);
 
   return {
     phase,
@@ -342,6 +373,8 @@ export async function dayView(db: Db, gameId: string): Promise<DayView | null> {
     exiles: await exilesOn(db, gameId, phase),
     deathsToday: deaths.filter(d => d.phase === phase).map(d => ({ deathId: d.id, seatId: seatByPlayer.get(d.player_id)!.seatId, cause: d.cause })),
     executionDone,
+    ...(noExecutionWarning ? { noExecutionWarning } : {}),
+    ...(nightChoices.length ? { nightChoices } : {}),
     execution: { needsChoice: preview?.needsChoice ?? null },
     executionScarletWomanSeatId: scarletWoman?.seatId ?? null,
     ...(activeTraveller(seats, 'bishop') ? { bishopNeedsNominee: bishopNeedsNominee(seats, noms) } : {}),

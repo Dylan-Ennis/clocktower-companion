@@ -5,14 +5,14 @@
  * this file, so it imports none of them.
  */
 import type { Db } from '@/server/db';
-import { grantsAbility, travellerGrants, type TravellerGrant } from '@/server/travellerAbilityState';
+import { abilityGrants, type AbilityGrant } from '@/server/travellerAbilityState';
 import { characterNightOrder, getCharacter, type Alignment } from '@/lib/characters';
 import { moduleOrNull } from '@/lib/characters/abilities/registry';
 import { resolution } from '@/lib/characters/abilities/resolution';
 import { sourceNeeds, type NightInput, type NightStep } from '@/lib/characters/abilities/state';
 import type { ActiveEffect, DayEvents, DeathCause, EffectKind, NightState, Resolution, WakeContext } from '@/lib/characters/abilities/types';
 import type { InfoDraft } from '@/lib/rules/info';
-import { buildNightChecklist, nightOrderFor, type ChecklistStep, type WakeFacts } from '@/lib/rules/nightChecklist';
+import { buildNightChecklist, gainedOrder, nightOrderFor, type ChecklistStep, type GainedTurn, type WakeFacts } from '@/lib/rules/nightChecklist';
 import { nightFacts, type FactAction, type FactSeat, type NightFacts } from '@/lib/rules/nightFacts';
 import { appearsDeadSql, loadCarriedEffects, stepOrder } from '@/server/effects';
 import { AppError } from '@/server/errors';
@@ -32,7 +32,7 @@ export function actionPhaseColumn(kind: PromptKind) {
   return kind === 'repeat' ? 'repeat_phase' : 'phase';
 }
 
-export interface SnapshotSeat extends FactSeat, TravellerGrant {
+export interface SnapshotSeat extends FactSeat, AbilityGrant {
   playerId: string;
   displayName: string;
   channelKey: string;
@@ -110,12 +110,12 @@ export async function loadSnapshot(tx: Db, gameId: string, phase: string): Promi
      order by s.seat_number`,
     [gameId, phase],
   );
-  const grants = rows.some(s => grantsAbility(s.traveller_type)) ? await travellerGrants(tx, gameId, phase) : undefined;
+  const grants = await abilityGrants(tx, gameId, phase, rows.map(s => ({ seatId: s.seat_id, characterId: s.character_id, travellerType: s.traveller_type })), true);
   return rows.map(r => ({
     seatId: r.seat_id, seatNumber: r.seat_number, characterId: r.character_id, actingAs: r.acting_character_id,
     aliveAtDusk: r.alive_at_dusk, playerId: r.player_id, displayName: r.display_name, channelKey: r.channel_key,
     drunkShownCharacterId: r.drunk_shown_character_id, realPrompt: r.real_prompt, looksDead: r.looks_dead, answered: r.answered,
-    ...grants?.get(r.seat_id),
+    ...grants.get(r.seat_id),
   }));
 }
 
@@ -292,6 +292,7 @@ export interface LoadedStep extends NightStep {
 
 /** Tonight, ready for `buildNightState`, with the checklist it was built from. */
 export interface LoadedNight extends NightInput {
+  scriptId: string;
   steps: LoadedStep[];
   checklist: ChecklistStep[];
   actions: LoadedAction[];
@@ -327,11 +328,23 @@ export async function loadNight(tx: Db, gameId: string, phase: string, snapshot:
     const change = saved.ofAction.get(a.id)?.roleChanges.find(c => c.seatId === a.seatId && getCharacter(c.toCharacterId).team === 'demon');
     return change ? [{ formerDemon: a.targetSeatIds[0], newDemon: a.seatId, characterId: change.toCharacterId, repeated: a.kind === 'repeat' }] : [];
   });
+  const gainedTurns = actions.flatMap((a): GainedTurn[] => {
+    const result = saved.ofAction.get(a.id);
+    if (!result?.abilityWorked) return [];
+    const ability = moduleOrNull(a.actingAs);
+    if (ability?.borrowsAbility && a.targetCharacterId) {
+      return [{ seatId: a.seatId, characterId: a.actingAs, actingAs: a.targetCharacterId, source: a.actingAs }];
+    }
+    if (ability?.changesCharacter) {
+      return result.roleChanges.map(c => ({ seatId: c.seatId, characterId: c.toCharacterId, actingAs: c.toCharacterId, source: a.actingAs }));
+    }
+    return [];
+  });
   const checklist = buildNightChecklist({
     scriptId: game.script_id, customRoleIds: game.custom_role_ids, night, playerCount: game.player_count, seats: snapshot, revivedBeforeTurn,
-    confirmed: actions.filter(a => a.outcome !== null), demonSwaps, ...wakeFacts,
+    confirmed: actions.filter(a => a.outcome !== null), demonSwaps, gainedTurns, ...wakeFacts,
   });
-  const extraPrompts = demonSwaps.length || snapshot.some(s => s.repeatAbility)
+  const extraPrompts = demonSwaps.length || gainedTurns.length || snapshot.some(s => s.repeatAbility)
     ? (await tx.query<{ seat_id: string; kind: PromptKind; submitted_at: string | null }>(
       `select seat_id, kind, submitted_at from night_prompts
        where game_id = $1 and phase = $2 and kind in ('repeat', 'after_swap') and closed_at is null`, [gameId, phase])).rows
@@ -342,9 +355,13 @@ export async function loadNight(tx: Db, gameId: string, phase: string, snapshot:
     const action = actions.find(a => a.seatId === step.seatId && a.actingAs === step.actingAs && a.kind === kind) ?? null;
     const seat = seatsById.get(step.seatId);
     const extra = extraPrompts.find(p => p.seat_id === step.seatId && p.kind === kind);
+    const gained = (step.afterSwap || step.repeat) && gainedTurns.find(t => t.seatId === step.seatId && t.actingAs === step.actingAs);
+    const order = gained ? gainedOrder(gained, night, game.script_id) : nightOrderFor(step.characterId, getCharacter(step.actingAs), night, game.script_id);
     return [{
-      seatId: step.seatId, actingAs: step.actingAs, order: nightOrderFor(step.characterId, getCharacter(step.actingAs), night, game.script_id) ?? Number.POSITIVE_INFINITY,
+      seatId: step.seatId, actingAs: step.actingAs, order: order ?? Number.POSITIVE_INFINITY,
       action, confirmed: action ? (saved.ofAction.get(action.id) ?? null) : null,
+      ...(action?.abilityWorked && action.targetCharacterId && moduleOrNull(step.actingAs)?.borrowsAbility
+        ? { gainedAbility: action.targetCharacterId } : {}),
       ...(step.repeat ? { repeat: true } : {}),
       ...(action && saved.revivalEffects.has(action.id) ? { revivalEffects: saved.revivalEffects.get(action.id)! } : {}),
       waiting: step.repeat || step.afterSwap ? !!extra && !extra.submitted_at : !!seat?.realPrompt && !seat.answered,
@@ -352,13 +369,14 @@ export async function loadNight(tx: Db, gameId: string, phase: string, snapshot:
   });
   if (saved.byHand) addDeathsByHand(steps, saved.byHand, phase, snapshot, game.script_id);
   return {
-    night, overrides, checklist, actions, facts, steps, lastNight, carried, today: wakeFacts.today,
+    scriptId: game.script_id, night, overrides, checklist, actions, facts, steps, lastNight, carried, today: wakeFacts.today,
     seed: `${gameId}:${phase}`,
     seats: snapshot.map(s => {
       const alignment = saved.alignmentAtDusk.get(s.seatId) ?? getCharacter(s.characterId).defaultAlignment;
       return {
         seatId: s.seatId, seatNumber: s.seatNumber, characterId: s.characterId,
         abilityCharacterId: s.abilityCharacterId, regainedAbility: s.regainedAbility, repeatAbility: s.repeatAbility,
+        retainedBy: s.retainedBy, deathChoice: s.deathChoice,
         gainedTonight: s.gainedTonight,
         shownCharacterId: s.actingAs !== s.characterId ? s.actingAs : null,
         alignment, alignmentAtDusk: alignment, aliveAtDusk: s.aliveAtDusk, alive: s.aliveAtDusk,

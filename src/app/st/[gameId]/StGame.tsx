@@ -534,6 +534,7 @@ function SetupPanel({ view, act }: { view: StView; act: (fn: () => Promise<unkno
 function Grimoire({ view, act }: { view: StView; act: (fn: () => Promise<unknown>) => Promise<void> }) {
   const confirm = useConfirm();
   const byId = new Map(view.characters.map(c => [c.id, c]));
+  const impaired = view.day?.impairedSeatIds ?? view.night?.impairedSeatIds ?? [];
   const revealed = view.seats.filter(s => s.revealedRole).length;
   // Who has seen their role matters only while roles are handed out (night 1).
   const showSeen = showsWhoSawRole(view.game.status, view.game.currentPhase);
@@ -554,6 +555,7 @@ function Grimoire({ view, act }: { view: StView; act: (fn: () => Promise<unknown
         {view.seats.map((s: StSeat) => {
           const c = s.currentCharacterId ? byId.get(s.currentCharacterId) : undefined;
           const shown = s.drunkShownCharacterId ? byId.get(s.drunkShownCharacterId) : undefined;
+          const borrowed = s.abilityCharacterId ? byId.get(s.abilityCharacterId) : undefined;
           const note = view.storytellerRulings?.notes[s.id];
           // The only screen that knows of a player who looks dead but isn't. The table treats them as dead, ghost vote and all.
           const votesAsDead = !s.isAlive || s.looksDead;
@@ -580,7 +582,14 @@ function Grimoire({ view, act }: { view: StView; act: (fn: () => Promise<unknown
                 {c && <span className="text-sm text-mist">{teamLabel[c.team]}</span>}
                 {c && s.alignment && s.alignment !== c.defaultAlignment && <span className="text-sm text-ember">now {s.alignment}</span>}
                 {shown && <span className="basis-full text-sm text-mist">(thinks {shown.name})</span>}
+                {borrowed && <span className="basis-full text-sm text-gold">Ability · {borrowed.name}</span>}
+                {s.retainedBy && <span className="basis-full text-sm text-gold">Keeps ability</span>}
+                {impaired.includes(s.id) && <span className="basis-full text-sm text-ember">Impaired</span>}
               </p>
+              {view.storytellerRulings && s.deathChoice && (
+                <DeathEffect key={s.deathChoice.deathId + ':' + s.deathChoice.targetSeatId} seat={s} view={view}
+                  save={targetSeatId => act(() => post('rulings', { kind: 'death_effect', phase: view.game.currentPhase, seatId: s.id, targetSeatId }))} />
+              )}
               {note && <p className="mt-1 whitespace-pre-wrap break-words text-sm text-mist">{note}</p>}
               {view.game.status === 'in_progress' && <div className="mt-2 flex flex-wrap gap-2">
                 {votesAsDead && (
@@ -650,6 +659,28 @@ function Grimoire({ view, act }: { view: StView; act: (fn: () => Promise<unknown
         })}
       </ul>
     </Card>
+  );
+}
+
+function DeathEffect({ seat, view, save }: { seat: StSeat; view: StView; save: (target: string | null) => Promise<void> }) {
+  const choice = seat.deathChoice!;
+  const [target, setTarget] = useState(choice.targetSeatId ?? '');
+  const [saving, setSaving] = useState(false);
+  const label = choice.effect === 'poisoned' ? 'Poison neighbour' : `Make ${choice.effect}`;
+  return (
+    <div className="mt-2 grid gap-2 rounded-lg border border-gold/30 p-2">
+      <label className="text-sm text-gold">
+        {label}
+        <Select value={target} disabled={saving} onChange={event => setTarget(event.target.value)}>
+          <option value="">No effect</option>
+          {choice.targets.map(id => <option key={id} value={id}>{view.seats.find(s => s.id === id)?.displayName}</option>)}
+        </Select>
+      </label>
+      <Button block={false} disabled={saving || target === (choice.targetSeatId ?? '')} onClick={async () => {
+        setSaving(true);
+        try { await save(target || null); } finally { setSaving(false); }
+      }}>Save effect</Button>
+    </div>
   );
 }
 
