@@ -17,7 +17,8 @@ export function previewContext(view: StView, receiverSeatId: string, picks: stri
       seatId: s.id, seatNumber: s.seatNumber, name: s.displayName, characterId: s.currentCharacterId,
       aliveNow: s.isAlive, drunkShownCharacterId: s.drunkShownCharacterId, alignment: s.alignment ?? undefined,
     }] : []),
-    receiverSeatId, redHerringSeatId: null, picks, executedSeatId: null, poisonedSeatIds: [], bluffs: [],
+    receiverSeatId, redHerringSeatId: view.setup?.redHerringSeatId ?? null, picks,
+    executedSeatId: null, poisonedSeatIds: view.night?.impairedSeatIds ?? [], bluffs: [],
     night: 1, seed: '', wokeTonightSeatIds: [], effects: [],
   };
 }
@@ -74,6 +75,7 @@ function InfoForm({ row, start, view, act, post }: { row: NightRowCharacter; sta
   const notMe = view.seats.filter(s => s.id !== row.seatId && s.currentCharacterId);
   const others: [string, string] = [notMe[0]?.id ?? '', notMe[1]?.id ?? ''];
   const ctx = previewContext(view, row.seatId, row.submission?.targetSeatIds ?? []);
+  if (info.suggestion?.type === 'character') ctx.executedSeatId = info.suggestion.playerSeatId ?? null;
   const acceptsNumber = (number: number) => validDraft(kind, { type: 'number', number }, ctx);
   const pairOptions = draft.type === 'two_players_one_character' || draft.type === 'number'
     ? view.characters.filter(c => validDraft(kind, { type: 'two_players_one_character', playerSeatIds: others, characterId: c.id }, ctx))
@@ -83,9 +85,7 @@ function InfoForm({ row, start, view, act, post }: { row: NightRowCharacter; sta
   const yesOrNo = moduleOrNull(kind)?.needsRedHerring;
   const choosesPlayer = draft.type === 'character' && !validDraft(kind, { type: 'character', characterId: draft.characterId }, ctx);
   const preview = renderInfo(kind, draft, ctx);
-  // For a fixed character answer, only the server may know which player the answer is about.
-  const registrationPossible = checkInfo(kind, draft, ctx).involvesRegistration
-    || (draft.type === 'character' && !choosesPlayer && info.registrationPossible);
+  const registrationPossible = checkInfo(kind, draft, ctx).involvesRegistration;
   const registrationNames = view.characters.flatMap(c => {
     const registration = moduleOrNull(c.id)?.registersAs;
     return registration ? [{ name: c.name, asGood: registration.alignment === 'good' }] : [];
@@ -208,8 +208,12 @@ function InfoForm({ row, start, view, act, post }: { row: NightRowCharacter; sta
         </div>
       )}
 
+      {draft.type === 'grimoire' && !row.worked && view.game.scriptId === 'trouble-brewing' && (
+        <PoisonedSpy view={view} draft={draft} onChange={setDraft} />
+      )}
       {draft.type === 'grimoire'
-        ? <p className="mt-2 text-parchment">The whole grimoire, as it stands at dawn.</p>
+        ? <p className="mt-2 text-parchment">{draft.playerSeatIds?.length && !row.worked
+          ? 'The Spy sees your substitutions at dawn if still poisoned.' : 'The whole grimoire, as it stands at dawn.'}</p>
         : <p className="mt-2 italic text-parchment">&ldquo;{preview}&rdquo;</p>}
 
       {registrationPossible && (
@@ -232,6 +236,34 @@ function InfoForm({ row, start, view, act, post }: { row: NightRowCharacter; sta
 }
 
 /** Pick any number of items: a wrapping row of tick boxes, large enough to tap. */
+function PoisonedSpy({ view, draft, onChange }: {
+  view: StView; draft: Extract<InfoDraft, { type: 'grimoire' }>; onChange: (d: InfoDraft) => void;
+}) {
+  const shown = new Map(draft.playerSeatIds?.map((id, i) => [id, draft.characterIds![i]]));
+  const change = (id: string, role: string, actual: string) => {
+    if (role === actual) shown.delete(id);
+    else shown.set(id, role);
+    onChange(shown.size
+      ? { type: 'grimoire', playerSeatIds: [...shown.keys()], characterIds: [...shown.values()] }
+      : { type: 'grimoire' });
+  };
+  return (
+    <details className="mt-2">
+      <summary className="cursor-pointer text-gold">Change roles shown to the poisoned Spy</summary>
+      {view.seats.map(s => s.currentCharacterId && (
+        <label key={s.id} className="mt-2 grid items-center gap-2 sm:grid-cols-2">
+          <span>{s.seatNumber}. {s.displayName}</span>
+          <Select aria-label={`Show ${s.displayName} as`} value={shown.get(s.id) ?? s.currentCharacterId}
+            onChange={e => change(s.id, e.target.value, s.currentCharacterId!)}>
+            {view.characters.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </Select>
+        </label>
+      ))}
+      <Button variant="ghost" block={false} onClick={() => onChange({ type: 'grimoire' })}>Show the real grimoire</Button>
+    </details>
+  );
+}
+
 export function Checks({ label, options, selected, onChange }: {
   label: string; options: { id: string; label: string }[]; selected: string[]; onChange: (ids: string[]) => void;
 }) {

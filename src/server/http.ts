@@ -152,6 +152,9 @@ export function infoDraft(v: unknown): InfoDraft {
       return shown ? { type: 'demon_info', minionSeatIds: strArray(o, 'minionSeatIds'), bluffIds: strArray(o, 'bluffIds') } : { type: 'demon_info' };
     }
     case 'grimoire':
+      return o.playerSeatIds !== undefined || o.characterIds !== undefined
+        ? { type: 'grimoire', playerSeatIds: strArray(o, 'playerSeatIds'), characterIds: strArray(o, 'characterIds') }
+        : { type: 'grimoire' };
     case 'minion_info':
       return { type: o.type };
     default:

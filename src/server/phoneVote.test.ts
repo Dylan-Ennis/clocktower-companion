@@ -66,8 +66,9 @@ describe('voting on the phone', () => {
     expect((await dayView(db, g.gameId))?.executionDone).toBe(true);
   });
 
-  it('can start the vote once the Storyteller has recorded no effect', async () => {
-    await nominateFromPhone(db, seat('chef'), seat('virgin').id);
+  it('can start the vote once the Storyteller rules that the Spy did not register as a Townsfolk', async () => {
+    g = await toDay1(db, DAY_GAME.map(c => c === 'scarletwoman' ? 'spy' : c), { playMode: 'online' });
+    await nominateFromPhone(db, seat('spy'), seat('virgin').id);
     const [n] = await noms();
     await recordVirgin(db, g.gameId, n.id, false);
     await startVote(db, g.gameId, n.id, { now: at(0) });

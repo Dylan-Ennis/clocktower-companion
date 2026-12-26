@@ -99,20 +99,44 @@ describe('Fortune Teller (Review Focus 5)', () => {
   it('says yes for the Demon', () => {
     const c = ctx(7, { picks: ['s2', 's3'] });
     expect(suggestInfo('fortuneteller', c)).toEqual({ type: 'number', number: 1 });
-    expect(renderInfo('fortuneteller', { type: 'number', number: 1 }, c)).toBe('Yes: one of them is the Demon.');
+    expect(renderInfo('fortuneteller', { type: 'number', number: 1 }, c)).toBe('Yes: at least one registers as a Demon.');
   });
   it('says yes for the red herring', () => {
     expect(suggestInfo('fortuneteller', ctx(7, { picks: ['s5', 's3'], redHerringSeatId: 's5' }))).toEqual({ type: 'number', number: 1 });
+  });
+  it('gives the same positive reading for the red herring alone or alongside the Demon', () => {
+    for (const other of ['s3', 's2']) {
+      const c = ctx(7, { picks: ['s5', other], redHerringSeatId: 's5' });
+      const answer = suggestInfo('fortuneteller', c)!;
+      expect(renderInfo('fortuneteller', answer, c)).toBe('Yes: at least one registers as a Demon.');
+    }
+  });
+  it('does not let a Spy register as a Demon or a Recluse cancel a direct Yes', () => {
+    const yes = { type: 'number' as const, number: 1 };
+    const no = { type: 'number' as const, number: 0 };
+    expect(checkInfo('fortuneteller', yes, ctx(7, { picks: ['s9', 's3'] }))).toEqual({ truth: 'false', involvesRegistration: false });
+    expect(checkInfo('fortuneteller', no, ctx(7, { picks: ['s2', 's4'] }))).toEqual({ truth: 'false', involvesRegistration: false });
+    expect(checkInfo('fortuneteller', no, ctx(7, { picks: ['s4', 's5'], redHerringSeatId: 's5' }))).toEqual({ truth: 'false', involvesRegistration: false });
+    expect(checkInfo('fortuneteller', yes, ctx(7, { picks: ['s4', 's5'], poisonedSeatIds: ['s4'] }))).toEqual({ truth: 'false', involvesRegistration: false });
   });
   it('says no otherwise, and flags a Recluse', () => {
     const c = ctx(7, { picks: ['s4', 's5'] });
     expect(suggestInfo('fortuneteller', c)).toEqual({ type: 'number', number: 0 });
     expect(checkInfo('fortuneteller', { type: 'number', number: 0 }, c)).toEqual({ truth: 'true', involvesRegistration: true });
-    expect(renderInfo('fortuneteller', { type: 'number', number: 0 }, c)).toBe('No: neither of them is the Demon.');
+    expect(renderInfo('fortuneteller', { type: 'number', number: 0 }, c)).toBe('No: neither registers as a Demon.');
   });
 });
 
 describe('Undertaker and Ravenkeeper', () => {
+  it('only offers a false character registration on the right team, including for dead players', () => {
+    const dead = seats(CHARS, [4, 9]);
+    const read = (id: string, role: string) => checkInfo('undertaker', { type: 'character', characterId: role }, ctx(3, { seats: dead, executedSeatId: id }));
+    expect(read('s9', 'drunk').involvesRegistration).toBe(true);
+    expect(read('s9', 'imp').involvesRegistration).toBe(false);
+    expect(read('s4', 'imp').involvesRegistration).toBe(true);
+    expect(read('s4', 'chef').involvesRegistration).toBe(false);
+  });
+
   it('the Undertaker learns the executed player’s character', () => {
     expect(suggestInfo('undertaker', ctx(3))).toBeNull();
     const c = ctx(3, { executedSeatId: 's6' });

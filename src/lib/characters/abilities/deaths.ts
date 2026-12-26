@@ -197,11 +197,9 @@ export function takesOverFromDemon(seat: SeatState, deadDemon: SeatState, aliveB
 }
 
 /**
- * Who becomes the Demon when this Demon kills themself: a living Minion whose ability takes over
- * (the Scarlet Woman, alive, healthy and with 5 or more alive at dusk), otherwise the first living
- * Minion by seat number. Null when no Minion is alive.
+ * A working takeover is compulsory. Otherwise the Storyteller may pick any living Minion.
  */
-export function starpassTo(state: NightState, demonSeatId: string): string | null {
+export function starpassTargets(state: NightState, demonSeatId: string): string[] {
   const alive = state.seats.filter(s => s.aliveAtDusk);
   const demon = state.seats.find(s => s.seatId === demonSeatId);
   const minions = alive
@@ -209,5 +207,9 @@ export function starpassTo(state: NightState, demonSeatId: string): string | nul
     .sort((a, b) => a.seatNumber - b.seatNumber);
   const regularAlive = regularPlayerCount(alive);
   const takesOver = demon && minions.find(s => takesOverFromDemon(s, demon, regularAlive, isHealthy(s, state.effects)) !== null);
-  return (takesOver ?? minions[0])?.seatId ?? null;
+  return takesOver ? [takesOver.seatId] : minions.map(s => s.seatId);
+}
+
+export function starpassTo(state: NightState, demonSeatId: string): string | null {
+  return starpassTargets(state, demonSeatId)[0] ?? null;
 }

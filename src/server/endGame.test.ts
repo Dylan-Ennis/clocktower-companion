@@ -6,7 +6,7 @@ import { ConfirmProvider } from '@/components/ui/Confirm';
 import { getScript, registerScriptFile } from '@/lib/characters';
 import { createTestDb } from '@/server/testDb';
 import { addNomination, execute, markDeath, recordVirgin, setGhostVote, setVotes, undoDeath } from '@/server/day';
-import { toDay1 } from '@/server/dayTestKit';
+import { DAY_GAME, toDay1 } from '@/server/dayTestKit';
 import { endGame, winSuggestion } from '@/server/endGame';
 import { dawn, openNight } from '@/server/night';
 import { sendInfo } from '@/server/nightInfo';
@@ -41,8 +41,24 @@ beforeEach(async () => {
 
 describe('winSuggestion', () => {
   it('good wins when the Imp is executed and nobody takes over', async () => {
+    g = await toDay1(db, DAY_GAME.map(c => c === 'scarletwoman' ? 'spy' : c));
     await executeOnDay('chef', 'imp');
     expect(await winSuggestion(db, g.gameId)).toEqual({ win: { team: 'good', reason: 'demon_executed' }, mayorHint: false });
+  });
+  it('shows the required Scarlet Woman takeover on the Storyteller’s execution card', async () => {
+    const { nominationId } = await addNomination(db, g.gameId, id('chef'), id('imp'));
+    await setVotes(db, g.gameId, nominationId, { count: g.seats.length });
+    const view = await stView(db, g.gameId);
+    const html = renderToStaticMarkup(createElement(ConfirmProvider, null,
+      createElement(DayPanel, { view, act: async () => undefined, offsetMs: 0 }),
+    ));
+    expect(html).toMatch(/<input[^>]+disabled=""[^>]+checked=""[^>]*\/>The Scarlet Woman/);
+  });
+  it('continues when a healthy Scarlet Woman takes over on execution without needing a separate ruling', async () => {
+    await executeOnDay('chef', 'imp');
+    expect(await winSuggestion(db, g.gameId)).toEqual({ win: null, mayorHint: false });
+    await openNight(db, g.gameId);
+    expect(await openPrompt(db, g.seatOf('scarletwoman'))).toMatchObject({ header: 'You are now the Imp', title: 'Choose a player to kill' });
   });
   it('evil wins when the Saint is executed', async () => {
     await executeOnDay('chef', 'saint');

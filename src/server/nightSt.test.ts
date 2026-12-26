@@ -89,11 +89,13 @@ describe('the Imp’s kill and the Ravenkeeper', () => {
     expect(await count(`select 1 from deaths where game_id = $1 and phase = 'N2' and cause = 'demon_kill'`)).toBe(1);
     expect((await row('ravenkeeper')).trigger?.state).toBe('ready');
     expect((await row('imp')).kill?.confirmed).toEqual({ outcome: 'kill_succeeded', diedSeatId: id('ravenkeeper'), newImpSeatId: null });
+    await expect(dawn(db, g.gameId)).rejects.toMatchObject({ code: 'INVALID_STATE' });
 
     const r = await sendTrigger(db, g.gameId, id('ravenkeeper'));
     expect(r.ring).toContain(g.seatOf('ravenkeeper').channelKey);
     expect(r.ring).toHaveLength(2);
     expect((await row('ravenkeeper')).trigger?.state).toBe('sent');
+    await expect(dawn(db, g.gameId)).rejects.toMatchObject({ code: 'INVALID_STATE' });
     expect((await row('imp')).kill?.locked).toBe(true);
     expect((await errOf(sendTrigger(db, g.gameId, id('ravenkeeper'))))?.code).toBe('INVALID_STATE');
 
@@ -138,6 +140,33 @@ describe('the Imp’s kill and the Ravenkeeper', () => {
     await confirmKill(db, g.gameId, { outcome: 'mayor_redirect', diedSeatId: id('chef'), newImpSeatId: null });
     expect((await seatState('chef')).is_alive).toBe(false);
     expect((await seatState('mayor')).is_alive).toBe(true);
+  });
+
+  it('rechecks a Mayor redirect if protection changes after confirmation', async () => {
+    await submit('imp', 'mayor');
+    const redirect = { outcome: 'mayor_redirect' as const, diedSeatId: id('chef'), newImpSeatId: null };
+    await confirmKill(db, g.gameId, redirect);
+    await submit('monk', 'chef');
+    expect((await row('imp')).kill?.outOfDate).toBe(true);
+    await expect(dawn(db, g.gameId)).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    await confirmKill(db, g.gameId, redirect);
+    expect((await row('imp')).kill?.confirmed).toMatchObject({ outcome: 'blocked_by_monk', redirectSeatId: id('chef') });
+    await submit('poisoner', 'monk');
+    expect((await row('imp')).kill?.outOfDate).toBe(true);
+    await confirmKill(db, g.gameId, redirect);
+    await dawn(db, g.gameId);
+    expect((await seatState('chef')).is_alive).toBe(false);
+    expect((await seatState('mayor')).is_alive).toBe(true);
+  });
+
+  it('requires a ruling on a submitted Imp choice before dawn', async () => {
+    await submit('imp', 'chef');
+    expect((await nightView(db, g.gameId)).canDawn).toBe(false);
+    await expect(dawn(db, g.gameId)).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    await confirmKill(db, g.gameId, { outcome: 'kill_succeeded', diedSeatId: id('chef'), newImpSeatId: null });
+    expect((await nightView(db, g.gameId)).canDawn).toBe(true);
+    await dawn(db, g.gameId);
+    expect((await seatState('chef')).is_alive).toBe(false);
   });
 
   it('resolves a Mayor redirect against the Soldier’s protection', async () => {
@@ -202,6 +231,35 @@ describe('the Imp’s kill and the Ravenkeeper', () => {
     expect(e?.code).toBe('BAD_REQUEST');
     const none = await errOf(confirmKill(db, g.gameId, { outcome: 'kill_succeeded', diedSeatId: id('imp'), newImpSeatId: null }));
     expect(none?.code).toBe('BAD_REQUEST');
+  });
+
+  it('requires a healthy Scarlet Woman at five or more, but allows another Minion when she is poisoned', async () => {
+    await submit('imp', 'imp');
+    const pass = { outcome: 'kill_succeeded' as const, diedSeatId: id('imp'), newImpSeatId: id('poisoner') };
+    await expect(confirmKill(db, g.gameId, pass)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    expect((await row('imp')).kill).toMatchObject({ starpassSeatIds: [id('scarletwoman')] });
+    expect((await seatState('imp')).is_alive).toBe(true);
+    await submit('poisoner', 'scarletwoman');
+    expect((await row('imp')).kill).toMatchObject({ starpassSeatIds: [id('poisoner'), id('scarletwoman')] });
+    await confirmKill(db, g.gameId, pass);
+    await dawn(db, g.gameId);
+    expect(await revealNext(db, g.seatOf('poisoner'))).toMatchObject({ kind: 'info', text: expect.stringContaining('You are now the Imp') });
+    expect(await seatState('scarletwoman')).toMatchObject({ current_character_id: 'scarletwoman', is_alive: true });
+  });
+
+  it('prevents a protected Imp from dying or passing the role, even if the Monk chose later', async () => {
+    await submit('imp', 'imp');
+    const pass = { outcome: 'kill_succeeded' as const, diedSeatId: id('imp'), newImpSeatId: id('scarletwoman') };
+    await confirmKill(db, g.gameId, pass);
+    await submit('monk', 'imp');
+    expect((await row('imp')).kill).toMatchObject({ suggestion: { outcome: 'blocked_by_monk' } });
+    await expect(dawn(db, g.gameId)).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    await expect(confirmKill(db, g.gameId, pass)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    await confirmKill(db, g.gameId, { outcome: 'blocked_by_monk', diedSeatId: null, newImpSeatId: null });
+    await dawn(db, g.gameId);
+    expect(await seatState('imp')).toMatchObject({ is_alive: true, current_character_id: 'imp' });
+    expect(await seatState('scarletwoman')).toMatchObject({ current_character_id: 'scarletwoman' });
+    expect(await count('select 1 from role_changes where game_id = $1')).toBe(0);
   });
 
   it('the Imp does not kill on the first night', async () => {

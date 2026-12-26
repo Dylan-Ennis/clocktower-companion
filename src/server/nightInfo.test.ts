@@ -1,4 +1,5 @@
 import { createTestDb } from '@/server/testDb';
+import { infoDraft } from '@/server/http';
 import { suggestInfo, type RavenPreset } from '@/lib/rules/info';
 import { addNomination, execute, markDeath, setVotes } from '@/server/day';
 import { loadActiveEffects } from '@/server/effects';
@@ -14,6 +15,7 @@ import { confirmStep, undoGenericStep } from '@/server/steps';
 import { resolution } from '@/lib/characters/abilities/resolution';
 import { moduleFor } from '@/lib/characters/abilities/registry';
 import { startedGame, type StartedGame } from '@/server/nightTestKit';
+import { stView } from '@/server/stView';
 import type { Db } from '@/server/db';
 import { addTraveller } from '@/server/travellers';
 
@@ -85,6 +87,45 @@ describe('sendInfo', () => {
   });
 });
 
+describe('Fortune Teller readings', () => {
+  it('discards the old answer when the player chooses again and uses the new pair at dawn', async () => {
+    const game = await startedGame(db, ['fortuneteller', 'chef', 'empath', 'monk', 'soldier', 'poisoner', 'imp']);
+    const { gameId, seatOf } = game;
+    const teller = seatOf('fortuneteller');
+    const choose = async (...ids: string[]) => {
+      const prompt = (await openPrompt(db, teller))!;
+      await submitPrompt(db, teller, { promptId: prompt.promptId, targetSeatIds: ids });
+    };
+    await openNight(db, gameId);
+    await choose(teller.id, seatOf('imp').id);
+    await sendInfo(db, gameId, teller.id, { draft: { type: 'number', number: 1 } });
+    await reopenPrompt(db, gameId, teller.id, 'dusk');
+    expect((await sentInfoFor(db, gameId, 'N1')).get(teller.id)).toBeUndefined();
+    await choose(seatOf('chef').id, seatOf('monk').id);
+    await dawn(db, gameId);
+    expect(await revealNext(db, teller)).toMatchObject({ kind: 'info', text: expect.stringMatching(/^No/) });
+  });
+
+  it('updates a previously accurate reading when the chosen Minion becomes the Imp that night', async () => {
+    const game = await startedGame(db, ['fortuneteller', 'chef', 'empath', 'monk', 'soldier', 'poisoner', 'imp']);
+    const { gameId, seatOf } = game;
+    await openNight(db, gameId);
+    await dawn(db, gameId);
+    const teller = seatOf('fortuneteller');
+    await revealNext(db, teller);
+    await openNight(db, gameId);
+    const prompt = (await openPrompt(db, teller))!;
+    await submitPrompt(db, teller, { promptId: prompt.promptId, targetSeatIds: [seatOf('chef').id, seatOf('poisoner').id] });
+    await sendInfo(db, gameId, teller.id, { draft: { type: 'number', number: 0 } });
+    const imp = seatOf('imp');
+    const attack = (await openPrompt(db, imp))!;
+    await submitPrompt(db, imp, { promptId: attack.promptId, targetSeatIds: [imp.id] });
+    await confirmKill(db, gameId, { outcome: 'kill_succeeded', diedSeatId: imp.id, newImpSeatId: seatOf('poisoner').id });
+    await dawn(db, gameId);
+    expect(await revealNext(db, teller)).toMatchObject({ kind: 'info', text: expect.stringMatching(/^Yes/) });
+  });
+});
+
 describe('Undertaker readings', () => {
   it.each([true, false])('checks whether the execution actually killed the nominee (already dead: %s)', async alreadyDead => {
     const game = await startedGame(db, TEN.map(role => role === 'mayor' ? 'undertaker' : role));
@@ -147,6 +188,71 @@ describe('one card per dawn', () => {
 });
 
 describe('the Spy', () => {
+  it('allows a false grimoire only while the Spy is poisoned, privately and without changing the real roles', async () => {
+    const { gameId, seatOf } = await startedGame(db, ['monk', 'empath', 'chef', 'washerwoman', 'soldier', 'mayor', 'virgin', 'spy', 'poisoner', 'imp']);
+    await openNight(db, gameId);
+    const spy = seatOf('spy');
+    const draft = infoDraft({
+      type: 'grimoire', playerSeatIds: [seatOf('chef').id, seatOf('empath').id], characterIds: ['empath', 'chef'],
+    });
+    await expect(sendInfo(db, gameId, spy.id, { draft })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    const poisoner = seatOf('poisoner');
+    const prompt = (await openPrompt(db, poisoner))!;
+    await submitPrompt(db, poisoner, { promptId: prompt.promptId, targetSeatIds: [spy.id] });
+    await sendInfo(db, gameId, spy.id, { draft });
+    const row = (await nightView(db, gameId)).rows.find(r => r.kind === 'character' && r.actingAs === 'spy');
+    expect(row).toMatchObject({ worked: false, info: { sent: { draft, truth: 'false' } } });
+    await dawn(db, gameId);
+    const card = await revealNext(db, spy);
+    expect(card).toMatchObject({ kind: 'info', grimoire: true });
+    expect(card && 'text' in card && card.text).toContain('3. P3: Empath');
+    expect(card && 'text' in card && card.text).toContain('2. P2: Chef');
+    expect(card && 'text' in card && card.text).not.toContain('Spy · poisoned');
+    expect((await stView(db, gameId)).seats[2].currentCharacterId).toBe('chef');
+    expect(await revealNext(db, seatOf('chef'))).toMatchObject({ kind: 'info', text: expect.stringContaining('pair') });
+  });
+
+  it('restores the real grimoire if the Poisoner dies before the Spy wakes', async () => {
+    const { gameId, seatOf, seats } = await startedGame(db, ['monk', 'empath', 'chef', 'washerwoman', 'soldier', 'mayor', 'virgin', 'spy', 'poisoner', 'imp']);
+    await openNight(db, gameId);
+    await dawn(db, gameId);
+    for (const seat of seats) await revealNext(db, seat);
+    await openNight(db, gameId);
+    const spy = seatOf('spy');
+    const poisoner = seatOf('poisoner');
+    const p = (await openPrompt(db, poisoner))!;
+    await submitPrompt(db, poisoner, { promptId: p.promptId, targetSeatIds: [spy.id] });
+    await sendInfo(db, gameId, spy.id, { draft: infoDraft({
+      type: 'grimoire', playerSeatIds: [seatOf('imp').id], characterIds: ['chef'],
+    }) });
+    const imp = seatOf('imp');
+    const attack = (await openPrompt(db, imp))!;
+    await submitPrompt(db, imp, { promptId: attack.promptId, targetSeatIds: [poisoner.id] });
+    await confirmKill(db, gameId, { outcome: 'kill_succeeded', diedSeatId: poisoner.id, newImpSeatId: null });
+    await dawn(db, gameId);
+    const card = await revealNext(db, spy);
+    expect(card && 'text' in card && card.text).toContain('10. P10: Imp');
+    expect(card && 'text' in card && card.text).toContain('9. P9: Poisoner · dead');
+  });
+
+  it('gives only the Spy the final grimoire, including a late Poisoner choice', async () => {
+    const spyGame = await startedGame(db, ['monk', 'empath', 'chef', 'washerwoman', 'soldier', 'mayor', 'virgin', 'spy', 'poisoner', 'imp']);
+    const { gameId, seatOf } = spyGame;
+    await openNight(db, gameId);
+    await sendInfo(db, gameId, seatOf('spy').id, { draft: { type: 'grimoire' } });
+    const poisoner = seatOf('poisoner');
+    const prompt = (await openPrompt(db, poisoner))!;
+    await submitPrompt(db, poisoner, { promptId: prompt.promptId, targetSeatIds: [seatOf('chef').id] });
+    await dawn(db, gameId);
+    const card = await revealNext(db, seatOf('spy'));
+    expect(card).toMatchObject({ kind: 'info', grimoire: true });
+    expect(card && 'text' in card && card.text).toContain('3. P3: Chef · poisoned');
+    expect(card && 'text' in card && card.text).toContain('10. P10: Imp');
+    expect(await revealNext(db, seatOf('spy'))).toBeNull();
+    expect(await revealNext(db, seatOf('chef'))).toMatchObject({ kind: 'info' });
+    expect(JSON.stringify(await phoneView(db, seatOf('chef')))).not.toContain('evil');
+  });
+
   it('is sent the whole grimoire', async () => {
     const spyGame = await startedGame(db, ['monk', 'empath', 'chef', 'washerwoman', 'soldier', 'spy', 'imp']);
     await openNight(db, spyGame.gameId);
@@ -330,6 +436,7 @@ describe('Dawn sends the info nobody sent', () => {
       const empath = k.seatOf('empath');
       await sendInfo(db, k.gameId, empath.id, { draft: { type: 'number', number: 1 } });
       await markDeath(db, k.gameId, empath.id, { demonKill: false, scarletWomanTakesOver: false });
+      expect((await nightView(db, k.gameId)).canDawn).toBe(true);
       await dawn(db, k.gameId);
       expect(await n2InfoOf(empath.playerId)).toHaveLength(0);
     });

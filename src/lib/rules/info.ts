@@ -61,7 +61,7 @@ export type InfoDraft =
   | { type: 'minion_info' }
   /** The Demon's info. With `minionSeatIds` and `bluffIds` they are shown instead of the real ones (the Lunatic's). */
   | { type: 'demon_info'; minionSeatIds?: string[]; bluffIds?: string[] }
-  | { type: 'grimoire' };
+  | { type: 'grimoire'; playerSeatIds?: string[]; characterIds?: string[] };
 
 /** The id of a character whose module has info hooks. */
 export type InfoKind = string;

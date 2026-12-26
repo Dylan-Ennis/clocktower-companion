@@ -80,13 +80,18 @@ describe('on the server', () => {
     expect(e?.code).toBe('INVALID_STATE');
   });
 
-  it('M17: truth is checked again at dawn, against the final kill', async () => {
+  it.each([false, true])('M17: rechecks the Empath after the final kill (poisoned: %s)', async poisoned => {
     // Empath (seat 2) sits between the Monk and the Chef; behind the Chef is the Poisoner.
     const g = await startedGame(db, ['monk', 'empath', 'chef', 'poisoner', 'soldier', 'washerwoman', 'imp']);
     await openNight(db, g.gameId);
     await dawn(db, g.gameId);
     for (const s of g.seats) await revealNext(db, s);
     await openNight(db, g.gameId);
+    if (poisoned) {
+      const poisoner = g.seatOf('poisoner');
+      const prompt = (await openPrompt(db, poisoner))!;
+      await submitPrompt(db, poisoner, { promptId: prompt.promptId, targetSeatIds: [g.seatOf('empath').id] });
+    }
     await sendInfo(db, g.gameId, g.seatOf('empath').id, { draft: { type: 'number', number: 0 } });
     const truth = async () => (await db.query<{ t: string }>(
       `select info_is_true as t from info_given where game_id = $1 and player_id = $2 and info_type = 'number' and phase = 'N2'`,
@@ -97,11 +102,13 @@ describe('on the server', () => {
     await submitPrompt(db, imp, { promptId: p.promptId, targetSeatIds: [g.seatOf('chef').id] });
     await confirmKill(db, g.gameId, { outcome: 'kill_succeeded', diedSeatId: g.seatOf('chef').id, newImpSeatId: null });
     await dawn(db, g.gameId);
-    expect(await truth()).toBe('false');
+    expect(await truth()).toBe(poisoned ? 'false' : 'true');
+    const card = await revealNext(db, g.seatOf('empath'));
+    expect(card).toMatchObject({ kind: 'info', text: poisoned ? '0 of your living neighbours are evil.' : '1 of your living neighbours is evil.' });
     // The change is on the record (review Minor 4), and cards already shown are untouched.
     const { rows: ev } = await db.query<{ payload: { from: string; to: string } }>(
       `select payload from events where game_id = $1 and type = 'info_truth_rechecked'`, [g.gameId]);
-    expect(ev.map(e => [e.payload.from, e.payload.to])).toEqual([['true', 'false']]);
+    expect(ev.map(e => [e.payload.from, e.payload.to])).toEqual(poisoned ? [['true', 'false']] : []);
     const { rows: roles } = await db.query<{ n: number }>(
       `select count(*)::int as n from info_given where game_id = $1 and info_type = 'role' and info_is_true <> 'true' and player_id <> $2`,
       [g.gameId, g.seatOf('empath').playerId]);
