@@ -15,6 +15,7 @@ import { abilityGrants } from '@/server/travellerAbilityState';
 import { autoSendInfoAtDawn, dropInfoForTheDeadAtDawn, recheckInfoAtDawn, tellChoicesAtDawn } from '@/server/nightInfo';
 import { duskWasSent, impKillPlan, loadNight, loadSnapshot, loadWakeFacts, lockNightGame, needsImpRuling, nightNumber, requireNight, usesKillBox, type NightGame, type Rings } from '@/server/nightLoad';
 import { HIDDEN_PROMPT } from '@/server/nightPhone';
+import { reconcileRavenkeeper } from '@/server/nightSt';
 import { loadPromptHistory, writePrompt, writeRepeatPrompt } from '@/server/nightPrompts';
 import { genericStep, hasOutOfDateStep, pendingImmediateChoice, resolvesImmediately } from '@/server/steps';
 
@@ -152,13 +153,17 @@ export async function dawn(db: Db, gameId: string): Promise<Rings> {
       [gameId, phase],
     );
     if (held.length) throw new AppError('INVALID_STATE', 'The Demon’s prompt is still hidden. Release it first.');
-    const night = await loadNight(tx, gameId, phase, snapshot);
+    let night = await loadNight(tx, gameId, phase, snapshot);
     if (pendingImmediateChoice(night)) throw new AppError('INVALID_STATE', 'Finish the earlier night choices and rulings before dawn.');
     if (needsImpRuling(night)) {
       throw new AppError('INVALID_STATE', 'Confirm the Imp’s choice before dawn.');
     }
     if (night.actions.some(a => a.kind !== 'repeat' && usesKillBox(a.actingAs) && a.outcome && impKillPlan(night, snapshot, a).outOfDate)) {
-      throw new AppError('INVALID_STATE', 'The Imp’s result changed. Check the kill and confirm it again before dawn.');
+      // A game already in progress may still have the old locked kill and the later protection.
+      if (!(await reconcileRavenkeeper(tx, game, phase, snapshot, night)).length) {
+        throw new AppError('INVALID_STATE', 'The Imp’s result changed. Check the kill and confirm it again before dawn.');
+      }
+      night = await loadNight(tx, gameId, phase, snapshot);
     }
     if (hasOutOfDateStep(night)) throw new AppError('INVALID_STATE', 'Check the steps marked out of date');
     if (game.script_id === 'trouble-brewing') {
