@@ -57,7 +57,7 @@ export interface NightRowCharacter {
   /** False when this seat's dusk prompt was the decoy. */
   realPrompt: boolean;
   submission: Submission | null;
-  kill: { suggestion: KillSuggestion | null; confirmed: ConfirmedKill | null; locked: boolean; starpassSeatIds?: string[]; outOfDate?: boolean; saveAtDawn?: boolean } | null;
+  kill: { suggestion: KillSuggestion | null; confirmed: ConfirmedKill | null; locked: boolean; starpassSeatIds?: string[]; outOfDate?: boolean; saveAtDawn?: ConfirmedKill } | null;
   /**
    * The step the Storyteller confirms. Null for a character without one, when a step the
    * Storyteller runs alone has nothing to say, and while the player is still choosing, unless their
@@ -186,7 +186,9 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
   const impAction = killActionOf(tonight);
   const confirmed = await confirmedKill(db, gameId, phase, impAction, snapshot);
   const plan = impAction && impKillPlan(tonight, snapshot, impAction);
-  const saveAtDawn = !!plan?.savedRavenkeeper && prompts.some(p => p.kind === 'triggered' && p.seat_id === plan.savedRavenkeeper?.seatId);
+  const correction = plan?.ravenkeeperCorrection;
+  const saveAtDawn = correction && prompts.some(p => p.kind === 'triggered' && p.seat_id === correction.raven.seatId)
+    ? correction.kill : undefined;
 
   const asSubmission = (a: LoadedAction | undefined): Submission | null => (a
     ? { targetSeatIds: a.targetSeatIds, at: a.submittedAt, ...(a.targetCharacterId ? { characterId: a.targetCharacterId } : {}) } : null);
@@ -271,7 +273,7 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
               ? killSuggestion(moduleFor(step.actingAs).resolve!(own, buildNightState(tonight, index)))
               : plan?.suggestion ?? suggestKill(step.seatId, own.targetSeatIds[0], snapshot, facts),
             ...(own && own === impAction && plan && { starpassSeatIds: plan.starpassSeatIds, outOfDate: plan.outOfDate }),
-            ...(own === impAction && saveAtDawn && { saveAtDawn: true }),
+            ...(own === impAction && saveAtDawn && { saveAtDawn }),
             confirmed: own === impAction ? confirmed : null,
             locked,
           }
@@ -326,7 +328,7 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
     isNight: true,
     promptsOpen: true,
     canDusk: false,
-    canDawn: held.length === 0 && !pendingImmediateChoice(tonight) && !needsImpRuling(tonight) && (!plan?.outOfDate || saveAtDawn),
+    canDawn: held.length === 0 && !pendingImmediateChoice(tonight) && !needsImpRuling(tonight) && (!plan?.outOfDate || !!saveAtDawn),
     impairedSeatIds,
     progress: {
       submitted: duskPrompts.filter(p => p?.submitted_at || p?.closed_at).length,
@@ -485,17 +487,6 @@ export async function confirmKill(db: Db, gameId: string, input: ConfirmedKill):
       bad('Only an Imp who chose themself passes the Demon on');
     }
 
-    // Undo tonight's earlier confirmation first.
-    await undoStep(tx, gameId, phase, impAction.id);
-
-    // Someone the Storyteller marked dead by hand tonight ("Mark dead" on the grimoire) can't die
-    // again here: that would leave two deaths for one player. (Checked after the undo above, so
-    // changing an earlier confirmation of the same kill is still fine; a refusal undoes nothing.)
-    if (diedSeatId) {
-      const { rows: [now] } = await tx.query<{ is_alive: boolean }>('select is_alive from seats where id = $1 and game_id = $2', [diedSeatId, gameId]);
-      if (now && !now.is_alive) bad('That player is already marked dead. Undo that death first, then confirm the kill.');
-    }
-
     await saveImpKill(tx, gameId, phase, impAction, plan.key, {
       outcome, diedSeatId, newImpSeatId,
       ...(input.outcome === 'mayor_redirect' && !diedSeatId ? { redirectSeatId: input.diedSeatId! } : {}),
@@ -509,6 +500,12 @@ async function saveImpKill(
   tx: Db, gameId: string, phase: string, action: LoadedAction, key: string, result: ConfirmedKill, actor: 'st' | 'system',
 ): Promise<void> {
   const { outcome, diedSeatId, newImpSeatId } = result;
+  await undoStep(tx, gameId, phase, action.id);
+  // Check after undoing the original kill so a separate death recorded by hand is never duplicated.
+  if (diedSeatId) {
+    const { rows: [now] } = await tx.query<{ is_alive: boolean }>('select is_alive from seats where id = $1 and game_id = $2', [diedSeatId, gameId]);
+    if (now && !now.is_alive) throw new AppError('BAD_REQUEST', 'That player is already marked dead. Undo that death first, then confirm the kill.');
+  }
   const starpass = diedSeatId === action.seatId;
   await applyResolution(tx, gameId, phase, action.id, resolution(outcome, {
     deaths: diedSeatId
@@ -522,8 +519,8 @@ async function saveImpKill(
   await logEvent(tx, { gameId, phase, actor, type: 'kill_confirmed', payload: result });
 }
 
-/** The Ravenkeeper only wakes if the attack lands. Withdraw their second prompt and its held
- * answer in the same transaction as the protection, keeping their ordinary dusk pick intact. */
+/** Withdraw a cancelled Ravenkeeper wake and its held answer in the same transaction as
+ * the corrected attack, keeping their ordinary dusk pick intact. */
 export async function reconcileRavenkeeper(
   tx: Db, game: NightGame, phase: string, snapshot: SnapshotSeat[], loaded?: LoadedNight,
 ): Promise<string[]> {
@@ -536,18 +533,15 @@ export async function reconcileRavenkeeper(
   const action = killActionOf(night);
   if (!action?.outcome) return [];
   const plan = impKillPlan(night, snapshot, action);
-  const raven = plan.savedRavenkeeper;
-  if (!raven || raven.seatId !== prompt.seat_id) return [];
+  const correction = plan.ravenkeeperCorrection;
+  if (!correction || correction.raven.seatId !== prompt.seat_id) return [];
+  const { raven, kill } = correction;
 
   await dropOwnNightInfo(tx, game.id, phase, raven, 'death_prevented');
   await tx.query("delete from night_actions where game_id = $1 and phase = $2 and player_id = $3 and character_id_used = 'ravenkeeper'",
     [game.id, phase, raven.playerId]);
   await tx.query('delete from night_prompts where id = $1', [prompt.id]);
-  await undoStep(tx, game.id, phase, action.id);
-  await saveImpKill(tx, game.id, phase, action, plan.key, {
-    outcome: (plan.redirected ?? plan.suggestion).outcome, diedSeatId: null, newImpSeatId: null,
-    ...(plan.redirected && { redirectSeatId: raven.seatId }),
-  }, 'system');
+  await saveImpKill(tx, game.id, phase, action, plan.key, kill, 'system');
   return [raven.channelKey];
 }
 

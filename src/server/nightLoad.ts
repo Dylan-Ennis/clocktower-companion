@@ -320,12 +320,19 @@ export function impKillPlan(night: LoadedNight, snapshot: SnapshotSeat[], action
     ? suggestKill(action.seatId, redirectSeatId, snapshot, night.facts) : null;
   const key = JSON.stringify({ suggestion, starpassSeatIds, ...(redirected && { redirected }) });
   const outOfDate = action.prefillKey !== null && action.prefillKey !== key;
-  // A late choice can invalidate a death after the Ravenkeeper's private prompt has gone out.
+  // The Ravenkeeper can survive because the attack was blocked or because a poisoned Mayor can no longer redirect it.
   const result = redirected ?? suggestion;
-  const victim = outOfDate && night.scriptId === 'trouble-brewing' && !result.diedSeatId
+  const victim = outOfDate && night.scriptId === 'trouble-brewing'
     ? night.steps.find(s => s.action?.id === action.id)?.confirmed?.deaths[0]?.seatId : undefined;
-  const savedRavenkeeper = snapshot.find(s => s.seatId === victim && s.actingAs === 'ravenkeeper');
-  return { suggestion, starpassSeatIds, redirected, key, outOfDate, savedRavenkeeper };
+  const raven = snapshot.find(s => s.seatId === victim && s.actingAs === 'ravenkeeper' && s.seatId !== result.diedSeatId);
+  const ravenkeeperCorrection = raven && {
+    raven,
+    kill: {
+      outcome: result.outcome, diedSeatId: result.diedSeatId, newImpSeatId: null,
+      ...(redirected && { redirectSeatId: raven.seatId }),
+    },
+  };
+  return { suggestion, starpassSeatIds, redirected, key, outOfDate, ravenkeeperCorrection };
 }
 
 /** Reads a night in progress. `snapshot` must not be empty (the prompts have gone out). */
