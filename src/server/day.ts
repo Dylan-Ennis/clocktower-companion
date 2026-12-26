@@ -664,11 +664,15 @@ export async function stateNow(tx: Db, gameId: string, phase: string, seats: Day
   };
 }
 
-/** The Scarlet Woman becomes the Demon that died, if the ST asked and the rules allow it. */
-async function scarletWomanTakeover(tx: Db, gameId: string, phase: string, seats: DaySeatRow[], deadDemon: DaySeatRow, aliveBefore: number): Promise<void> {
-  const next = demonSuccessor(seats, deadDemon.seatId, aliveBefore);
+/** In Trouble Brewing a healthy Scarlet Woman takes over automatically when the Imp dies. */
+async function scarletWomanTakeover(
+  tx: Db, gameId: string, phase: string, seats: DaySeatRow[], deadDemon: DaySeatRow, requested: boolean, scriptId?: string,
+): Promise<boolean> {
+  if (!requested && (scriptId !== 'trouble-brewing' || deadDemon.characterId !== 'imp')) return false;
+  const next = demonSuccessor(seats, deadDemon.seatId, seats.filter(s => s.alive).length);
   const sw = seats.find(s => s.seatId === next?.seatId);
   if (!next || !sw || getCharacter(deadDemon.characterId).team !== 'demon') {
+    if (!requested) return false;
     throw new AppError('BAD_REQUEST', 'The Scarlet Woman can only take over from the Demon with 5 or more alive');
   }
   // The row is credited to the ability that took over (the Scarlet Woman's own character).
@@ -677,6 +681,7 @@ async function scarletWomanTakeover(tx: Db, gameId: string, phase: string, seats
      values ($1, $2, $3, $4, $5, 'evil', 'evil', 'scarlet_woman', $4)`,
     [gameId, phase, sw.playerId, sw.characterId, next.becomesCharacterId]);
   await tx.query(`update seats set current_character_id = $2, current_alignment = 'evil' where id = $1`, [sw.seatId, next.becomesCharacterId]);
+  return true;
 }
 
 export const everyone = (game: NightGame, seats: DaySeatRow[]) => [...seats.map(s => s.channelKey), game.st_channel_key, game.table_channel_key];
@@ -692,12 +697,12 @@ export async function execute(
   return db.transaction(async tx => {
     const { game, phase, seats } = await lockDay(tx, gameId);
     const n = await nominationToday(tx, gameId, phase, nominationId);
-    await executeLocked(tx, gameId, phase, seats, n, opts);
+    await executeLocked(tx, gameId, phase, seats, n, opts, game.script_id);
     return { ring: everyone(game, seats) };
   });
 }
 
-export async function executeLocked(tx: Db, gameId: string, phase: string, seats: DaySeatRow[], n: NomRow, opts: ExecutionOptions): Promise<void> {
+export async function executeLocked(tx: Db, gameId: string, phase: string, seats: DaySeatRow[], n: NomRow, opts: ExecutionOptions, scriptId?: string): Promise<void> {
   if ((!n.on_the_block && n.judgment !== 'pass') || n.executed || n.judgment === 'fail' || n.nominee_departed) {
     throw new AppError('INVALID_STATE', 'Only the player on the block can be executed');
   }
@@ -723,9 +728,7 @@ export async function executeLocked(tx: Db, gameId: string, phase: string, seats
   await tx.query('update nominations set executed = true, executed_player_id = $2 where id = $1', [n.id, substitute?.playerId ?? null]);
   const saved: ExecutionRecords = {};
   const effectIds = result.dies ? await killSeat(tx, gameId, phase, nominee, 'execution', null, null, state) : [];
-  if (opts.scarletWomanTakesOver) {
-    await scarletWomanTakeover(tx, gameId, phase, seats, nominee, seats.filter(s => s.alive).length);
-  }
+  const tookOver = result.dies && !onlySeems && await scarletWomanTakeover(tx, gameId, phase, seats, nominee, opts.scarletWomanTakesOver, scriptId);
 
   // killSeat writes both marks for a seeming death. Otherwise save the protection and reaction effects here.
   if (onlySeems) saved.onlySeems = true;
@@ -733,7 +736,7 @@ export async function executeLocked(tx: Db, gameId: string, phase: string, seats
     const playerBySeat = new Map(seats.map(s => [s.seatId, s.playerId]));
     for (const e of result.effects) {
       // With a successor, the Demon dying did not end the game.
-      if (opts.scarletWomanTakesOver && result.extraDay && e.effect === 'used'
+      if (tookOver && result.extraDay && e.effect === 'used'
         && e.sourceCharacterId && moduleOrNull(e.sourceCharacterId)?.extendsGame) continue;
       effectIds.push(await writeEffect(tx, {
         gameId, phase, playerId: playerBySeat.get(e.seatId)!, effect: e.effect, endsPhase: e.endsPhase ?? null,
@@ -750,7 +753,7 @@ export async function executeLocked(tx: Db, gameId: string, phase: string, seats
        values ($1, $2, $3, $4, 'execution_survived') returning id`, [gameId, phase, nominee.playerId, blocker]);
     saved.survivalId = survival.id;
   }
-  await logEvent(tx, { gameId, phase, actor: 'st', type: 'execution', payload: { nominationId: n.id, ...opts, ...saved } });
+  await logEvent(tx, { gameId, phase, actor: 'st', type: 'execution', payload: { nominationId: n.id, ...opts, scarletWomanTakesOver: tookOver, ...saved } });
 }
 
 function mayUseScapegoat(scapegoat: DaySeatRow, nominee: DaySeatRow): boolean {
@@ -821,19 +824,22 @@ export async function recordSlayerShot(
     if (!shotId) throw new AppError('BAD_REQUEST', 'Nobody in this script has a day shot');
     if (dayShotSpent(shooter, phase, await loadDayAbilities(tx, gameId))) throw new AppError('BAD_REQUEST', 'They have already used their shot');
     const shot = slayerShot(shooter, target, false);
+    if (game.script_id === 'trouble-brewing' && shot.hit && !input.hit) {
+      throw new AppError('INVALID_STATE', 'The Slayer hits the living Demon. Record the hit.');
+    }
     const hit = input.hit && (shot.hit || shot.registrationPossible);
     await tx.query(
       `insert into day_abilities (game_id, phase, player_id, character_id, target_id, result) values ($1, $2, $3, $6, $4, $5)`,
       [gameId, phase, shooter.playerId, target.playerId, hit ? 'slayer_hit' : 'slayer_miss', shotId]);
+    let tookOver = false;
     if (hit) {
-      const aliveBefore = seats.filter(s => s.alive).length;
       // Credited to the day shot that was taken: the shooter's own character when it has one.
       await killSeat(tx, gameId, phase, target, 'slayer_shot', shooter.playerId, shotId);
-      if (input.scarletWomanTakesOver) await scarletWomanTakeover(tx, gameId, phase, seats, target, aliveBefore);
+      tookOver = await scarletWomanTakeover(tx, gameId, phase, seats, target, input.scarletWomanTakesOver, game.script_id);
     } else if (input.scarletWomanTakesOver) {
       throw new AppError('BAD_REQUEST', 'Nobody died, so the Scarlet Woman cannot take over');
     }
-    await logEvent(tx, { gameId, phase, actor: 'st', type: 'slayer_shot', payload: { ...input, hit } });
+    await logEvent(tx, { gameId, phase, actor: 'st', type: 'slayer_shot', payload: { ...input, hit, scarletWomanTakesOver: tookOver } });
     return { ring: everyone(game, seats) };
   });
 }
@@ -847,8 +853,11 @@ export async function recordVirgin(db: Db, gameId: string, nominationId: string,
     const nominator = seats.find(s => s.playerId === n.nominator_id);
     if (!nominator) throw new AppError('BAD_REQUEST', 'The Storyteller cannot trigger this nomination ability');
     if (!moduleFor(virgin.characterId).onNominated) throw new AppError('BAD_REQUEST', 'That nominee is not the Virgin');
+    const ruling = await nominationRuling(tx, gameId, n, virgin, nominator);
+    if (game.script_id === 'trouble-brewing' && ruling?.triggers && !triggered) {
+      throw new AppError('INVALID_STATE', 'The Virgin must execute the Townsfolk nominator.');
+    }
     if (triggered) {
-      const ruling = await nominationRuling(tx, gameId, n, virgin, nominator);
       if (!ruling?.triggers && !ruling?.registrationPossible) throw new AppError('INVALID_STATE', 'The nomination ability cannot trigger here.');
       if (n.voting_started_at && !n.voting_closed_at) throw new AppError('INVALID_STATE', 'The phones are still voting on this nomination.');
     }
@@ -977,7 +986,6 @@ export async function markDeath(
     if (opts.demonKill && !game.current_phase.startsWith('D')) {
       throw new AppError('BAD_REQUEST', 'At night, a Demon kill goes through the kill box');
     }
-    const aliveBefore = seats.filter(s => s.alive).length;
     const state = await stateNow(tx, gameId, game.current_phase, seats);
     const ownAbility = opts.abilityOfSeatId != null;
     if (ownAbility) requireOwnDeath(seat, opts.abilityOfSeatId!, state);
@@ -986,7 +994,9 @@ export async function markDeath(
     const killer = ownAbility ? seat : opts.demonKill && demons.length === 1 ? demons[0] : null;
     const cause = ownAbility ? 'ability' : opts.demonKill ? 'demon_kill' : 'other';
     await killSeat(tx, gameId, game.current_phase, seat, cause, killer?.playerId ?? null, killer?.characterId ?? null, state);
-    if (opts.scarletWomanTakesOver) await scarletWomanTakeover(tx, gameId, game.current_phase, seats, seat, aliveBefore);
+    if (game.current_phase.startsWith('D')) {
+      await scarletWomanTakeover(tx, gameId, game.current_phase, seats, seat, opts.scarletWomanTakesOver ?? false, game.script_id);
+    }
     if (game.current_phase.startsWith('N')) await syncRevivedPrompts(tx, gameId, game.current_phase);
     await logEvent(tx, { gameId, phase: game.current_phase, actor: 'st', type: 'death', payload: { seatId, ...(opts.demonKill ? { demonKill: true } : {}), ...(ownAbility ? { byAbility: true } : {}) } });
     return { ring: everyone(game, seats) };

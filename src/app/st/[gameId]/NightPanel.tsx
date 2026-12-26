@@ -322,11 +322,21 @@ function KillBox({ row, nameOf, view, act, post }: {
 
   if (kill.confirmed && !editing) {
     const c = kill.confirmed;
+    if (kill.saveAtDawn) {
+      const victim = kill.saveAtDawn.diedSeatId;
+      return (
+        <p className="mt-2 text-gold">
+          {victim ? `Dawn will record ${nameOf(victim)} as the victim, ` : 'The attack was stopped. Dawn will '}
+          keep {nameOf(c.diedSeatId)} alive and cancel their Ravenkeeper reading.
+        </p>
+      );
+    }
     const woken = view.night?.rows.find(r => r.kind === 'character' && (r.trigger?.state === 'sent' || r.trigger?.state === 'submitted'));
     const wokenName = woken?.kind === 'character' ? charName(woken.actingAs) : undefined;
     return (
       <div className="mt-3 rounded-lg border border-gold/30 bg-ink/50 p-3">
-        <p className="font-display text-xs uppercase tracking-[0.2em] text-gold">Kill confirmed</p>
+        <p className="font-display text-xs uppercase tracking-[0.2em] text-gold">{kill.outOfDate ? 'Check the kill again' : 'Kill confirmed'}</p>
+        {kill.outOfDate && <p className="mt-1 text-ember">A night choice changed. Review the result before dawn.</p>}
         <p className="mt-1">
           {c.redirectSeatId && <>Redirected to {nameOf(c.redirectSeatId)} · </>}
           {c.diedSeatId ? <><span className="text-blood-bright">{nameOf(c.diedSeatId)}</span> dies</> : outcomeLabels[c.outcome]}
@@ -342,15 +352,17 @@ function KillBox({ row, nameOf, view, act, post }: {
     );
   }
   return (
-    <KillForm key={JSON.stringify(kill.suggestion)} suggestion={kill.suggestion} confirmed={kill.confirmed} demonSeatId={row.seatId}
+    <KillForm key={JSON.stringify([kill.suggestion, kill.starpassSeatIds])} suggestion={kill.suggestion}
+      confirmed={kill.outOfDate ? null : kill.confirmed} starpassSeatIds={kill.starpassSeatIds ?? []} demonSeatId={row.seatId}
       target={target} demonName={names.demon} outcomeLabels={outcomeLabels} view={view}
       description={describe(kill.suggestion, row.seatId, target, nameOf, names)}
       onConfirm={body => act(async () => { await post('kill', body); setEditing(false); })} />
   );
 }
 
-function KillForm({ suggestion, confirmed, demonSeatId, target, demonName, outcomeLabels, description, view, onConfirm }: {
+function KillForm({ suggestion, confirmed, starpassSeatIds, demonSeatId, target, demonName, outcomeLabels, description, view, onConfirm }: {
   confirmed: NonNullable<NightRowCharacter['kill']>['confirmed'];
+  starpassSeatIds: string[];
   suggestion: KillSuggestion; demonSeatId: string; target: string; demonName: string;
   outcomeLabels: Record<KillOutcome, string>; description: string; view: StView;
   onConfirm: (body: { outcome: KillOutcome; diedSeatId: string | null; newImpSeatId: string | null }) => void;
@@ -362,9 +374,7 @@ function KillForm({ suggestion, confirmed, demonSeatId, target, demonName, outco
   // A confirmed kill has already changed the seats (a death, a new Imp): keep those choices listed.
   const listed = (s: StView['seats'][number]) => s.isAlive || s.id === confirmed?.diedSeatId || s.id === confirmed?.newImpSeatId;
   const starpass = outcome === 'kill_succeeded' && target === demonSeatId;
-  const team = (id: string | null) => view.characters.find(c => c.id === id)?.team;
-  const minions = view.seats.filter(s => s.id !== demonSeatId && listed(s)
-    && (team(s.currentCharacterId) === 'minion' || s.id === suggestion.newImpSeatId || s.id === confirmed?.newImpSeatId));
+  const minions = view.seats.filter(s => starpassSeatIds.includes(s.id));
   const diedSeatId = outcome === 'kill_succeeded' ? target : outcome === 'mayor_redirect' ? redirect || null : null;
   const ready = (outcome !== 'mayor_redirect' || redirect) && (!starpass || newImp || minions.length === 0);
 
@@ -375,7 +385,8 @@ function KillForm({ suggestion, confirmed, demonSeatId, target, demonName, outco
       <div className="mt-2 grid gap-2 sm:grid-cols-2">
         <Select aria-label="Kill outcome" value={outcome} onChange={e => setOutcome(e.target.value as KillOutcome)}>
           {(Object.keys(outcomeLabels) as KillOutcome[]).map(o => <option key={o} value={o}
-            disabled={o === 'mayor_redirect' && !suggestion.mayorTargeted}>{outcomeLabels[o]}</option>)}
+            disabled={(o === 'mayor_redirect' && !suggestion.mayorTargeted)
+              || (o === 'kill_succeeded' && suggestion.outcome !== 'kill_succeeded')}>{outcomeLabels[o]}</option>)}
         </Select>
         {outcome === 'mayor_redirect' && (
           <Select aria-label="Who dies instead" value={redirect} onChange={e => setRedirect(e.target.value)}>

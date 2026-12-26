@@ -12,6 +12,7 @@ import { resolution } from '@/lib/characters/abilities/resolution';
 import { sourceNeeds, type NightInput, type NightStep } from '@/lib/characters/abilities/state';
 import type { ActiveEffect, DayEvents, DeathCause, EffectKind, NightState, Resolution, WakeContext } from '@/lib/characters/abilities/types';
 import type { InfoDraft } from '@/lib/rules/info';
+import { starpassCandidates, suggestKill } from '@/lib/rules/kill';
 import { buildNightChecklist, gainedOrder, nightOrderFor, type ChecklistStep, type GainedTurn, type WakeFacts } from '@/lib/rules/nightChecklist';
 import { nightFacts, type FactAction, type FactSeat, type NightFacts } from '@/lib/rules/nightFacts';
 import { appearsDeadSql, loadCarriedEffects, stepOrder } from '@/server/effects';
@@ -129,8 +130,10 @@ export type LoadedAction = FactAction & {
   abilityWorked: boolean | null;
   /** The character whose ability stopped it, as confirmed. */
   blockedBy: string | null;
-  /** What was suggested when the step was confirmed; null for a kill, and for rows from before steps had one. */
+  /** What was suggested when the step was confirmed, if the row recorded it. */
   prefillKey: string | null;
+  /** The Mayor's alternate target, even if that player survived the redirect. */
+  redirectSeatId?: string;
 };
 
 /**
@@ -300,6 +303,38 @@ export interface LoadedNight extends NightInput {
   facts: NightFacts;
 }
 
+/** A death already recorded by hand resolves the attack on that seat. */
+export function needsImpRuling(night: LoadedNight): boolean {
+  if (night.scriptId !== 'trouble-brewing') return false;
+  const imp = night.actions.find(a => a.actingAs === 'imp' && !a.outcome);
+  return !!imp && !night.steps.some(s => s.confirmed?.deaths.some(d => d.seatId === imp.targetSeatIds[0]));
+}
+
+/** The kill box and Dawn use the same dusk seats and current choices, even after a confirmed starpass. */
+export function impKillPlan(night: LoadedNight, snapshot: SnapshotSeat[], action: LoadedAction, redirectSeatId: string | null | undefined = action.redirectSeatId) {
+  const target = action.targetSeatIds[0];
+  const suggestion = suggestKill(action.seatId, target, snapshot, night.facts);
+  const starpassSeatIds = target === action.seatId && suggestion.outcome === 'kill_succeeded'
+    ? starpassCandidates(snapshot, action.seatId, night.facts.worked) : [];
+  const redirected = suggestion.mayorTargeted && redirectSeatId
+    ? suggestKill(action.seatId, redirectSeatId, snapshot, night.facts) : null;
+  const key = JSON.stringify({ suggestion, starpassSeatIds, ...(redirected && { redirected }) });
+  const outOfDate = action.prefillKey !== null && action.prefillKey !== key;
+  // The Ravenkeeper can survive because the attack was blocked or because a poisoned Mayor can no longer redirect it.
+  const result = redirected ?? suggestion;
+  const victim = outOfDate && night.scriptId === 'trouble-brewing'
+    ? night.steps.find(s => s.action?.id === action.id)?.confirmed?.deaths[0]?.seatId : undefined;
+  const raven = snapshot.find(s => s.seatId === victim && s.actingAs === 'ravenkeeper' && s.seatId !== result.diedSeatId);
+  const ravenkeeperCorrection = raven && {
+    raven,
+    kill: {
+      outcome: result.outcome, diedSeatId: result.diedSeatId, newImpSeatId: null,
+      ...(redirected && { redirectSeatId: raven.seatId }),
+    },
+  };
+  return { suggestion, starpassSeatIds, redirected, key, outOfDate, ravenkeeperCorrection };
+}
+
 /** Reads a night in progress. `snapshot` must not be empty (the prompts have gone out). */
 export async function loadNight(tx: Db, gameId: string, phase: string, snapshot: SnapshotSeat[]): Promise<LoadedNight> {
   const night = nightNumber(phase);
@@ -307,6 +342,15 @@ export async function loadNight(tx: Db, gameId: string, phase: string, snapshot:
   const { rows: [game] } = await tx.query<{ script_id: string; player_count: number; custom_role_ids: string[] | null }>(
     'select script_id, player_count, custom_role_ids from games where id = $1', [gameId]);
   const saved = await savedResults(tx, gameId, phase, actions, snapshot, game.script_id);
+  const imp = actions.find(a => a.actingAs === 'imp' && a.outcome && a.kind !== 'repeat');
+  if (imp?.outcome === 'mayor_redirect') {
+    imp.redirectSeatId = saved.ofAction.get(imp.id)?.deaths[0]?.seatId;
+  } else if (imp && !saved.ofAction.get(imp.id)?.deaths.length && imp.outcome !== 'poisoned_no_effect') {
+    const { rows: [last] } = await tx.query<{ target: string | null }>(
+      `select payload->>'redirectSeatId' as target from events
+       where game_id = $1 and phase = $2 and type = 'kill_confirmed' order by id desc limit 1`, [gameId, phase]);
+    if (last?.target) imp.redirectSeatId = last.target;
+  }
   const carried = await loadCarriedEffects(tx, gameId, phase);
   const wakeFacts = { ...(await loadWakeFacts(tx, gameId, night)), carried };
   const seatsById = new Map(snapshot.map(s => [s.seatId, s]));
@@ -516,6 +560,7 @@ export function draftOf(r: ShownRow): InfoDraft {
   }
   // A fake Demon info (the Lunatic's) has both lists; the real one has neither.
   if (r.info_type === 'demon_info' && r.seat_ids && r.character_ids) return { type: 'demon_info', minionSeatIds: r.seat_ids, bluffIds: r.character_ids };
+  if (r.info_type === 'grimoire' && r.seat_ids && r.character_ids) return { type: 'grimoire', playerSeatIds: r.seat_ids, characterIds: r.character_ids };
   return { type: r.info_type as 'minion_info' | 'demon_info' | 'grimoire' };
 }
 

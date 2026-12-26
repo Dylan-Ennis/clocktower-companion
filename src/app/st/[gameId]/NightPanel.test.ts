@@ -31,6 +31,21 @@ const renderNight = (night: NightView, extra: Partial<StView> = {}) => {
 const html = (r: NightRowCharacter) => renderNight(nightOf(r));
 const die = (...seatIds: string[]) => seatIds.map(seatId => ({ seatId, cause: 'demon_kill' as const }));
 
+it('shows the Mayor as the victim at dawn when an old Ravenkeeper redirect has been invalidated', () => {
+  const kill = { outcome: 'kill_succeeded' as const, diedSeatId: 's1', newImpSeatId: null };
+  const out = html(row({
+    actingAs: 'imp', characterId: 'imp', submission: { targetSeatIds: ['s1'], at: '' },
+    kill: {
+      suggestion: { ...kill, mayorTargeted: false },
+      confirmed: { outcome: 'mayor_redirect', diedSeatId: 's2', newImpSeatId: null },
+      locked: true, outOfDate: true, saveAtDawn: kill,
+    },
+  }));
+  expect(out).toContain('Dawn will record Ann as the victim');
+  expect(out).toContain('keep Bo alive');
+  expect(out).toContain('cancel their Ravenkeeper reading');
+});
+
 it('offers a private reading after a Demon attack instead of saying that the Sage learns nothing', () => {
   const sage = row({ actingAs: 'sage', characterId: 'sage', realPrompt: false, submission: null, diedTonight: true, demonDeathReading: true });
   const output = renderNight(nightOf(sage), { storytellerRulings: { notes: {}, executedSeatIds: [], latestReplies: {} } });

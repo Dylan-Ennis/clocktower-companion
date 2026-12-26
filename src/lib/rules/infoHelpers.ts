@@ -7,6 +7,7 @@
  * modules import this file). The registry hands it the registration lookup instead.
  */
 import { getCharacter, type Team } from '@/lib/characters';
+import { isImpaired } from '@/lib/characters/abilities/health';
 import type { CharacterModule } from '@/lib/characters/abilities/types';
 import type { InfoContext, InfoDraft, InfoSeat } from '@/lib/rules/info';
 
@@ -32,6 +33,12 @@ export function registers(s: InfoSeat | undefined): boolean {
 export function mayRegisterAs(characterId: string, team: Team): boolean {
   if (!registrationOf) throw new Error('The ability registry has not been loaded');
   return !!registrationOf(characterId)?.teams.includes(team);
+}
+
+/** Registration can change how someone reads, even in death, but never while impaired. */
+export function canRegister(ctx: InfoContext, seat: InfoSeat | undefined, team?: Team): boolean {
+  return !!seat && (team ? mayRegisterAs(seat.characterId, team) : registers(seat))
+    && !ctx.poisonedSeatIds.includes(seat.seatId) && !isImpaired(seat.seatId, ctx.effects);
 }
 
 // ---------------------------------------------------------------- seats and characters
@@ -158,16 +165,19 @@ export function checkDraft(draft: InfoDraft, ctx: InfoContext, parts: CheckParts
   switch (draft.type) {
     case 'two_players_one_character': {
       const two = draft.playerSeatIds.map(id => seatById(ctx, id));
-      return infoResult(two.some(s => s?.characterId === draft.characterId), two);
+      const team = charOf(draft.characterId)?.team;
+      const truth = two.some(s => s?.characterId === draft.characterId);
+      return infoResult(truth, two.filter(s => canRegister(ctx, s, truth ? undefined : team)));
     }
     case 'number': {
       if (!parts.number) return NOT_CHECKED;
       const { truth, involved } = parts.number(draft.number);
-      return infoResult(truth, involved);
+      return infoResult(truth, involved.filter(s => canRegister(ctx, s)));
     }
     case 'character': {
       const s = seatById(ctx, parts.characterSeatId ? parts.characterSeatId(draft) : (draft.playerSeatId ?? ctx.picks[0]));
-      return infoResult(!!s && s.characterId === draft.characterId, [s]);
+      const truth = !!s && s.characterId === draft.characterId;
+      return infoResult(truth, canRegister(ctx, s, truth ? undefined : charOf(draft.characterId)?.team) ? [s] : []);
     }
     case 'characters':
       return parts.characters ? parts.characters(draft.characterIds) : NOT_CHECKED;
@@ -188,18 +198,20 @@ export interface RenderParts {
 }
 
 /** The grimoire as the Spy reads it: one line per seat, with its marks. */
-export function grimoireLines(ctx: InfoContext): string {
+export function grimoireLines(ctx: InfoContext, draft?: Extract<InfoDraft, { type: 'grimoire' }>): string {
+  const altered = new Map(draft?.playerSeatIds?.map((id, i) => [id, draft.characterIds?.[i]]));
   return ctx.seats
     .map(s => {
-      const shown = s.drunkShownCharacterId ? ` (thinks ${charName(s.drunkShownCharacterId)})` : '';
+      const role = altered.get(s.seatId) ?? s.characterId;
+      const shown = role === s.characterId && s.drunkShownCharacterId ? ` (thinks ${charName(s.drunkShownCharacterId)})` : '';
       const marks = [
         !s.aliveNow && 'dead',
-        ctx.poisonedSeatIds.includes(s.seatId) && 'poisoned',
+        ctx.poisonedSeatIds.includes(s.seatId) && !(altered.size && s.seatId === ctx.receiverSeatId) && 'poisoned',
         ctx.redHerringSeatId === s.seatId && 'red herring',
         ctx.protectedSeatId === s.seatId && 'protected',
         ctx.masterSeatId === s.seatId && 'master',
       ].filter(Boolean).map(m => ` · ${m}`).join('');
-      return `${s.seatNumber}. ${s.name}: ${charName(s.characterId)}${shown}${marks}`;
+      return `${s.seatNumber}. ${s.name}: ${charName(role)}${shown}${marks}`;
     })
     .join('\n');
 }
@@ -212,9 +224,10 @@ export function renderDraft(draft: InfoDraft, ctx: InfoContext, parts: RenderPar
     case 'number':
       return parts.number ? parts.number(draft.number) : String(draft.number);
     case 'character':
-      return parts.character ? parts.character(draft) : `${nameOf(ctx, draft.playerSeatId ?? ctx.picks[0])} is the ${charName(draft.characterId)}.`;
+      return parts.character ? parts.character(draft)
+        : `${nameOf(ctx, draft.playerSeatId ?? ctx.picks[0])} is the ${charName(draft.characterId)}.`;
     case 'grimoire':
-      return grimoireLines(ctx);
+      return grimoireLines(ctx, draft);
     case 'characters':
       return parts.characters ? parts.characters(draft.characterIds) : `Characters: ${listNames(draft.characterIds.map(charName))}.`;
     case 'players': {

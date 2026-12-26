@@ -40,7 +40,7 @@ export type RevealCard =
       /** Games of 7 or more: who the rest of the evil team is (and the Demon's bluffs). */
       teamInfo?: string;
     }
-  | { kind: 'info' | 'nothing'; text: string };
+  | { kind: 'info' | 'nothing'; text: string; grimoire?: true };
 
 export async function phoneView(db: Db, seat: SeatRow): Promise<PhoneView> {
   const { rows: [game] } = await db.query<{ status: string; script_id: string; current_phase: string | null; winning_team: 'good' | 'evil' | null }>(
@@ -153,7 +153,10 @@ export async function revealNext(db: Db, seat: SeatRow): Promise<RevealCard | nu
   }
   const said = rows.filter(r => r.info_type !== 'nothing' && r.info_text).sort((a, b) => a.sent_at.localeCompare(b.sent_at));
   if (!said.length) return { kind: 'nothing', text: rows[0].info_text ?? 'Nothing new for you tonight.' };
-  return { kind: 'info', text: said.map(r => r.info_text).join('\n\n') };
+  return {
+    kind: 'info', text: said.map(r => r.info_text).join('\n\n'),
+    ...(said.some(r => r.info_type === 'grimoire') && { grimoire: true }),
+  };
 }
 
 /**

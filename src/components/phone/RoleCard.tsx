@@ -16,9 +16,10 @@ export interface RevealCard {
 export const CARD_SECONDS = 10;
 
 /** Counts a view-once card down (10 seconds by default), then calls onDone. Returns the seconds left. */
-export function useCardTimer(onDone: () => void, seconds: number = CARD_SECONDS): number {
-  const [left, setLeft] = useState(seconds);
+export function useCardTimer(onDone: () => void, seconds: number | null = CARD_SECONDS): number {
+  const [left, setLeft] = useState(seconds ?? 0);
   useEffect(() => {
+    if (seconds === null) return;
     const started = Date.now();
     const id = window.setInterval(() => {
       const remaining = seconds - Math.floor((Date.now() - started) / 1000);

@@ -368,7 +368,8 @@ function NominationRow({ n, onBlock, view, day, nameOf, act, post }: {
                   onClick={() => recordTrigger(true)}>
                   {nominee} triggers
                 </Button>
-                <Button block={false} variant={n.virgin.triggers ? 'ghost' : 'primary'}
+                <Button block={false} disabled={view.game.scriptId === 'trouble-brewing' && n.virgin.triggers}
+                  variant={n.virgin.triggers ? 'ghost' : 'primary'}
                   onClick={() => recordTrigger(false)}>
                   No effect
                 </Button>
@@ -388,6 +389,7 @@ function ExecuteBox({ n, view, nameOf, swSeatId, needsChoice, scapegoat, onExecu
 }) {
   const confirm = useConfirm();
   const [sw, setSw] = useState(swSeatId !== null);
+  const automatic = view.game.scriptId === 'trouble-brewing';
   const [outcome, setOutcome] = useState('');
   const [replace, setReplace] = useState(false);
   const survives = needsChoice && outcome !== '' ? outcome === 'survives' : undefined;
@@ -410,13 +412,13 @@ function ExecuteBox({ n, view, nameOf, swSeatId, needsChoice, scapegoat, onExecu
       )}
       {swSeatId && survives !== true && !replace && (
         <label className="mt-2 flex min-h-12 items-center gap-2 text-sm">
-          <input type="checkbox" className="h-5 w-5 accent-gold" checked={sw} onChange={e => setSw(e.target.checked)} />
+          <input type="checkbox" className="h-5 w-5 accent-gold" disabled={automatic} checked={automatic || sw} onChange={e => setSw(e.target.checked)} />
           {takeoverLabel(view, swSeatId, n.nomineeSeatId)}
         </label>
       )}
       <Button className="mt-2" block={false} disabled={needsChoice && survives === undefined && !replace}
         onClick={async () => {
-          if (await confirm(`Execute ${nameOf(subject)}?`)) onExecute(!replace && swSeatId !== null && sw && survives !== true,
+          if (await confirm(`Execute ${nameOf(subject)}?`)) onExecute(!replace && swSeatId !== null && (automatic || sw) && survives !== true,
             replace ? undefined : survives, replace ? scapegoat : undefined);
         }}>
         Execute {nameOf(subject)}
@@ -442,7 +444,9 @@ function SlayerBox({ view, day, daySeats, swFor, nameOf, onShoot }: {
   const t = daySeats.find(x => x.seatId === target);
   const preview = s && t ? slayerShot(s, t, day.slayerUsedSeatIds.includes(s.seatId)) : null;
   const canHit = !!preview && (preview.hit || preview.registrationPossible);
-  const hit = canHit && (override ?? preview?.hit ?? false);
+  const automatic = view.game.scriptId === 'trouble-brewing';
+  const mustHit = automatic && !!preview?.hit;
+  const hit = mustHit || (canHit && (override ?? preview?.hit ?? false));
   const swSeatId = hit && target ? swFor(target) : null;
   if (!shooter) return null;
   const shooterSeat = view.seats.find(x => x.id === shooter);
@@ -468,16 +472,16 @@ function SlayerBox({ view, day, daySeats, swFor, nameOf, onShoot }: {
           </p>
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <Button block={false} disabled={!canHit} variant={hit ? 'primary' : 'ghost'} onClick={() => setOverride(true)}>Hit</Button>
-            <Button block={false} variant={hit ? 'ghost' : 'primary'} onClick={() => setOverride(false)}>Miss</Button>
+            <Button block={false} disabled={mustHit} variant={hit ? 'ghost' : 'primary'} onClick={() => setOverride(false)}>Miss</Button>
             {swSeatId && (
               <label className="flex min-h-12 items-center gap-2 text-sm">
-                <input type="checkbox" className="h-5 w-5 accent-gold" checked={sw} onChange={e => setSw(e.target.checked)} />
+                <input type="checkbox" className="h-5 w-5 accent-gold" disabled={automatic} checked={automatic || sw} onChange={e => setSw(e.target.checked)} />
                 {takeoverLabel(view, swSeatId, target)}
               </label>
             )}
             <Button block={false} variant="ghost"
               onClick={() => {
-                onShoot({ shooterSeatId: shooter, targetSeatId: target, hit, scarletWomanTakesOver: swSeatId !== null && sw });
+                onShoot({ shooterSeatId: shooter, targetSeatId: target, hit, scarletWomanTakesOver: swSeatId !== null && (automatic || sw) });
                 setTarget(''); setOverride(null);
               }}>
               Record shot
@@ -496,16 +500,17 @@ function OtherDeath({ seats, view, swFor, onDeath }: {
   const [who, setWho] = useState('');
   const [sw, setSw] = useState(true);
   const swSeatId = who ? swFor(who) : null;
+  const automatic = view.game.scriptId === 'trouble-brewing';
   return (
     <div className="mt-2 grid gap-2 sm:grid-cols-[1fr_auto]">
       <Select aria-label="Mark a death" value={who} onChange={e => setWho(e.target.value)}>
         <option value="">Mark a death (other cause)…</option>
         {seats.map(s => <option key={s.id} value={s.id}>{s.displayName}</option>)}
       </Select>
-      <Button block={false} variant="ghost" disabled={!who} onClick={() => { onDeath(who, swSeatId !== null && sw); setWho(''); }}>Mark dead</Button>
+      <Button block={false} variant="ghost" disabled={!who} onClick={() => { onDeath(who, swSeatId !== null && (automatic || sw)); setWho(''); }}>Mark dead</Button>
       {swSeatId && (
         <label className="flex min-h-12 items-center gap-2 text-sm sm:col-span-2">
-          <input type="checkbox" className="h-5 w-5 accent-gold" checked={sw} onChange={e => setSw(e.target.checked)} />
+          <input type="checkbox" className="h-5 w-5 accent-gold" disabled={automatic} checked={automatic || sw} onChange={e => setSw(e.target.checked)} />
           {takeoverLabel(view, swSeatId, who)}
         </label>
       )}

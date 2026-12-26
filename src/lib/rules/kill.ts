@@ -4,7 +4,7 @@
  * the shapes the server and its tests already use.
  */
 import { getCharacter } from '@/lib/characters';
-import { starpassTo } from '@/lib/characters/abilities/deaths';
+import { starpassTargets } from '@/lib/characters/abilities/deaths';
 import { moduleFor, moduleOrNull } from '@/lib/characters/abilities/registry';
 import type { ActiveEffect, NightState, Resolution, SeatState } from '@/lib/characters/abilities/types';
 import type { FactSeat, NightFacts } from '@/lib/rules/nightFacts';
@@ -62,7 +62,11 @@ function stateFrom(seats: FactSeat[], unhealthy: (seatId: string) => boolean, ef
  * living Minion by seat number.
  */
 export function starpassCandidate(seats: FactSeat[], impSeatId: string, worked: Record<string, boolean> = {}): string | null {
-  return starpassTo(stateFrom(seats, id => worked[id] === false), impSeatId);
+  return starpassCandidates(seats, impSeatId, worked)[0] ?? null;
+}
+
+export function starpassCandidates(seats: FactSeat[], impSeatId: string, worked: Record<string, boolean>): string[] {
+  return starpassTargets(stateFrom(seats, id => worked[id] === false), impSeatId);
 }
 
 /** Whether this character is a Demon whose module resolves a kill. */

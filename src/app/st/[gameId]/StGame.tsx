@@ -542,6 +542,7 @@ function Grimoire({ view, act }: { view: StView; act: (fn: () => Promise<unknown
   // "Mark dead" by day asks how they died, inside the seat's own card.
   const [marking, setMarking] = useState<string | null>(null);
   const [swTakes, setSwTakes] = useState(true);
+  const automatic = view.game.scriptId === 'trouble-brewing';
   const post = (path: string, body: unknown) => api(`/api/games/${view.game.id}/st/${path}`, { method: 'POST', body });
   return (
     <Card>
@@ -635,14 +636,14 @@ function Grimoire({ view, act }: { view: StView; act: (fn: () => Promise<unknown
                 const swSeatId = swFor(view, s.id);
                 const mark = (demonKill: boolean) => {
                   setMarking(null);
-                  act(() => post('death', { seatId: s.id, scarletWomanTakesOver: swSeatId !== null && swTakes, demonKill }));
+                  act(() => post('death', { seatId: s.id, scarletWomanTakesOver: swSeatId !== null && (automatic || swTakes), demonKill }));
                 };
                 return (
                   <div className="mt-2 rounded-lg border border-blood-bright/40 bg-blood/10 p-3">
                     <p>How did they die?</p>
                     {swSeatId && (
                       <label className="mt-1 flex min-h-12 items-center gap-2 text-sm">
-                        <input type="checkbox" className="h-5 w-5 accent-gold" checked={swTakes} onChange={e => setSwTakes(e.target.checked)} />
+                        <input type="checkbox" className="h-5 w-5 accent-gold" disabled={automatic} checked={automatic || swTakes} onChange={e => setSwTakes(e.target.checked)} />
                         {takeoverLabel(view, swSeatId, s.id)}
                       </label>
                     )}

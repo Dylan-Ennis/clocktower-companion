@@ -136,12 +136,20 @@ describe('executions (Review Focus 2)', () => {
     expect(await executedToday(db, g.gameId, 2)).toBe(true);
   });
 
+  it('does not let a healthy Slayer record a miss against a living Imp', async () => {
+    const shot = { shooterSeatId: id('slayer'), targetSeatId: id('imp'), hit: false, scarletWomanTakesOver: false };
+    await expect(recordSlayerShot(db, g.gameId, shot)).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    expect((await view()).slayerUsedSeatIds).toEqual([]);
+    await recordSlayerShot(db, g.gameId, { ...shot, hit: true });
+    expect(await seatState('imp')).toMatchObject({ is_alive: false });
+  });
   it('a Slayer shot on the Imp kills it', async () => {
     await recordSlayerShot(db, g.gameId, { shooterSeatId: id('slayer'), targetSeatId: id('imp'), hit: true, scarletWomanTakesOver: false });
     expect(await seatState('imp')).toMatchObject({ is_alive: false, death_cause: 'slayer_shot' });
     const { rows } = await db.query<{ result: string }>(`select result::text as result from day_abilities where game_id = $1`, [g.gameId]);
     expect(rows).toEqual([{ result: 'slayer_hit' }]);
     expect((await view()).slayerUsedSeatIds).toEqual([id('slayer')]);
+    expect(await seatState('scarletwoman')).toMatchObject({ is_alive: true, current_character_id: 'imp' });
   });
   it('spends a poisoned Slayer’s shot without killing the Demon even if a hit was selected', async () => {
     await openNight(db, g.gameId);
@@ -235,6 +243,7 @@ describe('a Demon kill marked late (Plan 10)', () => {
   });
 
   it('is credited to nobody when no Demon is alive (Review Focus 4)', async () => {
+    await markDeath(db, g.gameId, id('scarletwoman'));
     await markDeath(db, g.gameId, id('imp'));
     await markDeath(db, g.gameId, id('chef'), { demonKill: true });
     expect(await death('chef')).toMatchObject({ phase: 'D1', cause: 'demon_kill', caused_by_player_id: null });
@@ -301,8 +310,16 @@ describe('review fixes', () => {
     expect((await view()).deathsToday).toEqual([]);
   });
 
-  it('lets the Storyteller change a Virgin result that has no death behind it (review 3)', async () => {
+  it('requires the first healthy Virgin to execute a Townsfolk nominator', async () => {
     const n = await nominate('washerwoman', 'virgin');
+    await expect(recordVirgin(db, g.gameId, n, false)).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    await expect(setVotes(db, g.gameId, n, { count: 6 })).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    await recordVirgin(db, g.gameId, n, true);
+    expect((await view()).executionDone).toBe(true);
+  });
+  it('lets the Storyteller change a Virgin ruling when a Spy can register as a Townsfolk', async () => {
+    g = await toDay1(db, DAY_GAME.map(c => c === 'scarletwoman' ? 'spy' : c));
+    const n = await nominate('spy', 'virgin');
     await recordVirgin(db, g.gameId, n, false);
     expect((await nom(n)).virgin?.recorded).toBe('no_effect');
     await recordVirgin(db, g.gameId, n, true);
@@ -315,7 +332,7 @@ describe('review fixes', () => {
   });
 
   it('a nomination with only a "no effect" Virgin result can be deleted', async () => {
-    const n = await nominate('washerwoman', 'virgin');
+    const n = await nominate('saint', 'virgin');
     await recordVirgin(db, g.gameId, n, false);
     await deleteNomination(db, g.gameId, n);
     expect((await view()).nominations).toEqual([]);
@@ -335,12 +352,12 @@ describe('review fixes', () => {
   });
 
   it('shows a Virgin result only for that day’s nomination', async () => {
-    const n = await nominate('washerwoman', 'virgin');
+    const n = await nominate('saint', 'virgin');
     await recordVirgin(db, g.gameId, n, false);
     await openNight(db, g.gameId);
     const { dawn } = await import('@/server/night');
     await dawn(db, g.gameId);
-    const again = await nominate('washerwoman', 'virgin');
+    const again = await nominate('saint', 'virgin');
     expect((await nom(again)).virgin?.recorded).toBeNull();
   });
 });

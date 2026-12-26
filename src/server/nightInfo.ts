@@ -1,6 +1,6 @@
 import type { Db } from '@/server/db';
 import { getCharacter } from '@/lib/characters';
-import { effectCounts } from '@/lib/characters/abilities/health';
+import { effectCounts, isHealthy } from '@/lib/characters/abilities/health';
 import { countsLaterWake } from '@/lib/characters/abilities/jinxes';
 import { buildNightState } from '@/lib/characters/abilities/state';
 import type { EffectKind } from '@/lib/characters/abilities/types';
@@ -8,7 +8,7 @@ import {
   checkInfo, infoHasEffects, infoKindFor, infoSentEffects, renderInfo, resolveRaven, startInfoKindFor, suggestInfo, validDraft,
   type InfoContext, type InfoDraft, type InfoKind, type RavenPreset,
 } from '@/lib/rules/info';
-import { registers, TEAM_INFO_MIN_PLAYERS, wokenSeats } from '@/lib/rules/infoHelpers';
+import { TEAM_INFO_MIN_PLAYERS, wokenSeats } from '@/lib/rules/infoHelpers';
 import { moduleOrNull } from '@/lib/characters/abilities/registry';
 import { writeEffect } from '@/server/effects';
 import { AppError } from '@/server/errors';
@@ -204,8 +204,7 @@ const OWN_TYPES = `'two_players_one_character', 'number', 'character', 'characte
 
 /**
  * What an answer shows, as the columns of its info row. The first two players and the first
- * character go in the single columns; the whole lists of a `characters`, a `players` and a fake
- * `demon_info` also go in `shownPlayerIds` and `shownCharacterIds` (null for everything else).
+ * character go in the single columns. Full lists and a poisoned Spy's substitutions use the arrays.
  */
 function shownIn(draft: InfoDraft, snapshot: Pick<SnapshotSeat, 'seatId' | 'playerId'>[]) {
   const playerOf = (id: string | undefined) => (id ? (snapshot.find(s => s.seatId === id)?.playerId ?? null) : null);
@@ -226,6 +225,9 @@ function listsIn(draft: InfoDraft, snapshot: Pick<SnapshotSeat, 'seatId' | 'play
   const playersOf = (seatIds: string[]) => seatIds.flatMap(id => snapshot.find(s => s.seatId === id)?.playerId ?? []);
   if (draft.type === 'characters') return { shownPlayerIds: null, shownCharacterIds: draft.characterIds };
   if (draft.type === 'players') return { shownPlayerIds: playersOf(draft.playerSeatIds), shownCharacterIds: null };
+  if (draft.type === 'grimoire' && draft.playerSeatIds && draft.characterIds) {
+    return { shownPlayerIds: playersOf(draft.playerSeatIds), shownCharacterIds: draft.characterIds };
+  }
   if (draft.type === 'demon_info' && draft.minionSeatIds && draft.bluffIds) return { shownPlayerIds: playersOf(draft.minionSeatIds), shownCharacterIds: draft.bluffIds };
   return { shownPlayerIds: null, shownCharacterIds: null };
 }
@@ -573,7 +575,8 @@ export async function sendTeamInfo(db: Db, gameId: string, step: 'minion_info' |
 
 /**
  * At dawn, before release: checks each unreleased answer again against the final grimoire (the
- * kill may have changed after it was sent). The text is the ST's and stays; only the truth moves.
+ * kill may have changed after it was sent). The ST's answers stay as written. The Spy's grimoire
+ * is a view of the table, so it must include changes made after the ST saved it.
  * An answer the ST counted as true for a Spy or Recluse is left alone.
  */
 export async function recheckInfoAtDawn(tx: Db, gameId: string, phase: string): Promise<void> {
@@ -589,7 +592,7 @@ export async function recheckInfoAtDawn(tx: Db, gameId: string, phase: string): 
      left join seats s2 on s2.game_id = i.game_id and s2.player_id = i.shown_player_2_id
      where i.game_id = $1 and i.phase = $2 and i.released_at is null and i.registered_as_note is null
        and ${OWN_NIGHT_INFO_SQL}
-       and i.info_type in ('two_players_one_character', 'number', 'character', 'characters')`,
+       and i.info_type in ('two_players_one_character', 'number', 'character', 'characters', 'grimoire')`,
     [gameId, phase]);
   const contextFor = rows.length ? await loadInfoGrimoire(tx, gameId, phase) : null;
   for (const r of rows) {
@@ -597,6 +600,16 @@ export async function recheckInfoAtDawn(tx: Db, gameId: string, phase: string): 
     if (!kind) continue;
     const draft = draftOf(r);
     const ctx = contextFor!(r.seat_id, r.ability_repeat);
+    if (draft.type === 'grimoire') {
+      // The Poisoner can die before the Spy wakes. In that case the real grimoire takes precedence.
+      if (!validDraft(kind, draft, ctx)) {
+        await tx.query(`update info_given set info_text = $2, info_is_true = 'n_a', shown_player_ids = null, shown_character_ids = null
+                        where id = $1`, [r.id, renderInfo(kind, { type: 'grimoire' }, ctx)]);
+      } else {
+        await tx.query('update info_given set info_text = $2 where id = $1', [r.id, renderInfo(kind, draft, ctx)]);
+      }
+      continue;
+    }
     // What the answer brings with it follows the final grimoire too (a Grandmother made drunk after she was told).
     if (infoHasEffects(kind)) {
       const snapshot = await loadSnapshot(tx, gameId, phase);
@@ -604,6 +617,19 @@ export async function recheckInfoAtDawn(tx: Db, gameId: string, phase: string): 
       if (seat) await syncInfoEffects(tx, { gameId, phase, snapshot, seat, kind, draft, ctx, revivalActionId: r.step_action_id });
     }
     const check = checkInfo(kind, draft, ctx);
+    // A previously accurate reading can go stale if the ST confirmed the kill after saving it.
+    // Preserve deliberate misinformation and registration calls, including a poisoned player's answer.
+    const receiver = ctx.seats.find(s => s.seatId === r.seat_id);
+    if (r.truth === 'true' && check.truth === 'false' && !check.involvesRegistration && receiver
+      && (kind === 'empath' || kind === 'fortuneteller') && isHealthy(receiver, ctx.effects)) {
+      const fresh = suggestInfo(kind, ctx);
+      if (fresh?.type === 'number') {
+        await tx.query('update info_given set shown_number = $2, info_text = $3 where id = $1',
+          [r.id, fresh.number, renderInfo(kind, fresh, ctx)]);
+        await logEvent(tx, { gameId, phase, actor: 'system', type: 'info_sent', payload: { seatId: r.seat_id, draft: fresh, auto: true } });
+        continue;
+      }
+    }
     // A Spy or Recluse in the answer is the ST's call ("counts as true"); don't overrule it here.
     if (check.involvesRegistration || check.truth === r.truth) continue;
     await tx.query('update info_given set info_is_true = $2 where id = $1', [r.id, check.truth]);
@@ -691,7 +717,7 @@ export async function answerRavenkeeper(
   const draft: InfoDraft = { type: 'character', characterId: shown, playerSeatId: pickSeatId };
   const check = checkInfo(kind, draft, ctx);
   const pick = ctx.seats.find(s => s.seatId === pickSeatId);
-  const registered = !!pick && registers(pick) && shown !== pick.characterId;
+  const registered = !!pick && check.involvesRegistration && shown !== pick.characterId;
   const { rows: [p] } = await tx.query<{ player_id: string }>('select player_id from seats where id = $1', [pickSeatId]);
   await writeInfo(tx, {
     gameId, phase, playerId, infoType: 'character', text: renderInfo(kind, draft, ctx), truth: check.truth,

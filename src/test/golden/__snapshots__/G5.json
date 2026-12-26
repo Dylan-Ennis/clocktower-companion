@@ -504,7 +504,7 @@
       "shown_player_2_id": null,
       "shown_character_id": null,
       "shown_number": 1,
-      "info_text": "Yes: one of them is the Demon.",
+      "info_text": "Yes: at least one registers as a Demon.",
       "info_is_true": "true",
       "registered_as_note": null
     },
