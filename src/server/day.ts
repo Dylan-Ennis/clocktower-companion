@@ -15,6 +15,7 @@ import { cancelOpenExile, exilesOn, type ExileView } from '@/server/exileRows';
 import { loadNight, loadSnapshot, lockNightGame, nightNumber, type NightGame, type Rings } from '@/server/nightLoad';
 import { syncRevivedPrompts } from '@/server/nightPrompts';
 import { isUuid } from '@/server/sql';
+import { phoneVoteState, raisedHands, supportsHandSignals, type Ballot } from '@/server/phoneVoteState';
 import { settleSeats } from '@/server/steps';
 import { abilityGrants, activeTraveller, ballotEffects, mayCastBallot, type AbilityGrant } from '@/server/travellerAbilityState';
 
@@ -36,6 +37,9 @@ export interface NominationView {
   tallied?: boolean;
   /** Who voted yes, at the full logging level; null at the light level. */
   yesSeatIds: string[] | null;
+  liveVoteCount?: number;
+  /** Public hands for a phone vote still in progress, separate from the actual yes votes. */
+  raisedSeatIds?: string[];
   virgin: VirginView | null;
   /** Online games: where the phone vote on this nomination stands. Null in person. */
   phoneVote: 'not_started' | 'open' | 'closed' | null;
@@ -75,6 +79,8 @@ export interface DayView {
   butcherSeatId?: string;
   travellerVoters?: { eligible: string[]; namedVotesRequired: boolean };
   minimumVoteTotal?: number;
+  /** For the Storyteller's preview when entering named votes. */
+  voteWeights?: Record<string, number>;
 }
 
 /** `alive` is the truth, for the rules of the game. What players see and may do goes by `publiclyAlive`. */
@@ -318,9 +324,9 @@ async function choicesForDay(db: Db, gameId: string, day: number, seats: DaySeat
 /** The ST's day log, or null outside the day. */
 export async function dayView(db: Db, gameId: string): Promise<DayView | null> {
   const { rows: [game] } = await db.query<{
-    status: string; current_phase: string | null; logging_level: 'light' | 'full'; play_mode: 'in_person' | 'online'; script_id: string;
+    status: string; current_phase: string | null; logging_level: 'light' | 'full'; play_mode: 'in_person' | 'online'; script_id: string; custom_role_ids: string[] | null;
   }>(
-    'select status, current_phase, logging_level, play_mode::text as play_mode, script_id from games where id = $1', [gameId]);
+    'select status, current_phase, logging_level, play_mode::text as play_mode, script_id, custom_role_ids from games where id = $1', [gameId]);
   if (!game || game.status !== 'in_progress' || !game.current_phase?.startsWith('D')) return null;
   const phase = game.current_phase;
   const day = nightNumber(phase);
@@ -332,8 +338,8 @@ export async function dayView(db: Db, gameId: string): Promise<DayView | null> {
   const gunslinger = seats.some(s => s.travellerType === 'gunslinger' && s.alive && !s.departedAt);
 
   const noms = await nominationsOn(db, gameId, phase);
-  const { rows: votes } = await db.query<{ nomination_id: string; voter_id: string; voted_yes: boolean }>(
-    `select v.nomination_id, v.voter_id, v.voted_yes from votes v join nominations n on n.id = v.nomination_id
+  const { rows: votes } = await db.query<Ballot & { nomination_id: string }>(
+    `select v.nomination_id, v.voter_id, v.voted_yes, v.voted_at, v.weight from votes v join nominations n on n.id = v.nomination_id
      where n.game_id = $1 and n.phase = $2`, [gameId, phase]);
   const abilities = await loadDayAbilities(db, gameId);
   const today = abilities.filter(a => a.phase === phase);
@@ -344,6 +350,9 @@ export async function dayView(db: Db, gameId: string): Promise<DayView | null> {
     const nominee = seatByPlayer.get(n.nominee_id)!;
     const virgin = await nominationRuling(db, gameId, n, nominee, nominator, today);
     const mine = votes.filter(v => v.nomination_id === n.id);
+    const live = n.voting_started_at && !n.voting_closed_at ? phoneVoteState(n, seats, mine, new Date()) : null;
+    const hands = live && supportsHandSignals(game.script_id, game.custom_role_ids)
+      ? await raisedHands(db, gameId, n, seats, live.clock) : [];
     nominations.push({
       id: n.id, nominatorSeatId: nominator?.seatId ?? null, nomineeSeatId: nominee.seatId, voteCount: n.vote_count,
       threshold: n.threshold_needed, aliveCount: n.alive_count, onTheBlock: n.on_the_block, executed: n.executed,
@@ -352,6 +361,8 @@ export async function dayView(db: Db, gameId: string): Promise<DayView | null> {
       ...(n.judgment ? { judgment: n.judgment } : {}),
       ...(n.tallied_at && gunslinger ? { tallied: true } : {}),
       yesSeatIds: game.logging_level === 'full' || beggar ? mine.filter(v => v.voted_yes).map(v => seatByPlayer.get(v.voter_id)!.seatId) : null,
+      ...(live ? { liveVoteCount: live.voteCount } : {}),
+      ...(hands.length ? { raisedSeatIds: hands } : {}),
       virgin,
       phoneVote: game.play_mode !== 'online' ? null : n.voting_closed_at ? 'closed' : n.voting_started_at ? 'open' : 'not_started',
     });
@@ -400,6 +411,9 @@ export async function dayView(db: Db, gameId: string): Promise<DayView | null> {
       ? { butcherSeatId: activeTraveller(seats, 'butcher')?.seatId } : {}),
     ...(voudon || beggar ? { travellerVoters: { eligible: seats.filter(s => mayCastBallot(s, voudon)).map(s => s.seatId),
       namedVotesRequired: !!beggar } } : {}),
+    ...(seats.some(s => s.voteWeight !== undefined) ? {
+      voteWeights: Object.fromEntries(seats.filter(s => s.voteWeight !== undefined).map(s => [s.seatId, s.voteWeight!])),
+    } : {}),
     ...(seats.some(s => (s.voteWeight ?? 1) < 0) ? { minimumVoteTotal: seats.filter(s => mayCastBallot(s, voudon))
       .reduce((sum, s) => sum + Math.min(0, s.voteWeight ?? 1), 0) } : {}),
     ...(nominee && scapegoat && mayUseScapegoat(scapegoat, nominee) ? { scapegoatSeatId: scapegoat.seatId } : {}),

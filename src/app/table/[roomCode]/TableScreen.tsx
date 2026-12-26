@@ -5,7 +5,7 @@ import { useParams } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { phaseKind, phaseLabel } from '@/components/phone/phase';
 import { Sky } from '@/components/sky/Sky';
-import { TableCircle, type TableCentre } from '@/components/table/TableCircle';
+import { TableCircle, voteMarks, type TableCentre } from '@/components/table/TableCircle';
 import { useCountdown } from '@/components/table/useCountdown';
 import { useTableSounds } from '@/components/table/useTableSounds';
 import { api, ApiError } from '@/lib/client/api';
@@ -87,8 +87,11 @@ export function TableScreen() {
   // Night falling and the timer running out can be heard here, once someone turns the sounds on.
   const sounds = useTableSounds(view ? { status: view.status, phase: view.phase, timeUp: left === null ? null : left === formatLeft(0) } : null);
 
+  const vote = view?.online?.vote;
+  const marks = vote?.raisedSeatNumbers ? voteMarks(vote) : undefined;
   let centre: TableCentre | undefined;
   if (view?.status === 'ended') centre = { label: 'Game over', main: view.winningTeam === 'evil' ? 'Evil wins' : view.winningTeam === 'good' ? 'Good wins' : undefined };
+  else if (marks) centre = { label: 'Yes', main: String(vote?.voteCount ?? marks.yes.length) };
   else if (playing) centre = { label: phaseLabel(view.phase), main: left ?? undefined };
   else if (view) centre = { label: 'Room code', main: view.roomCode, sub: `Join at ${host || 'this site'}/join` };
 
@@ -97,7 +100,7 @@ export function TableScreen() {
       <Sky kind={view ? (kind ?? 'night') : null} />
       <h1 className="sr-only">The table for room {roomCode}</h1>
       {view && (
-        <TableCircle seats={view.seats} shape={portrait ? 'tall' : 'wide'} pill={kind === 'day'} centre={centre} className="h-full w-full" />
+        <TableCircle seats={view.seats} shape={portrait ? 'tall' : 'wide'} pill={kind === 'day'} centre={centre} votes={marks} className="h-full w-full" />
       )}
       {view && (
         <button type="button" aria-pressed={sounds.on} disabled={sounds.failed} onClick={sounds.toggle}

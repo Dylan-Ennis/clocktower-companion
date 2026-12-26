@@ -1,5 +1,5 @@
 import type { Db } from '@/server/db';
-import { voteClock, voteOrder, type VoteClock } from '@/lib/rules/voteClock';
+import { voteOrder, type VoteClock } from '@/lib/rules/voteClock';
 import { addNomination, daySeats, everyone, executionDoneOn, lockDay, nominationsOn, nominationToday, recomputeBlock, requireNominationVote, seatOf, type DaySeatRow, type NomRow } from '@/server/day';
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
@@ -10,6 +10,7 @@ import { isUuid } from '@/server/sql';
 import { normalizeCode } from '@/server/codes';
 import { activeTraveller, mayCastBallot } from '@/server/travellerAbilityState';
 import { voteThreshold } from '@/lib/rules/day';
+import { phoneVoteState, raisedHands, supportsHandSignals, type Ballot } from '@/server/phoneVoteState';
 
 /**
  * Online games: nominating and voting from the phone. Voting goes around the circle, one turn
@@ -18,7 +19,6 @@ import { voteThreshold } from '@/lib/rules/day';
  */
 
 type Clock = { now?: Date };
-const ms = (v: Date | string) => new Date(v).getTime();
 
 function requireOnline(game: NightGame): void {
   if (game.play_mode !== 'online') throw new AppError('INVALID_STATE', 'This is an in-person game: nominations and votes happen out loud');
@@ -28,16 +28,10 @@ function requireOnline(game: NightGame): void {
 const openVote = (noms: NomRow[]) => noms.find(n => n.voting_started_at && !n.voting_closed_at) ?? null;
 
 /** Where a started vote stands at `now`. */
-async function clockOf(tx: Db, n: NomRow, seats: DaySeatRow[], now: Date): Promise<VoteClock> {
-  const { rows } = await tx.query<{ voter_id: string; voted_yes: boolean; voted_at: Date | string }>(
-    'select voter_id, voted_yes, voted_at from votes where nomination_id = $1 and voted_at is not null', [n.id]);
-  const seatOfPlayer = new Map(seats.map(s => [s.playerId, s.seatId]));
-  const taps = rows.map(r => ({ seatId: seatOfPlayer.get(r.voter_id)!, yes: r.voted_yes, at: ms(r.voted_at) }));
-  const departed = new Map(Object.entries(n.voting_departures).map(([seatId, at]) => [seatId, ms(at)]));
-  for (const seat of seats) {
-    if (seat.departedAt && !departed.has(seat.seatId)) departed.set(seat.seatId, ms(seat.departedAt));
-  }
-  return voteClock(n.voting_order ?? [], ms(n.voting_started_at!), taps, now.getTime(), departed);
+async function readVote(tx: Db, n: NomRow, seats: DaySeatRow[], now: Date) {
+  const { rows } = await tx.query<Ballot>(
+    'select voter_id, voted_yes, voted_at, weight from votes where nomination_id = $1 and voted_at is not null', [n.id]);
+  return phoneVoteState(n, seats, rows, now);
 }
 
 /** Saves the missed turns as no, the count, and the block. */
@@ -86,6 +80,28 @@ export async function startVote(db: Db, gameId: string, nominationId: string, cl
   });
 }
 
+/** A waiting player can show or lower a hand. This never casts a vote or advances the clock. */
+export async function setVoteHand(db: Db, seat: SeatRow, nominationId: string, raised: boolean, clock: Clock = {}): Promise<Rings> {
+  return db.transaction(async tx => {
+    const { game, phase, seats } = await lockDay(tx, seat.gameId);
+    requireOnline(game);
+    if (!supportsHandSignals(game.script_id, game.custom_role_ids)) throw new AppError('INVALID_STATE', 'Hand signals are unavailable');
+    const n = await nominationToday(tx, seat.gameId, phase, nominationId);
+    if (!n.voting_started_at || n.voting_closed_at) throw new AppError('INVALID_STATE', 'This vote is not open');
+    const { clock: current } = await readVote(tx, n, seats, clock.now ?? new Date());
+    const index = n.voting_order?.indexOf(seat.id) ?? -1;
+    const me = seatOf(seats, seat.id);
+    if (index <= current.settled.length || n.voting_departures[seat.id] || !mayCastBallot(me, activeTraveller(seats, 'voudon')?.seatId)) {
+      throw new AppError('BAD_REQUEST', 'You can only signal before your turn');
+    }
+    await logEvent(tx, {
+      gameId: seat.gameId, phase, actor: `seat:${seat.id}`, type: 'phone_vote_hand',
+      payload: { nominationId, seatId: seat.id, raised },
+    });
+    return { ring: everyone(game, seats) };
+  });
+}
+
 /** A player's vote, on their turn only. A dead player's yes uses their ghost vote. */
 export async function castVote(db: Db, seat: SeatRow, nominationId: string, yes: boolean, clock: Clock = {}): Promise<Rings> {
   const now = clock.now ?? new Date();
@@ -94,7 +110,7 @@ export async function castVote(db: Db, seat: SeatRow, nominationId: string, yes:
     requireOnline(game);
     const n = await nominationToday(tx, seat.gameId, phase, nominationId);
     if (!n.voting_started_at || n.voting_closed_at) throw new AppError('INVALID_STATE', 'This vote is not open');
-    const before = await clockOf(tx, n, seats, now);
+    const { clock: before } = await readVote(tx, n, seats, now);
     if (before.currentSeatId !== seat.id) throw new AppError('BAD_REQUEST', "It isn't your turn");
     const me = seatOf(seats, seat.id);
     const voudon = activeTraveller(seats, 'voudon')?.seatId;
@@ -106,7 +122,7 @@ export async function castVote(db: Db, seat: SeatRow, nominationId: string, yes:
        values ($1, $2, $3, $4, $5::timestamptz, $6, case when $7::boolean then $5::timestamptz end)`,
       [n.id, me.playerId, yes, ghost, now, me.voteWeight ?? 1, beggar]);
     if (ghost) await tx.query('update seats set ghost_vote_used = true where id = $1', [me.seatId]);
-    const after = await clockOf(tx, n, seats, now);
+    const { clock: after } = await readVote(tx, n, seats, now);
     if (after.done) await closeVote(tx, seat.gameId, phase, n, after, seats, now);
     return { ring: everyone(game, seats) };
   });
@@ -127,7 +143,7 @@ export async function settleDueVote(db: Db, gameId: string, clock: Clock = {}): 
     const { game, phase, seats } = await lockDay(tx, gameId);
     const n = openVote(await nominationsOn(tx, gameId, phase));
     if (!n) return { ring: [] };
-    const c = await clockOf(tx, n, seats, now);
+    const { clock: c } = await readVote(tx, n, seats, now);
     if (!c.done) return { ring: [] };
     await closeVote(tx, gameId, phase, n, c, seats, now);
     return { ring: everyone(game, seats) };
@@ -135,14 +151,16 @@ export async function settleDueVote(db: Db, gameId: string, clock: Clock = {}): 
 }
 
 /** The vote in progress, for screens: worked out live, so it counts down without any writes. */
-export async function voteNow(db: Db, gameId: string, phase: string, now: Date): Promise<{ nominationId: string; clock: VoteClock; seats: DaySeatRow[] } | null> {
+export async function voteNow(db: Db, gameId: string, phase: string, now: Date, showHands = false) {
   const n = openVote(await nominationsOn(db, gameId, phase));
   if (!n) return null;
   const seats = await daySeats(db, gameId, nightNumber(phase));
-  return { nominationId: n.id, clock: await clockOf(db, n, seats, now), seats };
+  const { clock, voteCount } = await readVote(db, n, seats, now);
+  const raisedSeatIds = showHands ? await raisedHands(db, gameId, n, seats, clock) : undefined;
+  return { nominationId: n.id, clock, voteCount, seats, raisedSeatIds };
 }
 
-/** The nomination being voted on right now, if any (phones vote on "the" vote, not by id). */
+/** The nomination being voted on right now, for phones that only send a yes or no. */
 export async function openNominationId(db: Db, gameId: string): Promise<string | null> {
   if (!isUuid(gameId)) return null;
   const { rows: [n] } = await db.query<{ id: string }>(

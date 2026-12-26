@@ -258,6 +258,7 @@ function NominationRow({ n, onBlock, view, day, nameOf, act, post }: {
     ? day.travellerVoters.eligible.includes(s.id) : (s.isAlive && !s.looksDead) || !s.ghostVoteUsed));
   const [yes, setYes] = useState<string[]>(n.yesSeatIds ?? []);
   const fullSaved = JSON.stringify([...(n.yesSeatIds ?? [])].sort()) === JSON.stringify([...yes].sort());
+  const tally = fullSaved ? n.voteCount : yes.reduce((total, id) => total + (day.voteWeights?.[id] ?? 1), 0);
   const virginTriggered = n.virgin?.recorded === 'virgin_triggered';
   const canTrigger = !!n.virgin && (n.virgin.triggers || n.virgin.registrationPossible);
   const rulingPending = canTrigger && !n.virgin?.recorded;
@@ -307,7 +308,10 @@ function NominationRow({ n, onBlock, view, day, nameOf, act, post }: {
         </div>
       )}
       {!canVote || n.judgment ? null : n.phoneVote === 'open' ? (
-        <p className="mt-2 text-gold" role="status">The phones are voting… {n.yesSeatIds?.length ?? 0} yes so far · {n.threshold} needed</p>
+        <div className="mt-2" role="status">
+          <p className="text-gold">The phones are voting… {n.liveVoteCount ?? n.yesSeatIds?.length ?? 0} yes so far · {n.threshold} needed</p>
+          {n.raisedSeatIds?.map(id => <p key={id} className="text-mist">{nameOf(id)} has their hand up.</p>)}
+        </div>
       ) : day.loggingLevel === 'light' && !day.travellerVoters?.namedVotesRequired ? (
         <div className="mt-2 flex items-center gap-3">
           <Button variant="ghost" block={false} className="font-body" aria-label="One vote less" disabled={n.executed || n.voteCount <= (day.minimumVoteTotal ?? 0)}
@@ -336,7 +340,7 @@ function NominationRow({ n, onBlock, view, day, nameOf, act, post }: {
               onClick={() => act(() => post('/votes', { nominationId: n.id, yesSeatIds: yes }))}>
               {fullSaved ? 'Saved' : 'Save votes'}
             </Button>
-            <span className="text-sm text-mist">{yes.length} yes · {n.threshold} needed</span>
+            <span className="text-sm text-mist">{tally} yes · {n.threshold} needed</span>
           </div>
         </div>
       )}

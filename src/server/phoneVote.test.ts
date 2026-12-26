@@ -3,7 +3,7 @@ import type { Db } from '@/server/db';
 import { DAY_GAME, toDay1 } from '@/server/dayTestKit';
 import type { StartedGame } from '@/server/nightTestKit';
 import { dayView, markDeath, recordVirgin, setGhostVote, setVotes } from '@/server/day';
-import { castVote, nominateFromPhone, settleDueVote, startVote } from '@/server/phoneVote';
+import { castVote, nominateFromPhone, setVoteHand, settleDueVote, startVote } from '@/server/phoneVote';
 import { tableView } from '@/server/table';
 import { endGame } from '@/server/endGame';
 import { stView } from '@/server/stView';
@@ -92,6 +92,27 @@ describe('voting on the phone', () => {
     expect(v?.nominatorSeatNumber).toBe(seat('chef').seatNumber);
     expect(v?.order.slice(0, 3)).toEqual([9, 10, 11]);
     expect(v?.order[v.order.length - 1]).toBe(8);
+  });
+
+  it('allows only upcoming voters to signal and never spends a ghost vote on a signal', async () => {
+    await markDeath(db, g.gameId, seat('washerwoman').id);
+    await markDeath(db, g.gameId, seat('slayer').id);
+    await setGhostVote(db, g.gameId, seat('slayer').id, true);
+    const id = await nominateAndStart();
+    await expect(setVoteHand(db, seat('slayer'), id, true, { now: at(100) })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    await setVoteHand(db, seat('washerwoman'), id, true, { now: at(200) });
+    await setVoteHand(db, seat('scarletwoman'), id, true, { now: at(300) });
+    const vote = async (ms: number) => (await tableView(db, g.gameId, { now: at(ms) })).online?.vote;
+    expect(await vote(400)).toMatchObject({ currentSeatNumber: 9, settled: [], raisedSeatNumbers: [10, 1] });
+    await castVote(db, seat('poisoner'), id, false, { now: at(500) });
+    await castVote(db, seat('scarletwoman'), id, false, { now: at(600) });
+    await expect(setVoteHand(db, seat('scarletwoman'), id, true, { now: at(700) })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    expect(await vote(800)).toMatchObject({ currentSeatNumber: 11, raisedSeatNumbers: [1] });
+    expect(await vote(600 + 2 * VOTE_TURN_MS + 1)).toMatchObject({ currentSeatNumber: 3, raisedSeatNumbers: [] });
+    await settleDueVote(db, g.gameId, { now: at(20 * VOTE_TURN_MS) });
+    expect((await noms())[0]).toMatchObject({ voteCount: 0, yesSeatIds: [] });
+    expect((await tableView(db, g.gameId)).seats[0].ghostVoteUsed).toBe(false);
+    await expect(setVoteHand(db, seat('chef'), id, true, { now: at(21 * VOTE_TURN_MS) })).rejects.toMatchObject({ code: 'INVALID_STATE' });
   });
 
   it('closes when everyone has voted: the count, the block and every vote are saved', async () => {
