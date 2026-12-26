@@ -140,6 +140,38 @@ describe('the Imp’s kill and the Ravenkeeper', () => {
     expect((await seatState('mayor')).is_alive).toBe(true);
   });
 
+  it('resolves a Mayor redirect against the Soldier’s protection', async () => {
+    await submit('imp', 'mayor');
+    await confirmKill(db, g.gameId, { outcome: 'mayor_redirect', diedSeatId: id('soldier'), newImpSeatId: null });
+    expect((await row('imp')).kill?.confirmed).toMatchObject({ outcome: 'blocked_by_soldier', diedSeatId: null, redirectSeatId: id('soldier') });
+    expect(await count('select 1 from deaths where game_id = $1')).toBe(0);
+    expect((await seatState('mayor')).is_alive).toBe(true);
+    expect((await seatState('soldier')).is_alive).toBe(true);
+  });
+
+  it('honours a Monk’s protection on the redirected target, then lets the Storyteller change the decision', async () => {
+    await submit('monk', 'ravenkeeper');
+    await submit('imp', 'mayor');
+    await confirmKill(db, g.gameId, { outcome: 'mayor_redirect', diedSeatId: id('ravenkeeper'), newImpSeatId: null });
+    expect((await row('imp')).kill?.confirmed).toMatchObject({ outcome: 'blocked_by_monk', diedSeatId: null });
+    expect((await row('ravenkeeper')).trigger?.state).toBe('not_triggered');
+    await confirmKill(db, g.gameId, { outcome: 'mayor_redirect', diedSeatId: id('chef'), newImpSeatId: null });
+    expect(await count('select 1 from deaths where game_id = $1')).toBe(1);
+    expect((await seatState('chef')).is_alive).toBe(false);
+  });
+
+  it('allows a Mayor redirect to a player already dead at dusk without a second death', async () => {
+    await submit('imp', 'chef');
+    await confirmKill(db, g.gameId, { outcome: 'kill_succeeded', diedSeatId: id('chef'), newImpSeatId: null });
+    await dawn(db, g.gameId);
+    await openNight(db, g.gameId);
+    await submit('imp', 'mayor');
+    await confirmKill(db, g.gameId, { outcome: 'mayor_redirect', diedSeatId: id('chef'), newImpSeatId: null });
+    expect((await row('imp')).kill?.confirmed).toMatchObject({ outcome: 'recorded', diedSeatId: null });
+    expect(await count('select 1 from deaths where game_id = $1')).toBe(1);
+    expect((await seatState('mayor')).is_alive).toBe(true);
+  });
+
   it('refuses kills that don’t match the outcome', async () => {
     expect((await errOf(confirmKill(db, g.gameId, { outcome: 'kill_succeeded', diedSeatId: id('chef'), newImpSeatId: null })))?.code).toBe('INVALID_STATE');
     await submit('imp', 'chef');

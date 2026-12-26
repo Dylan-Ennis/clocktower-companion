@@ -2,7 +2,7 @@ import { createTestDb } from '@/server/testDb';
 import type { Db } from '@/server/db';
 import { DAY_GAME, toDay1 } from '@/server/dayTestKit';
 import type { StartedGame } from '@/server/nightTestKit';
-import { dayView, markDeath, setGhostVote, setVotes } from '@/server/day';
+import { dayView, markDeath, recordVirgin, setGhostVote, setVotes } from '@/server/day';
 import { castVote, nominateFromPhone, settleDueVote, startVote } from '@/server/phoneVote';
 import { tableView } from '@/server/table';
 import { endGame } from '@/server/endGame';
@@ -56,6 +56,23 @@ describe('nominating from the phone', () => {
 });
 
 describe('voting on the phone', () => {
+  it('resolves the Virgin before voting and keeps the vote closed after the nominator is executed', async () => {
+    await nominateFromPhone(db, seat('chef'), seat('virgin').id);
+    const [n] = await noms();
+    await expect(startVote(db, g.gameId, n.id, { now: at(0) })).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    await recordVirgin(db, g.gameId, n.id, true);
+    await expect(startVote(db, g.gameId, n.id, { now: at(0) })).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    expect((await tableView(db, g.gameId, { now: at(0) })).online?.vote).toBeNull();
+    expect((await dayView(db, g.gameId))?.executionDone).toBe(true);
+  });
+
+  it('can start the vote once the Storyteller has recorded no effect', async () => {
+    await nominateFromPhone(db, seat('chef'), seat('virgin').id);
+    const [n] = await noms();
+    await recordVirgin(db, g.gameId, n.id, false);
+    await startVote(db, g.gameId, n.id, { now: at(0) });
+    expect((await noms())[0].phoneVote).toBe('open');
+  });
   it('goes around the circle from the seat after the nominee, each in turn', async () => {
     const id = await nominateAndStart();
     expect(await errOf(castVote(db, seat('chef'), id, true, { now: at(1000) }))).toMatchObject({ code: 'BAD_REQUEST', message: "It isn't your turn" });
@@ -145,6 +162,18 @@ describe('voting on the phone', () => {
 });
 
 describe('the table, online', () => {
+  it('removes the previous candidate from the public block when the Virgin ends nominations', async () => {
+    await nominateFromPhone(db, seat('chef'), seat('saint').id);
+    await setVotes(db, g.gameId, (await noms())[0].id, { count: 6 });
+    expect((await tableView(db, g.gameId)).online?.nominations[0].onTheBlock).toBe(true);
+    await nominateFromPhone(db, seat('washerwoman'), seat('virgin').id);
+    await recordVirgin(db, g.gameId, (await noms())[1].id, true);
+    const online = (await tableView(db, g.gameId)).online!;
+    expect(online.executionDone).toBe(true);
+    expect(online.nominations[0]).toMatchObject({ voteCount: 6, onTheBlock: false });
+    expect(online.nominations[1]).toMatchObject({ voteCount: null, onTheBlock: false });
+  });
+
   it('shows the day\'s nominations to everyone', async () => {
     await nominateFromPhone(db, seat('chef'), seat('saint').id);
     expect((await tableView(db, g.gameId)).online).toEqual({

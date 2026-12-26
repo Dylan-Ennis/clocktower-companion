@@ -335,7 +335,7 @@ export function PlayerPhone() {
       return (
         <>
           <VoteSheet table={view.table} vote={online.vote} mySeatNumber={view.seatNumber} offsetMs={offsetMs ?? 0} busy={busy}
-            onVote={yes => dayAction('vote', { yes })} />
+            masterSeatNumber={view.masterSeatNumber} onVote={yes => dayAction('vote', { yes })} />
           <ErrorText>{refusal || error}</ErrorText>
         </>
       );

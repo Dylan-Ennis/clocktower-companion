@@ -171,6 +171,12 @@ describe('a player whose own ability can kill them at any moment', () => {
 });
 
 describe('the question at dawn', () => {
+  it('warns about a death prompt that has not been sent or answered yet', () => {
+    const r = row({ diedTonight: true, realPrompt: false, submission: null, trigger: { state: 'ready', submission: null } });
+    expect(ask(r)).toContain('Di still needs their prompt');
+    expect(ask({ ...r, trigger: { state: 'sent', submission: null } })).toContain('waiting for Di');
+    expect(ask({ ...r, trigger: { state: 'submitted', submission: r.submission } })).toBe('Dawn: end the night?');
+  });
   const ask = (...rows: NightRowCharacter[]) => dawnQuestion(nightOf(...rows), id => NAMES[id]);
 
   it('leaves out who is dead already, marked by hand', () => {

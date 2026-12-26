@@ -72,6 +72,12 @@ export function DayPanel({ view, act, offsetMs }: { view: StView; act: Act; offs
 
       <DayTimer view={view} act={act} offsetMs={offsetMs} />
 
+      {day.masterVotes?.map(({ seatId, masterSeatId }) => (
+        <p key={seatId} className="mt-3 rounded-lg border border-gold/25 p-3">
+          {nameOf(seatId)} may only vote if {nameOf(masterSeatId)} votes too. Count the votes as cast.
+        </p>
+      ))}
+
       {day.noExecutionWarning && (
         <p className="mt-3 rounded-lg border border-ember/50 bg-ember/10 p-3 text-parchment">
           The {view.characters.find(c => c.id === day.noExecutionWarning)?.name} is active. Evil wins if today ends without an execution. Exile does not count.
@@ -108,7 +114,7 @@ export function DayPanel({ view, act, offsetMs }: { view: StView; act: Act; offs
         <p className="mt-2">Died last night: <span className="text-blood-bright">{day.diedLastNightSeatIds.map(nameOf).join(', ')}</span></p>
       )}
 
-      {(!day.executionDone || day.butcherSeatId || !view.seats.some(s => s.travellerType === 'butcher' && s.isAlive)) && (
+      {(!day.executionDone || day.butcherSeatId) && (
         <NewNomination
           storytellerOnly={day.bishopNeedsNominee !== undefined}
           nominators={nominators.filter(s => day.butcherSeatId ? s.id === day.butcherSeatId : !nominatedBy.has(s.id))}
@@ -122,7 +128,8 @@ export function DayPanel({ view, act, offsetMs }: { view: StView; act: Act; offs
       {day.nominations.length > 0 && (
         <ol className="mt-4 flex flex-col gap-2">
           {day.nominations.map(n => (
-            <NominationRow key={`${n.id}:${(n.yesSeatIds ?? []).join(',')}`} n={n} view={view} day={day} nameOf={nameOf} act={act} post={post} />
+            <NominationRow key={`${n.id}:${(n.yesSeatIds ?? []).join(',')}`} n={n} onBlock={n.id === block?.id}
+              view={view} day={day} nameOf={nameOf} act={act} post={post} />
           ))}
         </ol>
       )}
@@ -243,7 +250,8 @@ function NewNomination({ nominators, nominees, onNominate, storytellerOnly }: {
   );
 }
 
-function NominationRow({ n, view, day, nameOf, act, post }: {
+function NominationRow({ n, onBlock, view, day, nameOf, act, post }: {
+  onBlock: boolean;
   n: NominationView; view: StView; day: DayView; nameOf: (id: string | null) => string; act: Act; post: (path: string, body: unknown) => Promise<unknown>;
 }) {
   const voters = view.seats.filter(s => n.yesSeatIds?.includes(s.id) || (day.travellerVoters
@@ -251,6 +259,9 @@ function NominationRow({ n, view, day, nameOf, act, post }: {
   const [yes, setYes] = useState<string[]>(n.yesSeatIds ?? []);
   const fullSaved = JSON.stringify([...(n.yesSeatIds ?? [])].sort()) === JSON.stringify([...yes].sort());
   const virginTriggered = n.virgin?.recorded === 'virgin_triggered';
+  const canTrigger = !!n.virgin && (n.virgin.triggers || n.virgin.registrationPossible);
+  const rulingPending = canTrigger && !n.virgin?.recorded;
+  const canVote = !rulingPending && !virginTriggered && (!day.executionDone || n.additionalExecution || n.executed);
   const virginDeath = virginTriggered && day.deathsToday.some(d => d.cause === 'virgin_trigger' && d.seatId === n.nominatorSeatId);
   const nominee = characterForSeat(view, n.nomineeSeatId)?.name ?? 'nominee';
   const nominator = n.nominatorSeatId ? characterForSeat(view, n.nominatorSeatId)?.name : undefined;
@@ -261,7 +272,7 @@ function NominationRow({ n, view, day, nameOf, act, post }: {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-lg">{nameOf(n.nominatorSeatId)} <span className="text-mist">→</span> <span className="font-display text-gold">{nameOf(n.nomineeSeatId)}</span></p>
         <div className="flex items-center gap-2">
-          {n.onTheBlock && !n.executed && <span className="rounded-full bg-blood/50 px-3 py-1 font-display text-xs uppercase tracking-widest">On the block</span>}
+          {onBlock && <span className="rounded-full bg-blood/50 px-3 py-1 font-display text-xs uppercase tracking-widest">On the block</span>}
           {nomineeLeft && <span className="text-sm text-mist">Nominee left</span>}
           {n.additionalExecution && <span className="text-sm text-mist">Butcher nomination</span>}
           {n.judgment === 'fail' && <span className="text-sm text-mist">Pardoned by the Judge</span>}
@@ -286,7 +297,7 @@ function NominationRow({ n, view, day, nameOf, act, post }: {
         </div>
       </div>
 
-      {n.phoneVote === 'not_started' && !n.executed && !n.judgment && !nomineeLeft && (
+      {canVote && n.phoneVote === 'not_started' && !n.executed && !n.judgment && !nomineeLeft && (
         <div className="mt-2 flex flex-wrap items-center gap-3">
           <Button block={false} disabled={day.nominations.some(x => x.phoneVote === 'open')}
             onClick={() => act(() => post('/vote-start', { nominationId: n.id }))}>
@@ -295,7 +306,7 @@ function NominationRow({ n, view, day, nameOf, act, post }: {
           <span className="text-sm text-mist">The phones vote in turn, 10 seconds each.</span>
         </div>
       )}
-      {n.judgment ? null : n.phoneVote === 'open' ? (
+      {!canVote || n.judgment ? null : n.phoneVote === 'open' ? (
         <p className="mt-2 text-gold" role="status">The phones are voting… {n.yesSeatIds?.length ?? 0} yes so far · {n.threshold} needed</p>
       ) : day.loggingLevel === 'light' && !day.travellerVoters?.namedVotesRequired ? (
         <div className="mt-2 flex items-center gap-3">
@@ -335,7 +346,7 @@ function NominationRow({ n, view, day, nameOf, act, post }: {
           {n.virgin.recorded ? (
             <p className="flex flex-wrap items-center gap-x-3">
               {virginTriggered ? `The ${nominee} triggered: ${nameOf(n.nominatorSeatId)} was executed.` : `The ${nominee} had no effect.`}
-              {!virginDeath && (
+              {!virginDeath && (virginTriggered || canTrigger) && (
                 <button className="min-h-12 text-sm text-mist underline-offset-4 hover:text-parchment hover:underline"
                   onClick={() => recordTrigger(!virginTriggered)}>
                   {virginTriggered ? 'Change to no effect' : `Change: the ${nominee} triggers`}
@@ -349,7 +360,7 @@ function NominationRow({ n, view, day, nameOf, act, post }: {
                 {n.virgin.registrationPossible && ` (${nominator ? `A ${nominator}` : 'The nominator'} may register as a Townsfolk: your call.)`}
               </p>
               <div className="mt-2 flex flex-wrap gap-2">
-                <Button block={false} variant={n.virgin.triggers ? 'primary' : 'ghost'}
+                <Button block={false} disabled={!canTrigger} variant={n.virgin.triggers ? 'primary' : 'ghost'}
                   onClick={() => recordTrigger(true)}>
                   {nominee} triggers
                 </Button>
@@ -426,7 +437,8 @@ function SlayerBox({ view, day, daySeats, swFor, nameOf, onShoot }: {
   const s = daySeats.find(x => x.seatId === shooter);
   const t = daySeats.find(x => x.seatId === target);
   const preview = s && t ? slayerShot(s, t, day.slayerUsedSeatIds.includes(s.seatId)) : null;
-  const hit = override ?? preview?.hit ?? false;
+  const canHit = !!preview && (preview.hit || preview.registrationPossible);
+  const hit = canHit && (override ?? preview?.hit ?? false);
   const swSeatId = hit && target ? swFor(target) : null;
   if (!shooter) return null;
   const shooterSeat = view.seats.find(x => x.id === shooter);
@@ -447,11 +459,11 @@ function SlayerBox({ view, day, daySeats, swFor, nameOf, onShoot }: {
       {preview && (
         <>
           <p className="mt-2">
-            {preview.hit ? `${nameOf(target)} dies.` : 'Nothing happens.'}
+            {hit ? `${nameOf(target)} dies.` : 'Nothing happens.'}
             {preview.registrationPossible && ` (The ${targetCharacter} may register as the Demon: your call.)`}
           </p>
           <div className="mt-2 flex flex-wrap items-center gap-2">
-            <Button block={false} variant={hit ? 'primary' : 'ghost'} onClick={() => setOverride(true)}>Hit</Button>
+            <Button block={false} disabled={!canHit} variant={hit ? 'primary' : 'ghost'} onClick={() => setOverride(true)}>Hit</Button>
             <Button block={false} variant={hit ? 'ghost' : 'primary'} onClick={() => setOverride(false)}>Miss</Button>
             {swSeatId && (
               <label className="flex min-h-12 items-center gap-2 text-sm">

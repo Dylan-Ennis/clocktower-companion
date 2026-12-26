@@ -22,8 +22,9 @@ const nameOf = (table: TableView, seatNumber: number | null) => seatNumber === n
  * Shown to everyone while a vote goes round: who is on trial in large letters, then the table with
  * whose turn it is (a glowing seat), who is next, and the votes so far.
  */
-export function VoteSheet({ table, vote, mySeatNumber, offsetMs, busy, onVote }: {
+export function VoteSheet({ table, vote, mySeatNumber, offsetMs, busy, masterSeatNumber, onVote }: {
   table: TableView; vote: NonNullable<Online['vote']>; mySeatNumber: number; offsetMs: number; busy: boolean;
+  masterSeatNumber?: number;
   onVote: (yes: boolean) => void;
 }) {
   const left = useCountdown(vote.turnEndsAt, offsetMs);
@@ -34,6 +35,8 @@ export function VoteSheet({ table, vote, mySeatNumber, offsetMs, busy, onVote }:
   const next = at >= 0 ? vote.order[at + 1] ?? null : null;
   const who = (n: number | null) => (n === mySeatNumber ? 'you' : nameOf(table, n));
   const nominee = nameOf(table, vote.nomineeSeatNumber);
+  const master = myTurn && masterSeatNumber !== undefined ? nameOf(table, masterSeatNumber) : null;
+  const masterVote = vote.settled.find(v => v.seatNumber === masterSeatNumber);
   return (
     <div className="flex flex-1 flex-col items-center justify-between gap-2 pb-[4dvh] text-center">
       <div className="w-full">
@@ -61,6 +64,13 @@ export function VoteSheet({ table, vote, mySeatNumber, offsetMs, busy, onVote }:
           {left && vote.currentSeatNumber !== null && <span className="ml-2 tabular-nums text-gold">{left}</span>}
         </p>
         <p className="min-h-6 text-mist">{next !== null ? `Next: ${who(next)}` : vote.currentSeatNumber !== null ? 'Last to vote' : ''}</p>
+        {master && (
+          <p className="mt-2 text-gold">
+            {masterVote
+              ? `Your master ${master} voted ${masterVote.yes ? 'Yes' : 'No'}.`
+              : `Vote Yes only if your master ${master} votes Yes too.`}
+          </p>
+        )}
       </div>
       <div className="grid w-full grid-cols-2 gap-3">
         {myTurn ? (
@@ -133,6 +143,9 @@ export function NominationsSheet({ table, online, mySeatNumber, canNominate, bus
               ))}
             </ul>
           )}
+        {online.executionDone && !online.butcherSeatNumber && (
+          <p className="mt-3 text-center text-mist">Today&apos;s execution is done.</p>
+        )}
         {canNominate && (
           <div className="mt-6">
             <p className="mb-2 text-center text-mist">Nominate someone</p>
@@ -177,5 +190,6 @@ export function mayNominate(table: TableView, mySeatNumber: number, dead: boolea
   if (!online || dead || online.vote || !table.phase?.startsWith('D')) return false;
   if (online.bishop) return false;
   if (online.butcherSeatNumber !== undefined) return mySeatNumber === online.butcherSeatNumber;
+  if (online.executionDone) return false;
   return !online.nominations.some(n => n.nominatorSeatNumber === mySeatNumber);
 }

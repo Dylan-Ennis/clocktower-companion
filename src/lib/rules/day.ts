@@ -80,6 +80,17 @@ export function voteThreshold(aliveCount: number): number {
   return Math.ceil(aliveCount / 2);
 }
 
+export interface MasterVote { seatId: string; masterSeatId: string }
+
+/** A dead player can spend their ghost vote freely. Only a working ability binds a vote to another player's. */
+export function masterVotesFor(seats: DaySeat[]): MasterVote[] {
+  return seats.flatMap(s => {
+    if ((!s.alive && !s.regainedAbility) || !healthy(s)) return [];
+    const master = s.effects.find(e => e.effect === 'master' && e.sourceSeatId === s.seatId);
+    return master ? [{ seatId: s.seatId, masterSeatId: master.seatId }] : [];
+  });
+}
+
 /** The nomination on the block: the highest count that meets its threshold; a tie at the top means nobody. */
 export function onTheBlock(noms: { id: string; voteCount: number; threshold: number }[]): string | null {
   const eligible = noms.filter(n => n.voteCount >= n.threshold);
@@ -109,14 +120,14 @@ export function slayerShooter(
 export function slayerShot(shooter: DaySeat, target: DaySeat, slayerUsed: boolean): { hit: boolean; registrationPossible: boolean } {
   const shot = moduleFor(shooter.abilityCharacterId ?? shooter.characterId)
     .dayShot?.({ ...asSeat(shooter), alive: shooter.alive || shooter.regainedAbility === true }, asSeat(target), healthy(shooter), slayerUsed);
-  return shot ?? { hit: false, registrationPossible: false };
+  return { hit: !!shot?.hit, registrationPossible: !!shot?.registrationPossible && healthy(target) };
 }
 
 /** A nomination of a character with a nomination ability (the Virgin): whether the nominator is executed. */
 export function virginTrigger(virgin: DaySeat, nominator: DaySeat, virginNominatedBefore: boolean): { triggers: boolean; registrationPossible: boolean } {
   const r = moduleFor(virgin.abilityCharacterId ?? virgin.characterId)
     .onNominated?.({ ...asSeat(virgin), alive: virgin.alive || virgin.regainedAbility === true }, asSeat(nominator), healthy(virgin), virginNominatedBefore) ?? null;
-  return { triggers: r?.nominatorExecuted ?? false, registrationPossible: r?.registrationPossible ?? false };
+  return { triggers: !!r?.nominatorExecuted, registrationPossible: !!r?.registrationPossible && healthy(nominator) };
 }
 
 /**

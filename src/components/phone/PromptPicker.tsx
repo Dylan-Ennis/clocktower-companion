@@ -58,9 +58,9 @@ export function PromptPicker({ prompt, onSubmit, busy }: {
   }
 
   return (
-    <div className="rise flex flex-1 flex-col">
-      <header className="mb-4 text-center">
-        <p className="min-h-6 font-display text-sm uppercase tracking-[0.25em] text-gold">{prompt.header ?? ''}</p>
+    <div className="flex flex-1 flex-col">
+      <header className="rise mb-4 rounded-2xl bg-ink px-2 py-2 text-center">
+        {prompt.header && <p className="font-display text-sm uppercase tracking-[0.25em] text-gold [overflow-wrap:anywhere]">{prompt.header}</p>}
         <h1 className="mt-1 text-2xl leading-snug text-parchment">{prompt.title}</h1>
         <p className="mt-1 text-mist">{hint}</p>
       </header>
@@ -117,7 +117,7 @@ export function PromptPicker({ prompt, onSubmit, busy }: {
         </section>
       )}
 
-      <div className="fixed inset-x-0 bottom-0 bg-gradient-to-t from-ink via-ink/95 to-transparent px-4 pt-6 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+      <div className="fixed inset-x-0 bottom-0 bg-ink px-4 pt-3 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
         <div className="mx-auto max-w-md">
           <Button onClick={() => onSubmit(selected, character)} disabled={!ready || busy} className="min-h-16 text-lg">
             Confirm

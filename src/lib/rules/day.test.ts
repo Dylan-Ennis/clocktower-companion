@@ -46,6 +46,12 @@ describe('slayerShot', () => {
   it('flags a Recluse target', () => {
     expect(slayerShot(at('slayer'), at('recluse'), false)).toEqual({ hit: false, registrationPossible: true });
   });
+  it('cannot hit a dead Demon, a dead shooter or a poisoned player registering as the Demon', () => {
+    expect(slayerShot(at('slayer'), at('imp', kill(['imp'])), false).hit).toBe(false);
+    expect(slayerShot(at('slayer', kill(['slayer'])), at('imp'), false).hit).toBe(false);
+    expect(slayerShot(at('slayer'), poison(at('recluse')), false).registrationPossible).toBe(false);
+    expect(slayerShot(at('slayer'), at('recluse', kill(['recluse'])), false).registrationPossible).toBe(false);
+  });
 });
 
 describe('virginTrigger', () => {
@@ -60,6 +66,10 @@ describe('virginTrigger', () => {
   });
   it('flags a Spy nominator', () => {
     expect(virginTrigger(at('virgin'), at('spy'), false)).toEqual({ triggers: false, registrationPossible: true });
+  });
+  it('does not trigger on a dead holder or offer registration to a poisoned nominator', () => {
+    expect(virginTrigger(at('virgin', kill(['virgin'])), at('washerwoman'), false).triggers).toBe(false);
+    expect(virginTrigger(at('virgin'), poison(at('spy')), false).registrationPossible).toBe(false);
   });
 });
 

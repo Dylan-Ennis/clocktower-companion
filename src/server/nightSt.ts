@@ -29,7 +29,13 @@ export interface Submission {
   /** The character they named, if they named one. */
   characterId?: string;
 }
-export interface ConfirmedKill { outcome: KillOutcome; diedSeatId: string | null; newImpSeatId: string | null }
+export interface ConfirmedKill {
+  outcome: KillOutcome;
+  diedSeatId: string | null;
+  newImpSeatId: string | null;
+  /** The alternate target when a redirect ended without a death. */
+  redirectSeatId?: string;
+}
 
 export interface NightRowCharacter {
   kind: 'character';
@@ -135,10 +141,14 @@ async function confirmedKill(db: Db, gameId: string, phase: string, kill: Loaded
   if (!kill?.outcome) return null;
   const seatOf = new Map(snapshot.map(s => [s.playerId, s.seatId]));
   const { diedPlayerIds: [died], changedPlayerIds: [changed] } = await stepResults(db, gameId, phase, kill.id);
+  const redirect = !died && kill.outcome !== 'poisoned_no_effect' ? (await db.query<{ target: string | null }>(
+    `select payload->>'redirectSeatId' as target from events
+     where game_id = $1 and phase = $2 and type = 'kill_confirmed' order by id desc limit 1`, [gameId, phase])).rows[0]?.target : null;
   return {
     outcome: kill.outcome as KillOutcome,
     diedSeatId: died ? (seatOf.get(died) ?? null) : null,
     newImpSeatId: changed ? (seatOf.get(changed) ?? null) : null,
+    ...(redirect ? { redirectSeatId: redirect } : {}),
   };
 }
 
@@ -429,13 +439,15 @@ export async function confirmKill(db: Db, gameId: string, input: ConfirmedKill):
     const phase = requireNight(game);
     if (nightNumber(phase) < 2) throw new AppError('INVALID_STATE', 'The Imp does not kill on the first night');
     const snapshot = await loadSnapshot(tx, gameId, phase);
-    const impAction = killActionOf(await loadNight(tx, gameId, phase, snapshot));
+    const night = await loadNight(tx, gameId, phase, snapshot);
+    const impAction = killActionOf(night);
     if (!impAction) throw new AppError('INVALID_STATE', 'Wait for the Imp to choose');
     await requireKillUnlocked(tx, gameId, phase);
 
     const imp = seatIn(snapshot, impAction.seatId);
     const target = impAction.targetSeatIds[0];
-    const { outcome, diedSeatId, newImpSeatId } = input;
+    const { newImpSeatId } = input;
+    let { outcome, diedSeatId } = input;
     const bad = (msg: string): never => { throw new AppError('BAD_REQUEST', msg); };
     if (!KILL_OUTCOMES.includes(outcome)) bad('Unknown outcome');
     const starpass = outcome === 'kill_succeeded' && target === imp.seatId;
@@ -444,7 +456,16 @@ export async function confirmKill(db: Db, gameId: string, input: ConfirmedKill):
       if (!snapshot.find(s => s.seatId === target)?.aliveAtDusk) bad('That player was already dead at dusk');
     } else if (outcome === 'mayor_redirect') {
       const died = diedSeatId ? snapshot.find(s => s.seatId === diedSeatId) : undefined;
-      if (!died || !died.aliveAtDusk || died.seatId === imp.seatId) bad('Choose who dies instead of the Mayor');
+      if (!died || died.seatId === imp.seatId || died.seatId === target) bad('Choose another player for the redirect');
+      if (!suggestKill(imp.seatId, target, snapshot, night.facts).mayorTargeted) {
+        bad('This attack cannot be redirected.');
+      }
+      // A redirect moves the attack, not an automatic death. The new target's own protections still apply.
+      const redirected = suggestKill(imp.seatId, died!.seatId, snapshot, night.facts);
+      if (!redirected.diedSeatId) {
+        outcome = redirected.outcome;
+        diedSeatId = null;
+      }
     } else if (diedSeatId !== null) {
       bad('Nobody dies with that outcome');
     }
@@ -482,7 +503,11 @@ export async function confirmKill(db: Db, gameId: string, input: ConfirmedKill):
       abilityWorked: outcome !== 'poisoned_no_effect',
       roleChangeCause: starpass ? 'starpass' : 'ability',
     }));
-    await logEvent(tx, { gameId, phase, actor: 'st', type: 'kill_confirmed', payload: { outcome, diedSeatId, newImpSeatId } });
+    await logEvent(tx, {
+      gameId, phase, actor: 'st', type: 'kill_confirmed',
+      // A successful redirect already records its target as the player who died.
+      payload: { outcome, diedSeatId, newImpSeatId, ...(input.outcome === 'mayor_redirect' && !diedSeatId ? { redirectSeatId: input.diedSeatId } : {}) },
+    });
     return { ring: [game.st_channel_key] };
   });
 }
