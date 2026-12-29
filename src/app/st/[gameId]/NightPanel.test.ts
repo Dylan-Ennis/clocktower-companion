@@ -231,7 +231,7 @@ describe('the Evil Twin and the Fang Gu', () => {
   it('asks for the good twin, and cannot be confirmed without one', () => {
     const r = row({ step: step({ prefill: result({ outcome: 'recorded' }), choices: [{ kind: 'pick_twin', twins }] }) });
     const out = html(r);
-    expect(out).toContain('Who is the good twin?');
+    expect(out).toContain('You pick the good twin');
     expect(button(out, 'Confirm')).toContain('disabled=""');
     expect(dawnQuestion(nightOf(r), id => NAMES[id])).toContain('the good twin is still to be picked');
   });
@@ -245,8 +245,8 @@ describe('the Evil Twin and the Fang Gu', () => {
   it('says the sides the right way round when the Evil Twin is a good player', () => {
     const sides = { seats: Object.entries(NAMES).map(([id, displayName]) => ({ id, displayName, alignment: id === 's4' ? 'good' : 'evil' })) } as unknown as Partial<StView>;
     const picking = renderNight(nightOf(row({ step: step({ prefill: result({ outcome: 'recorded' }), choices: [{ kind: 'pick_twin', twins }] }) })), sides);
-    expect(picking).toContain('Which evil player is their twin?');
-    expect(picking).not.toContain('Who is the good twin?');
+    expect(picking).toContain('You pick their evil twin');
+    expect(picking).not.toContain('You pick the good twin');
     const done = renderNight(nightOf(row({ step: step({ confirmed: result({ outcome: 'recorded', infoFor: twins[0].infoFor }) }) })), sides);
     expect(done).toContain('Ann learns at dawn that Di is the Evil Twin but is good, and that they are the evil one of the pair.');
     expect(done).not.toContain('that they are the good twin');

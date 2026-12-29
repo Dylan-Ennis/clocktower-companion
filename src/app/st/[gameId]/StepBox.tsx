@@ -252,12 +252,13 @@ function Choice({ choice, result, victim, twin, goodHolder, nameOf, group, onPic
     }
     case 'pick_twin':
       return (
-        <div className="mt-2 max-w-xs">
-          <Select aria-label={goodHolder ? 'Evil twin' : 'Good twin'} value={twin ?? ''} onChange={e => onPick({ twin: e.target.value || undefined })}>
-            <option value="">{goodHolder ? 'Which evil player is their twin?' : 'Who is the good twin?'}</option>
+        <label className="mt-3 block max-w-xs text-sm text-gold">
+          {goodHolder ? 'You pick their evil twin (any evil player)' : 'You pick the good twin (any good player)'}
+          <Select value={twin ?? ''} onChange={e => onPick({ twin: e.target.value || undefined })}>
+            <option value="">Choose a player…</option>
             {choice.twins.map(t => <option key={t.seatId} value={t.seatId}>{nameOf(t.seatId)}</option>)}
           </Select>
-        </div>
+        </label>
       );
     case 'pick_victim':
       return (
