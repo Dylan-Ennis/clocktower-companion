@@ -270,28 +270,59 @@ describe('the Evil Twin and the Fang Gu', () => {
   });
 });
 
-describe('the Dawn button', () => {
-  const dawnButton = (html: string) => html.match(/<button[^>]*>Dawn<\/button>/)?.[0];
-  const evilTwin = row({ actingAs: 'eviltwin', characterId: 'eviltwin', submission: null });
-  const characters = [{ id: 'eviltwin', name: 'Evil Twin', team: 'minion' }, { id: 'po', name: 'Po', team: 'demon' }] as unknown as StView['characters'];
+describe('what the Storyteller must read before dawn', () => {
+  const button = (html: string, name: string) => html.match(new RegExp(`<button[^>]*>${name}</button>`))?.[0];
+  const unread = { key: 'k', done: false };
 
-  it('is greyed out, with the reason, while the good twin is not picked', () => {
-    const picking = row({ ...evilTwin, step: step({ choices: [{ kind: 'pick_twin', twins: [{ seatId: 's1', infoFor: [] }] }] }) });
-    const out = renderNight({ ...nightOf(picking), dawnWaitsFor: { seatId: 's4', actingAs: 'eviltwin' } }, { characters });
-    expect(dawnButton(out)).toContain('disabled=""');
-    expect(out).toContain('Pick the good twin in the Evil Twin’s box and confirm it. Then you can start the day.');
+  it('greys out Dawn and lists what is left, with a button beside the choice', () => {
+    const out = renderNight(nightOf(row({ review: unread })));
+    expect(button(out, 'Dawn')).toContain('disabled=""');
+    expect(out).toContain('Before dawn, read or confirm: Po (Di).');
+    expect(button(out, 'I understand')).toBeDefined();
   });
 
-  it('gives the reason for any other step dawn waits for', () => {
-    const out = renderNight({ ...nightOf(row()), dawnWaitsFor: { seatId: 's4', actingAs: 'po' } }, { characters });
-    expect(dawnButton(out)).toContain('disabled=""');
-    expect(out).toContain('Confirm the Po’s step. Then you can start the day.');
+  it('lets Dawn through once it is read, and says that an unconfirmed result does not happen', () => {
+    const out = renderNight(nightOf(row({ review: { ...unread, done: true }, step: step() })));
+    expect(button(out, 'Dawn')).not.toContain('disabled=""');
+    expect(button(out, 'I understand')).toBeUndefined();
+    expect(out).toContain('✓ Understood');
+    expect(out).toContain('Not confirmed, so nothing happens at dawn.');
   });
 
-  it('can be tapped when nothing is left', () => {
-    const out = renderNight(nightOf(evilTwin), { characters });
-    expect(dawnButton(out)).toBeDefined();
-    expect(dawnButton(out)).not.toContain('disabled=""');
-    expect(out).not.toContain('Then you can start the day');
+  it('offers no such button where the step must be confirmed', () => {
+    const picking = step({ choices: [{ kind: 'pick_twin', twins: [{ seatId: 's1', infoFor: [] }] }] });
+    const out = renderNight(nightOf(row({ step: picking, review: { ...unread, mustConfirm: true } })));
+    expect(button(out, 'Dawn')).toContain('disabled=""');
+    expect(button(out, 'I understand')).toBeUndefined();
+  });
+
+  it('says who is poisoned, drunk or under a Vortox, by whom, and the true answer', () => {
+    const info = { kind: 'chef', suggestion: null, sent: null, registrationPossible: true, note: null, trueText: 'TRUE ANSWER',
+      registers: [{ seatId: 's1', characterId: 'imp', asEvil: true, reading: 'OTHER ANSWER' }] };
+    const out = html(row({ review: unread, info, affected: [
+      { kind: 'poisoned', by: 'po', bySeatId: 's2' }, { kind: 'drunk', by: 'po', bySeatId: 's4' }, { kind: 'false_info', by: 'po', bySeatId: 's3' }, { kind: 'poisoned', by: null, bySeatId: null },
+    ] }));
+    expect(out).toContain('Di is poisoned by the Po (Bo). Their ability is not working. Anything you tell them can be true or false.');
+    expect(out).toContain('Di is drunk (Po).');
+    expect(out).toContain('Di must get false info: the Po (Cy) is in play.');
+    expect(out).toContain('Di is poisoned by you.');
+    expect(out).toContain('TRUE ANSWER');
+    expect(out).toContain('who can count as evil.');
+    expect(out).toContain('OTHER ANSWER');
+  });
+});
+
+describe('the "What happens" box', () => {
+  it('shows a turn with nothing to confirm in words, with the names in', () => {
+    const out = html(row({ happens: ['If {s2} nominates tomorrow, {s2} dies.'] }));
+    expect(out).toContain('What happens');
+    expect(out).toContain('If Bo nominates tomorrow, Bo dies.');
+  });
+
+  it('adds the note to a result, in place of "Nothing happens."', () => {
+    const out = html(row({ happens: ['{s3} is not the Demon.'], step: step({ prefill: result({ outcome: 'recorded' }) }) }));
+    expect(out).toContain('Cy is not the Demon.');
+    expect(out).not.toContain('Nothing happens.');
+    expect(out.match(/What happens/g)).toHaveLength(1);
   });
 });

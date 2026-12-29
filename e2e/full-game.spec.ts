@@ -3,6 +3,7 @@
 // its own API (with its own cookies) to keep the test quick, and its page is checked as it goes.
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import data from '../src/data/characters/trouble-brewing.json' with { type: 'json' };
+import { understandAllByApi } from './night';
 
 const NAMES = ['Ann', 'Bo', 'Cy', 'Di', 'Ed', 'Flo', 'Gus'];
 const ROLES = ['chef', 'empath', 'monk', 'washerwoman', 'soldier', 'poisoner', 'imp'];
@@ -106,6 +107,7 @@ test('a whole game, start to finish', async ({ browser }) => {
   }
 
   // ---------------------------------------------------------------- dawn: every phone gets one card
+  await understandAllByApi(st, `/api/games/${game.gameId}`);
   expect((await st.post(`/api/games/${game.gameId}/st/dawn`)).ok()).toBe(true);
   for (const [i, page] of phones.entries()) {
     await expect(page.getByRole('button', { name: 'Tap to reveal' })).toBeVisible();

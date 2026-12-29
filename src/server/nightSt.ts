@@ -1,25 +1,27 @@
 import type { Db } from '@/server/db';
-import { getCharacter, type SpecialStepKind } from '@/lib/characters';
+import { getCharacter, getScript, type SpecialStepKind } from '@/lib/characters';
 import { KILL_OUTCOMES, killSuggestion, suggestKill, type KillOutcome, type KillSuggestion } from '@/lib/rules/kill';
 import { moduleFor } from '@/lib/characters/abilities/registry';
 import { isImpaired } from '@/lib/characters/abilities/health';
 import { resolution } from '@/lib/characters/abilities/resolution';
-import { buildNightState, drunkAt, judgedAt, standingAt } from '@/lib/characters/abilities/state';
-import type { Resolution, StepChoice, StepResult } from '@/lib/characters/abilities/types';
-import { checkInfo, infoGivenOnNight, infoKindFor, infoNote, startInfoKindFor, suggestInfo, type InfoDraft, type InfoKind, type RavenPreset } from '@/lib/rules/info';
+import { buildNightState, conditionsBySeat, conditionsOf, drunkAt, judgedAt, standingAt } from '@/lib/characters/abilities/state';
+import type { Condition, DayRecord, Resolution, StepChoice, StepResult } from '@/lib/characters/abilities/types';
+import { checkInfo, infoGivenOnNight, infoKindFor, infoNote, startInfoKindFor, renderInfo, suggestInfo, type InfoContext, type InfoDraft, type InfoKind, type RavenPreset } from '@/lib/rules/info';
+import { canRegister } from '@/lib/rules/infoHelpers';
 import { triggeredPromptFor } from '@/lib/rules/prompts';
 import { extraDayOn } from '@/server/day';
 import { appearsDeadSql } from '@/server/effects';
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
 import {
-  actionPhaseColumn, duskWasSent, impKillPlan, loadNight, loadSnapshot, lockNightGame, needsImpRuling, nightNumber, requireNight, usesKillBox, wakesOnDeath,
+  actionPhaseColumn, duskWasSent, impKillPlan, loadNight, loadSnapshot, lockNightGame, nightNumber, requireNight, usesKillBox, wakesOnDeath,
   type LoadedAction, type LoadedNight, type NightGame, type PromptKind, type Rings, type SnapshotSeat,
 } from '@/server/nightLoad';
 import { releaseWaiting, syncRevivedPrompts, writePrompt } from '@/server/nightPrompts';
 import { answersOnTrigger, dropOwnNightInfo, hasInfoTurn, loadInfoGrimoire, sentInfoFor, startingInfoRevival, untoldChoices, type SentInfo } from '@/server/nightInfo';
+import { isRead, readKeys, reviewKey, saveRead, type Review } from '@/server/nightReview';
 import { isUuid } from '@/server/sql';
-import { applyResolution, genericStep, pendingImmediateChoice, requireKillUnlocked, resolvesImmediately, stepResults, toStepResult, undoStep, unsettledStep } from '@/server/steps';
+import { applyResolution, genericStep, pendingImmediateChoice, requireKillUnlocked, resolvesImmediately, stepResults, toStepResult, undoStep } from '@/server/steps';
 
 export type TriggerState = 'not_triggered' | 'ready' | 'sent' | 'submitted';
 export interface Submission {
@@ -84,11 +86,23 @@ export interface NightRowCharacter {
   raven: RavenPanel | null;
   /** The Demon who, as things stand, learns at dawn whom this player chose (the Lunatic): it has not read it in its question. */
   toldAtDawn: string[];
+  /** Poison, drunkenness or a Vortox, as they stand at this player's turn. */
+  affected?: Condition[];
+  /** What their turn does, in plain sentences. A player is written `{seatId}`. */
+  happens?: string[];
+  /** What the Storyteller must read before dawn: a choice, or info that something affects. Absent when there is nothing to read. */
+  review?: Review;
 }
 export interface InfoPanel {
   kind: InfoKind; suggestion: InfoDraft | null; sent: SentInfo | null; registrationPossible: boolean;
   /** A word for the ST when the pre-fill can't be the truth. */
   note: string | null;
+  /** The true answer as the player would read it. */
+  trueText?: string;
+  /** Players who may register differently (Spy, Recluse) where it matters here. `reading`: the answer counting them that way, when the app can tell. */
+  registers?: { seatId: string; characterId: string; asEvil: boolean; reading?: string }[];
+  /** The saved answer was true, and no longer is. It is never changed for the Storyteller. */
+  outdated?: true;
 }
 export interface RavenPanel {
   preset: RavenPreset | null;
@@ -107,10 +121,10 @@ export interface NightView {
   promptsOpen: boolean;
   canDusk: boolean;
   canDawn: boolean;
-  /** The step dawn may not pass over yet (such as the Evil Twin's pick): the Dawn button is greyed out until it is confirmed. */
-  dawnWaitsFor?: { seatId: string; actingAs: string };
   /** Current grimoire state, including players with no turn on the checklist. */
   impairedSeatIds: string[];
+  /** What affects each player: poisoned, drunk, or a Vortox's false info. */
+  conditions?: Record<string, Condition[]>;
   /** Dusk prompts only (real and decoy alike). */
   progress: { submitted: number; total: number; waitingOnSeatIds: string[] };
   /**
@@ -178,8 +192,8 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
   const prompts = await promptStates(db, gameId, phase);
   const tonight = await loadNight(db, gameId, phase, snapshot);
   const { facts, actions, overrides } = tonight;
-  const { rows: died } = await db.query<{ seat_id: string; is_alive: boolean; cause: string }>(
-    `select s.id as seat_id, s.is_alive, d.cause from deaths d join seats s on s.game_id = d.game_id and s.player_id = d.player_id
+  const { rows: died } = await db.query<{ seat_id: string; is_alive: boolean; cause: string; by_player_id: string | null }>(
+    `select s.id as seat_id, s.is_alive, d.cause, d.caused_by_player_id as by_player_id from deaths d join seats s on s.game_id = d.game_id and s.player_id = d.player_id
      where d.game_id = $1 and d.phase = $2 and not ${appearsDeadSql('s')}`, [gameId, phase]);
   const diedTonight = new Set(died.map(d => d.seat_id));
   const killedByDemon = new Set(died.filter(d => d.cause === 'demon_kill' && !d.is_alive).map(d => d.seat_id));
@@ -209,13 +223,17 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
   const infoPanel = (seatId: string, kind: InfoKind, revivalActionId: string | null, repeat?: boolean): InfoPanel => {
     const ctx = contextFor(seatId, repeat);
     const suggestion = suggestInfo(kind, ctx);
+    const spoken = suggestion && !['grimoire', 'minion_info', 'demon_info'].includes(suggestion.type);
     const seesGrimoire = getCharacter(kind).actionType === 'see_grimoire';
     const mine = (sentInfo.get(seatId) ?? []).filter(i => (i.revivalActionId ?? null) === revivalActionId && !!i.repeat === !!repeat
       && (seesGrimoire ? i.infoType === 'grimoire' : !(onTeam(seatId) && ['minion_info', 'demon_info'].includes(i.infoType))));
+    const sent = mine[mine.length - 1] ?? null;
     return {
       kind,
       suggestion,
-      sent: mine[mine.length - 1] ?? null,
+      sent,
+      ...(spoken ? { trueText: renderInfo(kind, suggestion, ctx), registers: registersIn(kind, suggestion, ctx) } : {}),
+      ...(sent && !sent.released && !sent.counted && sent.truth === 'true' && checkInfo(kind, sent.draft, ctx).truth === 'false' ? { outdated: true as const } : {}),
       registrationPossible: suggestion ? checkInfo(kind, suggestion, ctx).involvesRegistration : false,
       note: infoNote(kind, ctx),
     };
@@ -228,6 +246,12 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
   };
 
   const untold = await untoldChoices(db, gameId, phase, tonight, snapshot);
+  const read = await readKeys(db, gameId, phase);
+  const { storytellerRulings: toldByHand } = getScript(tonight.scriptId);
+  const day = toldByHand && night > 1 ? await dayRecord(db, gameId, `D${night - 1}`) : null;
+  const atDusk = buildNightState(tonight, 0).seats;
+  const current = buildNightState(tonight, tonight.steps.length);
+  const conditions = conditionsBySeat(current);
   const rows: NightRow[] = await Promise.all(tonight.checklist.map(async (step): Promise<NightRow> => {
     if (step.kind !== 'character') {
       return { kind: 'special', step: step.kind, sent: teamSent.some(i => i.infoType === step.kind) };
@@ -252,7 +276,7 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
     const state = buildNightState(tonight, judgedAt(tonight.steps, index));
     const standing = standingAt(state, step.seatId);
     const gainedAbility = tonight.steps[index]?.gainedAbility;
-    return {
+    const row: NightRowCharacter = {
       kind: 'character',
       seatId: step.seatId,
       characterId: step.characterId,
@@ -316,11 +340,27 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
             };
           })()
         : null,
+      affected: conditionsOf(state, step.seatId),
     };
+    // Once a character change is saved, what is left to do about it is done.
+    const me = state.seats.find(s => s.seatId === step.seatId);
+    if (me && !(moduleFor(step.actingAs).changesCharacter && generic?.confirmed)) {
+      const happens = moduleFor(step.actingAs).explain?.({
+        // Someone marked dead by hand is dead at their turn too, whatever the order of the steps says.
+        me: { ...me, alive: me.alive && !stillDead.has(step.seatId) },
+        action: realPrompt && dusk?.submitted_at && own ? own : null,
+        state, atDusk, conditions, day, worked: row.worked, killedByDemon: killedByDemon.has(step.seatId),
+        mustLie: row.affected!.some(c => c.kind === 'false_info'),
+        kills: (generic?.confirmed ?? generic?.prefill)?.deaths.map(d => d.seatId) ?? [],
+      });
+      if (happens?.length) row.happens = happens;
+    }
+    const playerId = snapshot.find(s => s.seatId === step.seatId)?.playerId;
+    const killedByHand = died.some(d => d.cause === 'demon_kill' && d.by_player_id === playerId && own?.targetSeatIds.includes(d.seat_id));
+    const review = reviewOf(row, { killedByHand, toldByHand: !!toldByHand, dead: stillDead.has(step.seatId), read });
+    return review ? { ...row, review } : row;
   }));
 
-  const unsettled = unsettledStep(tonight)?.step;
-  const current = buildNightState(tonight, tonight.steps.length);
   const impairedSeatIds = current.seats.filter(s => isImpaired(s.seatId, current.effects)).map(s => s.seatId);
   const duskPrompts = snapshot.map(s => prompts.find(p => p.seat_id === s.seatId && p.kind === 'after_swap' && !p.closed_at)
     ?? prompts.find(p => p.seat_id === s.seatId && p.kind === 'repeat' && !p.closed_at)
@@ -331,9 +371,9 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
     isNight: true,
     promptsOpen: true,
     canDusk: false,
-    canDawn: held.length === 0 && !pendingImmediateChoice(tonight) && !needsImpRuling(tonight) && (!plan?.outOfDate || !!saveAtDawn),
-    ...(unsettled ? { dawnWaitsFor: { seatId: unsettled.seatId, actingAs: unsettled.actingAs } } : {}),
+    canDawn: held.length === 0 && !pendingImmediateChoice(tonight) && (!plan?.outOfDate || !!saveAtDawn),
     impairedSeatIds,
+    conditions,
     progress: {
       submitted: duskPrompts.filter(p => p?.submitted_at || p?.closed_at).length,
       total: snapshot.length,
@@ -342,6 +382,67 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
     held,
     rows,
   };
+}
+
+/** Who nominated and who voted yes on this day. A total typed in without names leaves `votesComplete` false. */
+async function dayRecord(db: Db, gameId: string, phase: string): Promise<DayRecord> {
+  const { rows } = await db.query<{ nominator: string; vote_count: number; named: number; voters: string[] | null }>(
+    `select ns.id as nominator, n.vote_count, coalesce(sum(v.weight), 0)::int as named, array_remove(array_agg(vs.id), null) as voters
+     from nominations n join seats ns on ns.game_id = n.game_id and ns.player_id = n.nominator_id
+     left join votes v on v.nomination_id = n.id and v.voted_yes
+     left join seats vs on vs.game_id = n.game_id and vs.player_id = v.voter_id
+     where n.game_id = $1 and n.phase = $2
+     group by n.id, ns.id`, [gameId, phase]);
+  return {
+    nominatorSeatIds: rows.map(r => r.nominator), yesVoterSeatIds: rows.flatMap(r => r.voters ?? []),
+    votesComplete: rows.every(r => r.named === r.vote_count),
+  };
+}
+
+/** The players who may register differently where it matters for this answer, one at a time. */
+function registersIn(kind: InfoKind, suggestion: InfoDraft, ctx: InfoContext): NonNullable<InfoPanel['registers']> {
+  const able = ctx.seats.filter(s => canRegister(ctx, s));
+  return able.flatMap(seat => {
+    const others = able.filter(s => s !== seat).map(s => s.seatId);
+    if (!checkInfo(kind, suggestion, { ...ctx, poisonedSeatIds: [...ctx.poisonedSeatIds, ...others] }).involvesRegistration) return [];
+    const alignment = moduleFor(seat.characterId).registersAs?.alignment;
+    const who = { seatId: seat.seatId, characterId: seat.characterId, asEvil: alignment === 'evil' };
+    const as = suggestInfo(kind, { ...ctx, seats: ctx.seats.map(s => (s === seat ? { ...s, alignment } : s)) });
+    if (suggestion.type !== 'number' || as?.type !== 'number' || moduleFor(kind).needsRedHerring) return [who];
+    // A count that comes out the same either way: they change nothing.
+    return as.number === suggestion.number ? [] : [{ ...who, reading: renderInfo(kind, as, ctx) }];
+  });
+}
+
+/** What this row asks the Storyteller to read before dawn, or null. Confirming what happens by hand counts as reading it. */
+function reviewOf(row: NightRowCharacter, on: { killedByHand: boolean; toldByHand: boolean; dead: boolean; read: Set<string> }): Review | null {
+  const { info, kill, step } = row;
+  const affected = (row.affected?.length ?? 0) > 0;
+  // On a script whose info the app does not send, only a Townsfolk who learns something tonight (not a living Sage).
+  const learns = info ? !!(info.suggestion || info.sent) && !info.sent?.released
+    : on.toldByHand && !on.dead && getCharacter(row.actingAs).team === 'townsfolk'
+      && (!!row.happens?.length || getCharacter(row.actingAs).actionType === 'info_only');
+  const needed = row.realPrompt ? !!row.submission : learns && (affected || !!info?.registers?.length);
+  const picking = !!step && !step.confirmed && step.choices.some(c => c.kind === 'pick_twin');
+  if (!needed && !picking && !info?.outdated && !step?.outOfDate) return null;
+  const key = reviewKey(row);
+  const byHand = on.killedByHand || (!!kill?.confirmed && (!kill.outOfDate || !!kill.saveAtDawn))
+    || (!!step?.confirmed && !step.automatic && !step.outOfDate);
+  const mustConfirm = picking || !!step?.outOfDate || (!!kill?.outOfDate && !kill.saveAtDawn);
+  return { key, done: !mustConfirm && (byHand || on.read.has(key)), ...(byHand && !mustConfirm ? { confirmed: true as const } : {}), ...(mustConfirm ? { mustConfirm: true as const } : {}) };
+}
+
+/** The Storyteller has read a row ("I understand"). The key is what their screen showed, so a tick never covers something newer. */
+export async function understandRow(db: Db, gameId: string, input: { seatId: string; key: string }): Promise<Rings> {
+  return db.transaction(async tx => {
+    const game = await lockNightGame(tx, gameId);
+    const phase = requireNight(game);
+    const row = (await nightView(tx, gameId)).rows.find(r => r.kind === 'character' && r.seatId === input.seatId && r.review?.key === input.key);
+    if (row?.kind !== 'character') throw new AppError('INVALID_STATE', 'This changed just now. Read it again.');
+    if (row.review!.mustConfirm) throw new AppError('INVALID_STATE', 'Confirm this step first.');
+    if (!isRead(row)) await saveRead(tx, { gameId, phase, seatId: input.seatId, key: input.key });
+    return { ring: [game.st_channel_key] };
+  });
 }
 
 function seatIn(snapshot: SnapshotSeat[], seatId: string): SnapshotSeat {

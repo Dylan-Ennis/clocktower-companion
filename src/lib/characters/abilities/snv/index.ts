@@ -1,18 +1,14 @@
-import { charactersForScript, getCharacter } from '@/lib/characters';
-import { nearestLiving } from '@/lib/rules/infoHelpers';
+import { charactersForScript } from '@/lib/characters';
+import { demonAttack } from '../deaths';
 import { isHealthy } from '../health';
 import { resolution } from '../resolution';
 import type { CharacterModule } from '../types';
 import { eviltwin } from './eviltwin';
+import { explanations, nearestTownsfolk } from './explain';
 import { fanggu } from './fanggu';
 import { snakecharmer } from './snakecharmer';
 
 const SCRIPT = 'sects-and-violets';
-
-// Death doesn't change which Townsfolk are closest in each direction.
-function neighbours(seats: { seatId: string; characterId: string }[], seatId: string) {
-  return nearestLiving(seats, seatId, s => getCharacter(s.characterId).team === 'townsfolk').map(s => s.seatId);
-}
 
 const rules: Partial<Record<string, Omit<CharacterModule, 'id'>>> = {
   eviltwin,
@@ -42,11 +38,12 @@ const rules: Partial<Record<string, Omit<CharacterModule, 'id'>>> = {
   cerenovus: { promptGoodCharacter: true, dayChoice: 'claim' },
   witch: { dayChoice: 'curse', wakes: ({ livingAtDusk }) => livingAtDusk === undefined || livingAtDusk > 3 },
   pithag: { changesCharacter: true },
-  vortox: { needsDailyExecution: true },
-  vigormortis: { outsiderShifts: [-1], capsOutsiderReduction: true, retainsKilledMinions: neighbours },
+  vortox: { needsDailyExecution: true, falsifiesTownsfolk: true, resolve: demonAttack },
+  vigormortis: { outsiderShifts: [-1], capsOutsiderReduction: true, retainsKilledMinions: nearestTownsfolk, resolve: demonAttack },
   nodashii: {
+    resolve: demonAttack,
     ongoingEffects(holder, seats) {
-      return neighbours(seats, holder.seatId)
+      return nearestTownsfolk(seats, holder.seatId)
         .map(seatId => ({
           seatId, effect: 'poisoned', sourceSeatId: holder.seatId, sourceCharacterId: holder.characterId,
           needsLiveSource: true, needsHealthySource: true,
@@ -56,4 +53,4 @@ const rules: Partial<Record<string, Omit<CharacterModule, 'id'>>> = {
 };
 
 export const sectsAndVioletsModules: CharacterModule[] = charactersForScript(SCRIPT)
-  .map(({ id }) => ({ id, ...rules[id] }));
+  .map(({ id }) => ({ id, explain: explanations[id], ...rules[id] }));

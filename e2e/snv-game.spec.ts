@@ -2,6 +2,7 @@ import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { strFromU8, unzipSync } from 'fflate';
 import type { StView } from '../src/server/stView';
 import { expectCharacterPdf } from './characterPdf';
+import { understandAll } from './night';
 
 test.use({ actionTimeout: 25000 });
 
@@ -204,6 +205,7 @@ test('Sects & Violets plays as a regular game through a secret swap, executions 
       currentCharacterId: 'snakecharmer', alignment: 'good',
     });
 
+    await understandAll(page);
     await confirm(page, 'Dawn');
     await expect(page.getByRole('heading', { name: 'Day 1', exact: true }).first()).toBeVisible();
     await executeByVote(page, api + '/st', 'Basil', 'Finch', 4);
@@ -214,10 +216,11 @@ test('Sects & Violets plays as a regular game through a secret swap, executions 
     await pickPlayer(phone('Cora'), 'Devin');
     const demonRow = page.getByRole('listitem').filter({ hasText: 'Vortox · Cora' });
     await expect(demonRow).toContainText('Chose Devin');
-    await confirm(page, 'Record Demon kill');
-    await expect(button(page, 'Record Demon kill')).toHaveCount(0);
+    await demonRow.getByRole('button', { name: 'Confirm', exact: true }).click();
+    await expect(demonRow.getByRole('button', { name: 'Change', exact: true })).toBeVisible();
     await expect.poll(async () => (await view()).seats.find(s => s.displayName === 'Devin')?.isAlive).toBe(false);
     await expect(phone('Devin').getByText('You are dead · ghost vote ready', { exact: true })).toHaveCount(0);
+    await understandAll(page);
     await confirm(page, 'Dawn');
     await expect(page.getByRole('heading', { name: 'Day 2', exact: true }).first()).toBeVisible();
     await expect(phone('Devin').getByText('You are dead · ghost vote ready', { exact: true })).toBeVisible();

@@ -4,7 +4,6 @@ import type { CharacterModule } from '../types';
 export const empath: CharacterModule = {
   id: 'empath',
   info: {
-    followsNight: true,
     suggest: ctx => ({ type: 'number', number: livingNeighbours(ctx).filter(isEvil).length }),
     check: (draft, ctx) => checkDraft(draft, ctx, {
       number: n => {

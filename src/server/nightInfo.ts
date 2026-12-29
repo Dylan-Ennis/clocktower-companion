@@ -1,6 +1,6 @@
 import type { Db } from '@/server/db';
 import { getCharacter } from '@/lib/characters';
-import { effectCounts, isHealthy } from '@/lib/characters/abilities/health';
+import { effectCounts } from '@/lib/characters/abilities/health';
 import { countsLaterWake } from '@/lib/characters/abilities/jinxes';
 import { buildNightState } from '@/lib/characters/abilities/state';
 import type { EffectKind } from '@/lib/characters/abilities/types';
@@ -617,19 +617,6 @@ export async function recheckInfoAtDawn(tx: Db, gameId: string, phase: string): 
       if (seat) await syncInfoEffects(tx, { gameId, phase, snapshot, seat, kind, draft, ctx, revivalActionId: r.step_action_id });
     }
     const check = checkInfo(kind, draft, ctx);
-    // A previously accurate reading can go stale if the ST confirmed the kill after saving it.
-    // Preserve deliberate misinformation and registration calls, including a poisoned player's answer.
-    const receiver = ctx.seats.find(s => s.seatId === r.seat_id);
-    if (r.truth === 'true' && check.truth === 'false' && !check.involvesRegistration && receiver
-      && moduleOrNull(kind)?.info?.followsNight && isHealthy(receiver, ctx.effects)) {
-      const fresh = suggestInfo(kind, ctx);
-      if (fresh?.type === 'number') {
-        await tx.query('update info_given set shown_number = $2, info_text = $3 where id = $1',
-          [r.id, fresh.number, renderInfo(kind, fresh, ctx)]);
-        await logEvent(tx, { gameId, phase, actor: 'system', type: 'info_sent', payload: { seatId: r.seat_id, draft: fresh, auto: true } });
-        continue;
-      }
-    }
     // A Spy or Recluse in the answer is the ST's call ("counts as true"); don't overrule it here.
     if (check.involvesRegistration || check.truth === r.truth) continue;
     await tx.query('update info_given set info_is_true = $2 where id = $1', [r.id, check.truth]);

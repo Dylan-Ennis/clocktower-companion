@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { Button, Select } from '@/components/ui';
 import { moduleOrNull } from '@/lib/characters/abilities/registry';
 import type { EffectKind, NightRowCharacter, StepChoice, StepResult } from './types';
-import { listed } from './words';
+import { listed, withNames } from './words';
 
 type Act = (fn: () => Promise<unknown>) => Promise<void>;
 type Post = (path: string, body?: unknown) => Promise<unknown>;
@@ -76,6 +76,22 @@ function sentences(r: StepResult, actor: string, { nameOf, charName, night }: Na
   return said.length ? said : ['Nothing happens.'];
 }
 
+/** The result, then what else this character's turn means ("If nobody is executed tomorrow, evil wins."). */
+function withNotes(lines: string[], row: NightRowCharacter, { nameOf }: Names): string[] {
+  const notes = (row.happens ?? []).map(l => withNames(l, nameOf));
+  return [...lines.filter(l => !notes.length || l !== 'Nothing happens.'), ...notes];
+}
+
+/** The same box for a turn with nothing to confirm: what it does, in words. */
+export function HappensBox({ row, nameOf }: { row: NightRowCharacter; nameOf: Names['nameOf'] }) {
+  return (
+    <div className="mt-3 rounded-lg border border-azure/40 bg-azure/10 p-3">
+      <p className="font-display text-xs uppercase tracking-[0.2em] text-gold">What happens</p>
+      <Lines lines={row.happens!.map(l => withNames(l, nameOf))} />
+    </div>
+  );
+}
+
 /** What the Storyteller picked for each choice. */
 interface Picks {
   drunk?: string;
@@ -123,7 +139,8 @@ export function StepBox({ row, actor, names, act, post }: { row: NightRowCharact
         <p className="font-display text-xs uppercase tracking-[0.2em] text-gold">{step.automatic ? 'Resolved automatically' : 'Confirmed'}</p>
         {row.gainedAbility
           ? <p className="mt-1">{names.nameOf(row.seatId)} gains the {names.charName(row.gainedAbility)} ability.</p>
-          : <Lines lines={sentences(step.confirmed, actor, names, survivors, row.worked)} />}
+          : <Lines lines={withNotes(sentences(step.confirmed, actor, names, survivors, row.worked), row, names)} />}
+        {row.gainedAbility && <Lines lines={withNotes([], row, names)} />}
         {!step.automatic && !step.locked && <ChangeButton row={row} act={act} post={post} />}
       </div>
     );
@@ -160,7 +177,7 @@ function StepForm({ row, actor, names, act, post }: { row: NightRowCharacter; ac
       {outOfDate && confirmed && (
         <p className="mt-1 text-sm text-mist">Something has changed since. You confirmed: {sentences(confirmed, actor, names).join(' ')}</p>
       )}
-      <Lines lines={noTwin ? ['Pick the good twin. Both twins learn at dawn who the other is, and their character.'] : toPick ? [`The ${actor}’s ability kills someone tonight: you say who.`] : sentences(result, actor, names, preview?.survivors ?? survivors, row.worked)} />
+      <Lines lines={noTwin ? ['Pick the good twin. Both twins learn at dawn who the other is, and their character.'] : toPick ? [`The ${actor}’s ability kills someone tonight: you say who.`] : withNotes(sentences(result, actor, names, preview?.survivors ?? survivors, row.worked), row, names)} />
       {choices.map(c => <Choice key={c.kind} choice={c} result={result} victim={picks.victim} twin={picks.twin} nameOf={names.nameOf} group={`${row.seatId}-${c.kind}`} onPick={pick} />)}
       <div className="mt-3 flex flex-wrap items-center gap-x-4">
         <Button block={false} disabled={toPick} onClick={() => act(() => post('step', { seatId: row.seatId, result, repeat: row.repeat, afterSwap: row.afterSwap }))}>

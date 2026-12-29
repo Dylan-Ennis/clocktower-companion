@@ -9,7 +9,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ gameId: string
     const { gameId } = await ctx.params;
     const db = await getDb();
     await requireStoryteller(db, req, gameId);
-    const r = await dawn(db, gameId);
+    const r = await dawn(db, gameId, { requireRead: true });
     await ring(r.ring);
     return json({ ok: true });
   });

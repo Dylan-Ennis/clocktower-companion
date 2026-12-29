@@ -15,7 +15,8 @@ import { abilityGrants } from '@/server/travellerAbilityState';
 import { autoSendInfoAtDawn, dropInfoForTheDeadAtDawn, recheckInfoAtDawn, tellChoicesAtDawn } from '@/server/nightInfo';
 import { duskWasSent, impKillPlan, loadNight, loadSnapshot, loadWakeFacts, lockNightGame, needsImpRuling, nightNumber, requireNight, usesKillBox, wakesOnDeath, type NightGame, type Rings } from '@/server/nightLoad';
 import { HIDDEN_PROMPT } from '@/server/nightPhone';
-import { reconcileRavenkeeper } from '@/server/nightSt';
+import { isRead } from '@/server/nightReview';
+import { nightView, reconcileRavenkeeper } from '@/server/nightSt';
 import { loadPromptHistory, writePrompt, writeRepeatPrompt } from '@/server/nightPrompts';
 import { genericStep, hasOutOfDateStep, pendingImmediateChoice, resolvesImmediately, unsettledStep } from '@/server/steps';
 
@@ -139,8 +140,12 @@ async function releaseDawnCards(tx: Db, gameId: string, phase: string): Promise<
     [gameId, phase]);
 }
 
-/** The ST's Dawn: records tonight's effects, closes the prompts and starts the day. */
-export async function dawn(db: Db, gameId: string): Promise<Rings> {
+/**
+ * The ST's Dawn: records tonight's effects, closes the prompts and starts the day. With
+ * `requireRead` (the real button) every choice and every affected answer must have been read first;
+ * one read but not confirmed then has no result: nobody dies.
+ */
+export async function dawn(db: Db, gameId: string, { requireRead = false } = {}): Promise<Rings> {
   return db.transaction(async tx => {
     const game = await lockNightGame(tx, gameId);
     const phase = requireNight(game);
@@ -156,7 +161,11 @@ export async function dawn(db: Db, gameId: string): Promise<Rings> {
     if (held.length) throw new AppError('INVALID_STATE', 'The Demon’s prompt is still hidden. Release it first.');
     let night = await loadNight(tx, gameId, phase, snapshot);
     if (pendingImmediateChoice(night)) throw new AppError('INVALID_STATE', 'Finish the earlier night choices and rulings before dawn.');
-    if (needsImpRuling(night)) {
+    if (requireRead) {
+      const unread = (await nightView(tx, gameId)).rows.flatMap(r => (r.kind === 'character' && !isRead(r) ? [getCharacter(r.actingAs).name] : []));
+      if (unread.length) throw new AppError('INVALID_STATE', `Read these night steps before dawn: ${unread.join(', ')}.`);
+    }
+    if (!requireRead && needsImpRuling(night)) {
       throw new AppError('INVALID_STATE', 'Confirm the Imp’s choice before dawn.');
     }
     if (night.actions.some(a => a.kind !== 'repeat' && usesKillBox(a.actingAs) && a.outcome && impKillPlan(night, snapshot, a).outOfDate)) {
@@ -167,7 +176,7 @@ export async function dawn(db: Db, gameId: string): Promise<Rings> {
       night = await loadNight(tx, gameId, phase, snapshot);
     }
     const unsettled = unsettledStep(night);
-    if (unsettled) throw new AppError('INVALID_STATE', `Finish the ${getCharacter(unsettled.step.actingAs).name}’s step before dawn.`);
+    if (unsettled && (!requireRead || unsettled.suggestion.choices.some(c => c.kind === 'pick_twin'))) throw new AppError('INVALID_STATE', `Finish the ${getCharacter(unsettled.step.actingAs).name}’s step before dawn.`);
     if (hasOutOfDateStep(night)) throw new AppError('INVALID_STATE', 'Check the steps marked out of date');
     if (game.script_id === 'trouble-brewing') {
       const raven = night.steps.find(s => wakesOnDeath(s.actingAs) && !s.action);

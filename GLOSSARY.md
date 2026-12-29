@@ -56,3 +56,6 @@ Terms that came up while building this project, one line each.
 - **Race condition:** a bug that appears only when two things happen at nearly the same time, such as two players calling an exile at once.
 - **Reproduce (repro):** to make a reported bug happen again on purpose, step by step, so you can prove what causes it and later prove it is fixed.
 - **Precondition check (guard):** a test at the start of an action that refuses to go on until something is done, such as Dawn waiting for the good twin to be picked.
+- **Acknowledgement:** a tap that says "I have seen this", without doing anything else. Hospitals and airports use them for alarms, so nobody can say they missed one.
+- **Hash:** a short code worked out from some text. If the text changes, so does the code, so the app can tell that what the Storyteller read is no longer what is on the screen.
+- **Human in the loop:** a design where the app works out a result, and a person decides whether it happens.

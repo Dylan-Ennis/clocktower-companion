@@ -340,7 +340,6 @@ describe('the Imp’s kill and the Ravenkeeper', () => {
 
   it('requires a ruling on a submitted Imp choice before dawn', async () => {
     await submit('imp', 'chef');
-    expect((await nightView(db, g.gameId)).canDawn).toBe(false);
     await expect(dawn(db, g.gameId)).rejects.toMatchObject({ code: 'INVALID_STATE' });
     await confirmKill(db, g.gameId, { outcome: 'kill_succeeded', diedSeatId: id('chef'), newImpSeatId: null });
     expect((await nightView(db, g.gameId)).canDawn).toBe(true);

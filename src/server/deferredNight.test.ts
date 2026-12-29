@@ -102,13 +102,13 @@ describe('on the server', () => {
     await submitPrompt(db, imp, { promptId: p.promptId, targetSeatIds: [g.seatOf('chef').id] });
     await confirmKill(db, g.gameId, { outcome: 'kill_succeeded', diedSeatId: g.seatOf('chef').id, newImpSeatId: null });
     await dawn(db, g.gameId);
-    expect(await truth()).toBe(poisoned ? 'false' : 'true');
+    expect(await truth()).toBe('false'); // kept as the Storyteller saved it
     const card = await revealNext(db, g.seatOf('empath'));
-    expect(card).toMatchObject({ kind: 'info', text: poisoned ? '0 of your living neighbours are evil.' : '1 of your living neighbours is evil.' });
+    expect(card).toMatchObject({ kind: 'info', text: '0 of your living neighbours are evil.' });
     // The change is on the record (review Minor 4), and cards already shown are untouched.
     const { rows: ev } = await db.query<{ payload: { from: string; to: string } }>(
       `select payload from events where game_id = $1 and type = 'info_truth_rechecked'`, [g.gameId]);
-    expect(ev.map(e => [e.payload.from, e.payload.to])).toEqual(poisoned ? [['true', 'false']] : []);
+    expect(ev.map(e => [e.payload.from, e.payload.to])).toEqual([['true', 'false']]);
     const { rows: roles } = await db.query<{ n: number }>(
       `select count(*)::int as n from info_given where game_id = $1 and info_type = 'role' and info_is_true <> 'true' and player_id <> $2`,
       [g.gameId, g.seatOf('empath').playerId]);

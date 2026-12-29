@@ -1,6 +1,7 @@
 import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import type { StView } from '../src/server/stView';
 import { expectCharacterPdf } from './characterPdf';
+import { understandAll } from './night';
 
 // At seven players the Godfather adds the Lunatic. Ed sees Shabaloth and Gus is the real Demon.
 const CAST = [
@@ -116,6 +117,7 @@ test('a seven-player Bad Moon Rising game ends with good winning', async ({ brow
     const pukka = row('Pukka · Gus');
     const dusk = () => confirmAction(stPage, 'Dusk: send prompts', /^Dusk:/);
     const dawn = async (day: number) => {
+      await understandAll(stPage);
       await confirmAction(stPage, 'Dawn', /^Dawn/);
       await expect(stPage.getByRole('heading', { name: `Day ${day}`, exact: true }).first()).toBeVisible();
       for (const phone of Object.values(phones)) {
@@ -246,6 +248,7 @@ test('an open night question is covered again when a revival changes it', async 
 
     await stPage.goto('/st/' + gameId);
     await confirmAction(stPage, 'Dusk: send prompts', /^Dusk:/);
+    await understandAll(stPage);
     await confirmAction(stPage, 'Dawn', /^Dawn/);
     await putOnBlock(stPage, 'Cy', 'Ann', 4);
     await confirmAction(stPage, 'Execute Ann', 'Execute Ann?');

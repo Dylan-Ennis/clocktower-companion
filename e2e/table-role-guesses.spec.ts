@@ -1,4 +1,5 @@
 import { expect, test, type APIRequestContext, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { understandAllByApi } from './night';
 
 const NAMES = ['Ann', 'Bo', 'Cy', 'Di', 'Ed', 'Flo', 'Gus'];
 const CASTS = {
@@ -52,6 +53,7 @@ test('a private seat guess survives reload and can be changed or cleared without
   try {
     const { api, gameId, roomCode, gamePhones } = await makeGame(browser, page.request, contexts, 'trouble-brewing');
     await expect(await page.request.post(api + '/st/dusk')).toBeOK();
+    await understandAllByApi(page.request, api);
     await expect(await page.request.post(api + '/st/dawn')).toBeOK();
     for (const phone of gamePhones) await expect(await phone.request.post(api + '/reveal')).toBeOK();
     const ann = await gamePhones[0].newPage();

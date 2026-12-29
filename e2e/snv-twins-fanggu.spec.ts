@@ -1,5 +1,6 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import type { StView } from '../src/server/stView';
+import { understandAll } from './night';
 
 test.use({ actionTimeout: 25000 });
 
@@ -46,7 +47,7 @@ test('both twins learn each other at dawn, and the Fang Gu passes itself on to a
     const twin = page.getByRole('listitem').filter({ hasText: 'Evil Twin · Basil' });
     await expect(twin.getByRole('button', { name: 'Confirm', exact: true })).toBeDisabled();
     await expect(button(page, 'Dawn')).toBeDisabled();
-    await expect(page.getByText('Pick the good twin in the Evil Twin’s box and confirm it.')).toBeVisible();
+    await expect(page.getByText('Before dawn, read or confirm: Evil Twin (Basil).')).toBeVisible();
     expect((await page.request.post(api + '/st/dawn')).ok()).toBe(false);
     await page.screenshot({ path: info.outputPath('1-pick-twin.png'), fullPage: true });
     await twin.getByLabel('Good twin').selectOption({ label: 'Ada' });
@@ -57,6 +58,7 @@ test('both twins learn each other at dawn, and the Fang Gu passes itself on to a
     await expect(grimoire.getByText('Good twin · paired with Basil')).toBeVisible();
     await expect(button(page, 'Dawn')).toBeEnabled();
     await page.screenshot({ path: info.outputPath('2-picked.png'), fullPage: true });
+    await understandAll(page);
     await confirm(page, 'Dawn');
     await expect(page.getByText(/If Ada is executed, evil wins\./)).toBeVisible();
     await page.screenshot({ path: info.outputPath('3-day-twins.png'), fullPage: true });
@@ -85,6 +87,7 @@ test('both twins learn each other at dawn, and the Fang Gu passes itself on to a
     await page.screenshot({ path: info.outputPath('4-jump.png'), fullPage: true });
     await attack.getByRole('button', { name: 'Confirm', exact: true }).click();
     await expect(attack.getByRole('button', { name: 'Change', exact: true })).toBeVisible();
+    await understandAll(page);
     await confirm(page, 'Dawn');
     await expect.poll(async () => (await view()).seats.map(s => [s.displayName, s.currentCharacterId, s.alignment, s.isAlive])).toEqual(expect.arrayContaining([
       ['Ember', 'fanggu', 'evil', true], ['Finch', 'fanggu', 'evil', false],

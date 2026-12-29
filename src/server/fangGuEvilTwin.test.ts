@@ -112,12 +112,12 @@ describe('Evil Twin', () => {
   it('says dawn is waiting for the pick, until it is made and again when it is undone', async () => {
     await play();
     await choose('philosopher', []);
-    const waitsFor = async () => (await nightView(db, game.gameId)).dawnWaitsFor;
-    expect(await waitsFor()).toEqual({ seatId: idOf('eviltwin'), actingAs: 'eviltwin' });
+    const waitsFor = async () => { const { review } = (await row('eviltwin'))!; return review && !review.done ? review.mustConfirm : undefined; };
+    expect(await waitsFor()).toBe(true);
     await pairTwins();
     expect(await waitsFor()).toBeUndefined();
     await undoGenericStep(db, game.gameId, idOf('eviltwin'));
-    expect(await waitsFor()).toEqual({ seatId: idOf('eviltwin'), actingAs: 'eviltwin' });
+    expect(await waitsFor()).toBe(true);
   });
 
   it('marks the good twin in the grimoire from the pick on, and keeps the mark when the Evil Twin dies', async () => {

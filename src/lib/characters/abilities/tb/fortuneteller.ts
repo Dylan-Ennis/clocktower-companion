@@ -13,7 +13,6 @@ export const fortuneteller: CharacterModule = {
   id: 'fortuneteller',
   needsRedHerring: true,
   info: {
-    followsNight: true,
     suggest: ctx => (ctx.picks.length === 2 ? { type: 'number', number: yes(ctx) ? 1 : 0 } : null),
     check: (draft, ctx) => checkDraft(draft, ctx, {
       number: n => {

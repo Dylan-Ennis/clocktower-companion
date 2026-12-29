@@ -6,9 +6,9 @@
 import { getCharacter } from '@/lib/characters';
 import { realDeaths } from './deaths';
 import { storytellerPoison } from './effects';
-import { effectCounts, isHealthy, liveEffects, reviveSeat } from './health';
+import { canUseAbility, effectCounts, isHealthy, liveEffects, reviveSeat } from './health';
 import { moduleOrNull } from './registry';
-import type { ActionInput, ActiveEffect, EffectKind, NightState, PlannedDeath, Resolution, RoleChange, SeatState } from './types';
+import type { ActionInput, ActiveEffect, Condition, EffectKind, NightState, PlannedDeath, Resolution, RoleChange, SeatState } from './types';
 
 /** One character's place in tonight's order. */
 export interface NightStep {
@@ -239,6 +239,30 @@ export function drunkAt(state: NightState, seatId: string): boolean {
   const seat = state.seats.find(s => s.seatId === seatId);
   return (!!seat && !!moduleOrNull(seat.characterId)?.alwaysDrunk)
     || state.effects.some(e => e.seatId === seatId && e.effect === 'drunk' && effectCounts(e, state.effects));
+}
+
+/** What affects this seat right now, for the Storyteller to see: each poison or drunkenness that counts, and a Vortox's rule that its info must be false. */
+export function conditionsOf(
+  state: { seats: Pick<SeatState, 'seatId' | 'characterId' | 'alive' | 'regainedAbility'>[]; effects: ActiveEffect[] }, seatId: string,
+): Condition[] {
+  const seat = state.seats.find(s => s.seatId === seatId);
+  if (!seat) return [];
+  const mine = state.effects.filter(e => e.seatId === seatId && effectCounts(e, state.effects));
+  const found: Condition[] = moduleOrNull(seat.characterId)?.alwaysDrunk ? [{ kind: 'drunk', by: seat.characterId, bySeatId: seatId }] : [];
+  for (const e of mine) {
+    if (e.effect !== 'poisoned' && e.effect !== 'drunk') continue;
+    if (!found.some(c => c.kind === e.effect && c.by === e.sourceCharacterId)) found.push({ kind: e.effect, by: e.sourceCharacterId, bySeatId: e.sourceSeatId });
+  }
+  if (getCharacter(seat.characterId).team === 'townsfolk' && !mine.some(e => e.effect === 'sober')) {
+    const source = state.seats.find(s => moduleOrNull(s.characterId)?.falsifiesTownsfolk && canUseAbility(s) && isHealthy(s, state.effects));
+    if (source) found.push({ kind: 'false_info', by: source.characterId, bySeatId: source.seatId });
+  }
+  return found;
+}
+
+/** Every seat that something affects, by seat id. */
+export function conditionsBySeat(state: Parameters<typeof conditionsOf>[0]): Record<string, Condition[]> {
+  return Object.fromEntries(state.seats.map(s => [s.seatId, conditionsOf(state, s.seatId)] as const).filter(([, list]) => list.length));
 }
 
 /**

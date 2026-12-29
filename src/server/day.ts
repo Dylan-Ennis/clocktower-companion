@@ -5,8 +5,8 @@ import { appearsDead, dayOf, phaseRank } from '@/lib/characters/abilities/effect
 import { executionResult } from '@/lib/characters/abilities/execution';
 import { isHealthy, isImpaired } from '@/lib/characters/abilities/health';
 import { moduleFor, moduleOrNull } from '@/lib/characters/abilities/registry';
-import { buildNightState, effectsInPlay } from '@/lib/characters/abilities/state';
-import type { DeathCause, NightState } from '@/lib/characters/abilities/types';
+import { buildNightState, conditionsBySeat, effectsInPlay } from '@/lib/characters/abilities/state';
+import type { Condition, DeathCause, NightState } from '@/lib/characters/abilities/types';
 import { demonSuccessor, masterVotesFor, onTheBlock, scriptExtendsGame, slayerShot, virginTrigger, voteThreshold, type DaySeat, type MasterVote } from '@/lib/rules/day';
 import { loadActiveEffects, publiclyAliveSql, writeEffect } from '@/server/effects';
 import { AppError } from '@/server/errors';
@@ -74,6 +74,8 @@ export interface DayView {
   moonchildPicks: { seatId: string; targetSeatId: string | null }[];
   /** Who is poisoned or drunk today. */
   impairedSeatIds: string[];
+  /** What affects each player today: poisoned, drunk, or a Vortox's false info. */
+  conditions?: Record<string, Condition[]>;
   slayerUsedSeatIds: string[];
   shotsToday: { abilityId: string; shooterSeatId: string; targetSeatId: string; hit: boolean }[];
   bishopNeedsNominee?: boolean;
@@ -449,6 +451,7 @@ export async function dayView(db: Db, gameId: string): Promise<DayView | null> {
       return { seatId: s.seatId, targetSeatId: seatByPlayer.get(pick?.target_id ?? '')?.seatId ?? null };
     }),
     impairedSeatIds: seats.filter(s => s.impaired).map(s => s.seatId),
+    conditions: conditionsBySeat({ seats, effects: seats[0]?.effects ?? [] }),
     slayerUsedSeatIds: seats.filter(s => dayShotSpent(s, phase, abilities)).map(s => s.seatId),
     shotsToday: abilities.filter(a => isDayShot(a.character_id) && a.phase === phase).map(a => ({
       abilityId: a.id, shooterSeatId: seatByPlayer.get(a.player_id)!.seatId,

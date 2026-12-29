@@ -6,6 +6,9 @@ export type EffectKind = 'poisoned' | 'drunk' | 'protected' | 'safe' | 'master' 
   | 'appears_dead' | 'grandchild' | 'used' | 'exorcised' | 'sober';
 export type DeathCause = 'demon_kill' | 'execution' | 'slayer_shot' | 'starpass_self_kill' | 'virgin_trigger' | 'ability' | 'exile' | 'other';
 
+/** Something that changes what a player can be told, or stops their ability: poison, drunkenness, or a Vortox. `by`: the character it comes from, null for the Storyteller's own call. */
+export interface Condition { kind: 'poisoned' | 'drunk' | 'false_info'; by: string | null; bySeatId: string | null }
+
 /** The Storyteller's choice for a specific death. Undoing that death also ends the effect. */
 export interface DeathChoice {
   deathId: string;
@@ -144,6 +147,30 @@ export interface Resolution {
   survivors?: { seatId: string; savedBy: string | null }[];
 }
 
+/** The day before this night, for those who learn something about it. */
+export interface DayRecord {
+  nominatorSeatIds: string[]; yesVoterSeatIds: string[];
+  /** Whether every vote counted that day was saved with the voter's name. */
+  votesComplete: boolean;
+}
+
+/** What a character's `explain` may read. */
+export interface Explanation {
+  me: SeatState;
+  action: ActionInput | null;
+  /** The night at this character's turn, and the seats as they were at dusk. */
+  state: NightState; atDusk: SeatState[];
+  worked: boolean;
+  /** A Vortox makes whatever this player learns false. */
+  mustLie: boolean;
+  /** What affects each player at the end of the night so far. */
+  conditions: Record<string, Condition[]>;
+  /** Whom this character's own step kills, as suggested or confirmed. */
+  kills: string[];
+  killedByDemon: boolean;
+  day: DayRecord | null;
+}
+
 /** What happened during the day before a night. */
 export interface DayEvents {
   /** Who died that day, in order; one who only seemed to die counts. A Demon kill marked late belongs to the night before, so it is not here. */
@@ -187,8 +214,6 @@ export interface InfoHooks {
   firstNightOnly?: true;
   /** Give this starting information again when the player returns to life. */
   repeatOnRevival?: true;
-  /** A true reading saved before the night was final is worked out again at dawn, so a later kill can't leave it wrong (Empath, Fortune Teller). */
-  followsNight?: true;
   suggest(ctx: InfoContext): InfoDraft | null;
   check(draft: InfoDraft, ctx: InfoContext): { truth: 'true' | 'false' | 'n_a'; involvesRegistration: boolean };
   valid(draft: InfoDraft, ctx: InfoContext): boolean;
@@ -241,6 +266,8 @@ export interface CharacterModule {
   dayChoice?: 'curse' | 'claim';
   /** A day without an execution can end the game. */
   needsDailyExecution?: true;
+  /** While this player lives and is healthy, whatever a Townsfolk ability tells its player must be false (the Vortox). */
+  falsifiesTownsfolk?: true;
   /** Effects tied to current roles and seating, re-evaluated whenever either changes. */
   ongoingEffects?(holder: SeatState, seats: SeatState[]): ActiveEffect[];
   wakes?(ctx: WakeContext): boolean;     // default: has a night order for ctx.night
@@ -259,6 +286,8 @@ export interface CharacterModule {
   effectTraits?: Partial<Record<EffectKind, { needsLiveSource?: boolean; needsHealthySource?: boolean; untilNextStep?: true; permanent?: true }>>;
   /** The suggested result of this character's night step, which the Storyteller confirms. `state` is the night just before it. */
   resolve?(action: ActionInput, state: NightState): Resolution;
+  /** What this character's turn does, in plain sentences for the Storyteller. A player is written `{seatId}`; the screen fills in the name. */
+  explain?(about: Explanation): string[];
   /** Dawn waits for the Storyteller to confirm this step whenever someone is due to die in it, or is still to be picked. */
   mustConfirm?: true;
   /** The Storyteller pairs this player with one on the other side, who loses the game for their team if executed (the Evil Twin). */

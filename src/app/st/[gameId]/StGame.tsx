@@ -29,6 +29,7 @@ import { PlayingPlayers } from './PlayingPlayers';
 import { TravellerAbilitiesPanel } from './TravellerAbilitiesPanel';
 import { RulingsPanel } from './RulingsPanel';
 import { swFor, takeoverLabel } from './scarlet';
+import { conditionLabel } from './words';
 import type { StCharacter, StSeat, StView } from './types';
 
 const POLL_MS = 3000;
@@ -534,7 +535,7 @@ function SetupPanel({ view, act }: { view: StView; act: (fn: () => Promise<unkno
 function Grimoire({ view, act }: { view: StView; act: (fn: () => Promise<unknown>) => Promise<void> }) {
   const confirm = useConfirm();
   const byId = new Map(view.characters.map(c => [c.id, c]));
-  const impaired = view.day?.impairedSeatIds ?? view.night?.impairedSeatIds ?? [];
+  const conditions = view.day?.conditions ?? view.night?.conditions ?? {};
   const revealed = view.seats.filter(s => s.revealedRole).length;
   // Who has seen their role matters only while roles are handed out (night 1).
   const showSeen = showsWhoSawRole(view.game.status, view.game.currentPhase);
@@ -586,7 +587,9 @@ function Grimoire({ view, act }: { view: StView; act: (fn: () => Promise<unknown
                 {borrowed && <span className="basis-full text-sm text-gold">Ability · {borrowed.name}</span>}
                 {s.retainedBy && <span className="basis-full text-sm text-gold">Keeps ability</span>}
                 {s.goodTwinOf && <span className="basis-full text-sm text-gold">Good twin · paired with {view.seats.find(o => o.id === s.goodTwinOf)?.displayName ?? '?'}</span>}
-                {impaired.includes(s.id) && <span className="basis-full text-sm text-ember">Impaired</span>}
+                {conditions[s.id]?.map(x => (
+                  <span key={`${x.kind}-${x.by}`} className="rounded-full border border-ember/60 bg-ember/30 px-3 py-0.5 text-sm text-parchment">{conditionLabel(x, s.id, { charName: id => byId.get(id)?.name ?? id })}</span>
+                ))}
               </p>
               {view.storytellerRulings && s.deathChoice && (
                 <DeathEffect key={s.deathChoice.deathId + ':' + s.deathChoice.targetSeatId} seat={s} view={view}

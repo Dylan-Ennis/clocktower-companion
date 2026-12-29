@@ -10,7 +10,8 @@ import { flushSaves } from '@/lib/client/saveQueue';
 import { dawnQuestion } from './dawnQuestion';
 import { InfoBox } from './InfoBox';
 import { RavenPreset } from './RavenPreset';
-import { StepBox } from './StepBox';
+import { HappensBox, StepBox } from './StepBox';
+import { conditionSentence, listed } from './words';
 import type { KillOutcome, KillSuggestion, NightRowCharacter, NightView, StView, Submission } from './types';
 
 type Act = (fn: () => Promise<unknown>) => Promise<void>;
@@ -48,10 +49,8 @@ export function NightPanel({ view, act }: { view: StView; act: Act }) {
     if (await confirm(warning + dawnQuestion(night, nameOf, view.seats.filter(s => !s.isAlive).map(s => s.id)))) act(async () => { await flushSaves(); await post('dawn'); });
   }
 
-  // The server refuses dawn for the same step, so a tap can never skip it.
-  const waitsFor = night.dawnWaitsFor;
-  const pickTwin = night.rows.some(r => r.kind === 'character' && r.seatId === waitsFor?.seatId && r.actingAs === waitsFor.actingAs
-    && r.step?.choices.some(c => c.kind === 'pick_twin'));
+  // The server refuses dawn for the same rows, so a tap can never skip one that has only just come in.
+  const unread = night.rows.filter((r): r is NightRowCharacter => r.kind === 'character' && !!r.review && !r.review.done);
 
   return (
     <Card>
@@ -91,14 +90,13 @@ export function NightPanel({ view, act }: { view: StView; act: Act }) {
             }}>Dusk: send prompts</Button>
           )}
           {night.canDawn && (
-            <Button block={false} variant="ghost" onClick={dawn} disabled={!!waitsFor} aria-describedby={waitsFor ? 'dawn-waits' : undefined}>Dawn</Button>
+            <Button block={false} variant="ghost" onClick={dawn} disabled={unread.length > 0} aria-describedby={unread.length ? 'dawn-waits' : undefined}>Dawn</Button>
           )}
         </div>
       </div>
-      {night.canDawn && waitsFor && (
+      {night.canDawn && unread.length > 0 && (
         <p id="dawn-waits" className="mt-2 text-ember">
-          {pickTwin ? `Pick the good twin in the ${charName(waitsFor.actingAs)}’s box and confirm it.` : `Confirm the ${charName(waitsFor.actingAs)}’s step.`}
-          {' '}Then you can start the day.
+          Before dawn, read or confirm: {listed(unread.map(r => `${charName(r.actingAs)} (${nameOf(r.seatId)})`))}.
         </p>
       )}
 
@@ -147,13 +145,9 @@ function CharacterRow({ row, nameOf, charName, teamOf, post, act, view }: {
   const night = view.night as NightView;
   const held = night.held.find(h => h.seatId === row.seatId);
   const source = view.seats.find(seat => seat.id === row.seatId);
-  const targetId = row.submission?.targetSeatIds[0];
-  const ruledTarget = view.storytellerRulings && row.worked && !row.kill && !row.step && row.realPrompt && teamOf(row.characterId) === 'demon'
-    && source?.isAlive && source.currentCharacterId === row.characterId
-    ? view.seats.find(seat => seat.id === targetId && seat.isAlive)
-    : undefined;
+  const confirmed = !!row.review?.confirmed;
   return (
-    <li className={`rounded-xl border bg-dusk/50 p-3 ${row.poisonedBy ? 'border-ember/60' : 'border-gold/20'}`}>
+    <li className={`rounded-xl border bg-dusk/50 p-3 ${row.review && !row.review.done ? 'border-ember' : row.poisonedBy ? 'border-ember/60' : 'border-gold/20'}`}>
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
         <p className="text-lg">
           <span className={`font-display ${teamStyle[teamOf(row.isDrunk ? row.characterId : row.actingAs)] ?? ''}`}>
@@ -171,6 +165,8 @@ function CharacterRow({ row, nameOf, charName, teamOf, post, act, view }: {
       {row.hints.length > 0 && (
         <ul className="mt-1 list-disc pl-5 text-sm text-mist">{row.hints.map(h => <li key={h}>{h}</li>)}</ul>
       )}
+
+      <Affected row={row} nameOf={nameOf} charName={charName} />
 
       <div className="mt-2 flex flex-wrap items-center gap-x-4 text-parchment">
         {row.trigger ? null : !row.realPrompt ? (
@@ -193,24 +189,24 @@ function CharacterRow({ row, nameOf, charName, teamOf, post, act, view }: {
         ) : (
           !held && <span className="text-mist">Waiting for their choice…</span>
         )}
+        {row.review && !row.review.mustConfirm && (row.review.done
+          ? <span className="text-sm text-mist">✓ {confirmed ? 'Confirmed' : 'Understood'}</span>
+          : <Button block={false} onClick={() => act(() => post('understand', { seatId: row.seatId, key: row.review!.key }))}>I understand</Button>)}
       </div>
+      {row.review && !row.review.mustConfirm && !confirmed && (row.kill || (row.step && !row.step.automatic)) && (
+        <p className="mt-1 text-sm text-mist">
+          {row.review.done ? 'Not confirmed, so nothing happens at dawn. You can still confirm it.' : 'Confirm what happens below. With only “I understand”, nothing happens.'}
+        </p>
+      )}
       {held && <HeldPrompt held={held} view={view} nameOf={nameOf} charName={charName} act={act} post={post} />}
 
       {view.seats.filter(s => s.id === row.seatId).map(s => <OwnDeathButton key={s.id} seat={s} view={view} act={act} post={post} />)}
 
       {row.kill && <KillBox row={row} nameOf={nameOf} view={view} act={act} post={post} />}
-      {ruledTarget && (
-        <Button block={false} variant="ghost" className="mt-2" onClick={async () => {
-          if (await confirm(`Record ${ruledTarget.displayName}’s death from ${charName(row.characterId)}?`)) {
-            await act(() => post('rulings', {
-              phase: night.phase, kind: 'death', seatId: ruledTarget.id, sourceSeatId: row.seatId, cause: 'demon_kill',
-            }));
-          }
-        }}>Record Demon kill</Button>
-      )}
       {row.toldAtDawn.map(id => <p key={id} className="mt-2 text-sm text-mist">{nameOf(id)} learns this choice at dawn.</p>)}
       {row.step && <StepBox row={row} actor={charName(row.actingAs)} names={{ nameOf, charName, night: night.phase }} act={act} post={post} />}
-      {row.diedTonight && !row.kill && !row.raven && (
+      {!row.step && !!row.happens?.length && <HappensBox row={row} nameOf={nameOf} />}
+      {row.diedTonight && !row.kill && !row.raven && !(row.demonDeathReading && row.happens) && (
         <p className="mt-2 rounded-lg border border-blood-bright/40 bg-ink/60 px-3 py-2 text-sm text-parchment">
           {row.demonDeathReading ? 'Killed by the Demon. Send two names privately.' : view.storytellerRulings
             ? 'Died tonight. Check any death ability before dawn.' : 'Died tonight, so they get no information.'}
@@ -226,6 +222,27 @@ function CharacterRow({ row, nameOf, charName, teamOf, post, act, view }: {
       {row.trigger && !row.raven?.answer && <TriggerBox row={row} nameOf={nameOf} act={act} post={post} />}
       {row.raven && <RavenPreset row={row} view={view} act={act} post={post} />}
     </li>
+  );
+}
+
+/** What changes a player's info or ability tonight, said in full, with the true answer beside it. */
+function Affected({ row, nameOf, charName }: { row: NightRowCharacter; nameOf: (id: string | null) => string; charName: (id: string) => string }) {
+  const { info } = row;
+  const registers = info?.registers ?? [];
+  if (!row.affected?.length && !registers.length && !info?.outdated) return null;
+  return (
+    <div className="mt-2 rounded-lg border border-ember/60 bg-ember/10 p-3 text-parchment">
+      <p className="font-display text-sm uppercase tracking-[0.2em] text-gold">Watch out</p>
+      {row.affected?.map(c => <p key={`${c.kind}-${c.by}`} className="mt-1">{conditionSentence(c, row.seatId, { nameOf, charName })}</p>)}
+      {info?.trueText && <p className="mt-1">The true answer: <span className="italic">&ldquo;{info.trueText}&rdquo;</span></p>}
+      {registers.map(r => (
+        <p key={r.seatId} className="mt-1">
+          {nameOf(r.seatId)} is the {charName(r.characterId)}, who can count as {r.asEvil ? 'evil' : 'good'}.{' '}
+          {r.reading ? <>Counted that way, the answer is <span className="italic">&ldquo;{r.reading}&rdquo;</span> Either one counts as true.</> : 'Another answer can also be right.'}
+        </p>
+      ))}
+      {info?.outdated && <p className="mt-1">The answer you saved was true before, and is not now. The app will not change it for you.</p>}
+    </div>
   );
 }
 
