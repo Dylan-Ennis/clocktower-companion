@@ -176,4 +176,15 @@ describe('Sects & Violets', () => {
     await saveRuling(db, g.gameId, { kind: 'death', cause: 'demon_kill', seatId: id('mutant'), sourceSeatId: id('vortox') });
     expect(await waiting()).not.toContain('vortox');
   });
+
+  it('a killed Sage waits to be read: the Storyteller has to send two names', async () => {
+    g = await startedGame(db, ['clockmaker', 'sage', 'mutant', 'klutz', 'witch', 'fanggu'], { scriptId: 'sects-and-violets' });
+    await openNight(db, g.gameId);
+    await nextNight();
+    expect(await waiting()).toEqual([]);
+    await saveRuling(db, g.gameId, { kind: 'death', cause: 'demon_kill', seatId: id('sage'), sourceSeatId: id('fanggu') });
+    expect(await waiting()).toEqual(['sage']);
+    await understand('sage');
+    expect(await waiting()).toEqual([]);
+  });
 });

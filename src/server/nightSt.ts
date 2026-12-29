@@ -422,7 +422,8 @@ function reviewOf(row: NightRowCharacter, on: { killedByHand: boolean; toldByHan
   const learns = info ? !!(info.suggestion || info.sent) && !info.sent?.released
     : on.toldByHand && !on.dead && getCharacter(row.actingAs).team === 'townsfolk'
       && (!!row.happens?.length || getCharacter(row.actingAs).actionType === 'info_only');
-  const needed = row.realPrompt ? !!row.submission : learns && (affected || !!info?.registers?.length);
+  // Someone whose death does something (the Sage, the Barber) leaves the Storyteller with a job to do.
+  const needed = row.realPrompt ? !!row.submission : (on.dead && !!row.happens?.length) || (learns && (affected || !!info?.registers?.length));
   const picking = !!step && !step.confirmed && step.choices.some(c => c.kind === 'pick_twin');
   if (!needed && !picking && !info?.outdated && !step?.outOfDate) return null;
   const key = reviewKey(row);
