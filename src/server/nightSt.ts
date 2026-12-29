@@ -19,7 +19,7 @@ import {
 import { releaseWaiting, syncRevivedPrompts, writePrompt } from '@/server/nightPrompts';
 import { answersOnTrigger, dropOwnNightInfo, hasInfoTurn, loadInfoGrimoire, sentInfoFor, startingInfoRevival, untoldChoices, type SentInfo } from '@/server/nightInfo';
 import { isUuid } from '@/server/sql';
-import { applyResolution, genericStep, pendingImmediateChoice, requireKillUnlocked, resolvesImmediately, stepResults, toStepResult, undoStep } from '@/server/steps';
+import { applyResolution, genericStep, pendingImmediateChoice, requireKillUnlocked, resolvesImmediately, stepResults, toStepResult, undoStep, unsettledStep } from '@/server/steps';
 
 export type TriggerState = 'not_triggered' | 'ready' | 'sent' | 'submitted';
 export interface Submission {
@@ -107,6 +107,8 @@ export interface NightView {
   promptsOpen: boolean;
   canDusk: boolean;
   canDawn: boolean;
+  /** The step dawn may not pass over yet (such as the Evil Twin's pick): the Dawn button is greyed out until it is confirmed. */
+  dawnWaitsFor?: { seatId: string; actingAs: string };
   /** Current grimoire state, including players with no turn on the checklist. */
   impairedSeatIds: string[];
   /** Dusk prompts only (real and decoy alike). */
@@ -317,6 +319,7 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
     };
   }));
 
+  const unsettled = unsettledStep(tonight)?.step;
   const current = buildNightState(tonight, tonight.steps.length);
   const impairedSeatIds = current.seats.filter(s => isImpaired(s.seatId, current.effects)).map(s => s.seatId);
   const duskPrompts = snapshot.map(s => prompts.find(p => p.seat_id === s.seatId && p.kind === 'after_swap' && !p.closed_at)
@@ -329,6 +332,7 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
     promptsOpen: true,
     canDusk: false,
     canDawn: held.length === 0 && !pendingImmediateChoice(tonight) && !needsImpRuling(tonight) && (!plan?.outOfDate || !!saveAtDawn),
+    ...(unsettled ? { dawnWaitsFor: { seatId: unsettled.seatId, actingAs: unsettled.actingAs } } : {}),
     impairedSeatIds,
     progress: {
       submitted: duskPrompts.filter(p => p?.submitted_at || p?.closed_at).length,

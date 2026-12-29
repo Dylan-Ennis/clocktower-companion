@@ -1,6 +1,6 @@
 import type { Db } from '@/server/db';
 import { charactersForScript, getScript, type Character } from '@/lib/characters';
-import { moduleFor } from '@/lib/characters/abilities/registry';
+import { allModules, moduleFor } from '@/lib/characters/abilities/registry';
 import { effectCounts, liveEffects } from '@/lib/characters/abilities/health';
 import type { SetupDraft } from '@/lib/rules/validateSetup';
 import { AppError } from '@/server/errors';
@@ -33,6 +33,8 @@ export interface StSeat extends AbilityGrant {
   undoableDeathId: string | null;
   /** Their own ability can kill them at any moment (the Tinker): the Storyteller has a button for it. */
   diesAnytime: boolean;
+  /** Picked as the good twin of the player in this seat. It stays for the whole game, whatever becomes of either. */
+  goodTwinOf?: string;
 }
 
 export type StCharacter = Pick<Character, 'id' | 'name' | 'team' | 'defaultAlignment' | 'abilityText'>;
@@ -100,6 +102,11 @@ export async function stView(db: Db, gameId: string): Promise<StView> {
     red_herring_player_id: string | null; drunk_shown_character_id: string | null; baron_in_play: boolean;
   }>('select * from game_setup where game_id = $1', [gameId]);
   const s = setupRows[0];
+  const { rows: twins } = await db.query<{ good: string; evil: string }>(
+    `select i.player_id as good, i.shown_player_ids[1] as evil from info_given i join night_actions a on a.id = i.step_action_id
+     where i.game_id = $1 and a.character_id_used = any($2::text[]) and i.shown_character_id = a.character_id_used order by i.sent_at`,
+    [gameId, allModules().filter(m => m.hasTwin).map(m => m.id)]);
+  const goodTwinOf = new Map(twins.map(t => [t.good, seatRows.find(seat => seat.player_id === t.evil)?.id]));
   const departedSeats = seatRows.filter(seat => seat.departed).map(seat => ({ id: seat.id, displayName: seat.display_name }));
   const storytellerRulings = g.status === 'in_progress' && g.current_phase && getScript(g.script_id).storytellerRulings
     ? await storytellerRulingsView(db, g.id, g.current_phase)
@@ -141,6 +148,7 @@ export async function stView(db: Db, gameId: string): Promise<StView> {
       currentCharacterId: r.current_character_id, drunkShownCharacterId: r.drunk_shown_character_id,
       alignment: r.current_alignment, isAlive: r.is_alive, looksDead: r.looks_dead, ghostVoteUsed: r.ghost_vote_used, revealedRole: r.revealed_role,
       undoableDeathId: r.undoable_death_id, diesAnytime: r.current_character_id !== null && !!moduleFor(r.current_character_id).diesAnytime,
+      ...(goodTwinOf.get(r.player_id) ? { goodTwinOf: goodTwinOf.get(r.player_id) } : {}),
       ...(r.traveller_role ? { travellerRole: r.traveller_role } : {}),
       ...(r.traveller_type ? { travellerType: r.traveller_type } : {}),
       ...(truthful.has(r.id) ? { baristaTruth: true } : {}),

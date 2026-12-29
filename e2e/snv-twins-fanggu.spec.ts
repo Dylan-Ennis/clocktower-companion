@@ -45,15 +45,21 @@ test('both twins learn each other at dawn, and the Fang Gu passes itself on to a
     await page.goto('/st/' + gameId);
     const twin = page.getByRole('listitem').filter({ hasText: 'Evil Twin · Basil' });
     await expect(twin.getByRole('button', { name: 'Confirm', exact: true })).toBeDisabled();
+    await expect(button(page, 'Dawn')).toBeDisabled();
+    await expect(page.getByText('Pick the good twin in the Evil Twin’s box and confirm it.')).toBeVisible();
     expect((await page.request.post(api + '/st/dawn')).ok()).toBe(false);
     await page.screenshot({ path: info.outputPath('1-pick-twin.png'), fullPage: true });
     await twin.getByLabel('Good twin').selectOption({ label: 'Ada' });
     await twin.getByRole('button', { name: 'Confirm', exact: true }).click();
     await expect(twin.getByRole('button', { name: 'Change', exact: true })).toBeVisible();
     await expect(twin).toContainText('Basil learns at dawn that Ada is the Clockmaker.');
+    const grimoire = page.getByLabel('Grimoire and players');
+    await expect(grimoire.getByText('Good twin · paired with Basil')).toBeVisible();
+    await expect(button(page, 'Dawn')).toBeEnabled();
+    await page.screenshot({ path: info.outputPath('2-picked.png'), fullPage: true });
     await confirm(page, 'Dawn');
     await expect(page.getByText(/If Ada is executed, evil wins\./)).toBeVisible();
-    await page.screenshot({ path: info.outputPath('2-day-twins.png'), fullPage: true });
+    await page.screenshot({ path: info.outputPath('3-day-twins.png'), fullPage: true });
 
     const phone = async (i: number) => { const p = await contexts[i].newPage(); await p.goto('/play/' + gameId); return p; };
     const [good, evil, outsider] = [await phone(0), await phone(1), await phone(4)];

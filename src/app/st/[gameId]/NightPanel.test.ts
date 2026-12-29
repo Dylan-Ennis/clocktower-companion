@@ -269,3 +269,29 @@ describe('the Evil Twin and the Fang Gu', () => {
     expect(render(day(true))).toContain('are on the same side now');
   });
 });
+
+describe('the Dawn button', () => {
+  const dawnButton = (html: string) => html.match(/<button[^>]*>Dawn<\/button>/)?.[0];
+  const evilTwin = row({ actingAs: 'eviltwin', characterId: 'eviltwin', submission: null });
+  const characters = [{ id: 'eviltwin', name: 'Evil Twin', team: 'minion' }, { id: 'po', name: 'Po', team: 'demon' }] as unknown as StView['characters'];
+
+  it('is greyed out, with the reason, while the good twin is not picked', () => {
+    const picking = row({ ...evilTwin, step: step({ choices: [{ kind: 'pick_twin', twins: [{ seatId: 's1', infoFor: [] }] }] }) });
+    const out = renderNight({ ...nightOf(picking), dawnWaitsFor: { seatId: 's4', actingAs: 'eviltwin' } }, { characters });
+    expect(dawnButton(out)).toContain('disabled=""');
+    expect(out).toContain('Pick the good twin in the Evil Twin’s box and confirm it. Then you can start the day.');
+  });
+
+  it('gives the reason for any other step dawn waits for', () => {
+    const out = renderNight({ ...nightOf(row()), dawnWaitsFor: { seatId: 's4', actingAs: 'po' } }, { characters });
+    expect(dawnButton(out)).toContain('disabled=""');
+    expect(out).toContain('Confirm the Po’s step. Then you can start the day.');
+  });
+
+  it('can be tapped when nothing is left', () => {
+    const out = renderNight(nightOf(evilTwin), { characters });
+    expect(dawnButton(out)).toBeDefined();
+    expect(dawnButton(out)).not.toContain('disabled=""');
+    expect(out).not.toContain('Then you can start the day');
+  });
+});

@@ -109,6 +109,35 @@ describe('Evil Twin', () => {
     await expect(confirmStep(db, game.gameId, { seatId: idOf('eviltwin'), result: prefill })).rejects.toMatchObject({ code: 'INVALID_INPUT' });
   });
 
+  it('says dawn is waiting for the pick, until it is made and again when it is undone', async () => {
+    await play();
+    await choose('philosopher', []);
+    const waitsFor = async () => (await nightView(db, game.gameId)).dawnWaitsFor;
+    expect(await waitsFor()).toEqual({ seatId: idOf('eviltwin'), actingAs: 'eviltwin' });
+    await pairTwins();
+    expect(await waitsFor()).toBeUndefined();
+    await undoGenericStep(db, game.gameId, idOf('eviltwin'));
+    expect(await waitsFor()).toEqual({ seatId: idOf('eviltwin'), actingAs: 'eviltwin' });
+  });
+
+  it('marks the good twin in the grimoire from the pick on, and keeps the mark when the Evil Twin dies', async () => {
+    await play();
+    await choose('philosopher', []);
+    const marks = async () => (await stView(db, game.gameId)).seats.flatMap(s => (s.goodTwinOf ? [[s.id, s.goodTwinOf]] : []));
+    expect(await marks()).toEqual([]);
+    await pairTwins('mutant');
+    await undoGenericStep(db, game.gameId, idOf('eviltwin'));
+    expect(await marks()).toEqual([]);
+    await pairTwins();
+    const pair = [[idOf('philosopher'), idOf('eviltwin')]];
+    expect(await marks()).toEqual(pair);
+    await dawn(db, game.gameId);
+    expect(await marks()).toEqual(pair);
+    await saveRuling(db, game.gameId, { kind: 'death', cause: 'other', seatId: idOf('eviltwin') });
+    expect(await seat('eviltwin')).toMatchObject({ isAlive: false });
+    expect(await marks()).toEqual(pair);
+  });
+
   it('lets the Storyteller change the pick before dawn, and only the new pair is told', async () => {
     await play();
     await choose('philosopher', []);

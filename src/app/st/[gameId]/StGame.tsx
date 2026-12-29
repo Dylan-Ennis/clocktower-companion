@@ -585,6 +585,7 @@ function Grimoire({ view, act }: { view: StView; act: (fn: () => Promise<unknown
                 {shown && <span className="basis-full text-sm text-mist">(thinks {shown.name})</span>}
                 {borrowed && <span className="basis-full text-sm text-gold">Ability · {borrowed.name}</span>}
                 {s.retainedBy && <span className="basis-full text-sm text-gold">Keeps ability</span>}
+                {s.goodTwinOf && <span className="basis-full text-sm text-gold">Good twin · paired with {view.seats.find(o => o.id === s.goodTwinOf)?.displayName ?? '?'}</span>}
                 {impaired.includes(s.id) && <span className="basis-full text-sm text-ember">Impaired</span>}
               </p>
               {view.storytellerRulings && s.deathChoice && (

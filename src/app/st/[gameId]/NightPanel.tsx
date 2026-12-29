@@ -48,6 +48,11 @@ export function NightPanel({ view, act }: { view: StView; act: Act }) {
     if (await confirm(warning + dawnQuestion(night, nameOf, view.seats.filter(s => !s.isAlive).map(s => s.id)))) act(async () => { await flushSaves(); await post('dawn'); });
   }
 
+  // The server refuses dawn for the same step, so a tap can never skip it.
+  const waitsFor = night.dawnWaitsFor;
+  const pickTwin = night.rows.some(r => r.kind === 'character' && r.seatId === waitsFor?.seatId && r.actingAs === waitsFor.actingAs
+    && r.step?.choices.some(c => c.kind === 'pick_twin'));
+
   return (
     <Card>
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -85,9 +90,17 @@ export function NightPanel({ view, act }: { view: StView; act: Act }) {
               if (ok) act(() => post('dusk'));
             }}>Dusk: send prompts</Button>
           )}
-          {night.canDawn && <Button block={false} variant="ghost" onClick={dawn}>Dawn</Button>}
+          {night.canDawn && (
+            <Button block={false} variant="ghost" onClick={dawn} disabled={!!waitsFor} aria-describedby={waitsFor ? 'dawn-waits' : undefined}>Dawn</Button>
+          )}
         </div>
       </div>
+      {night.canDawn && waitsFor && (
+        <p id="dawn-waits" className="mt-2 text-ember">
+          {pickTwin ? `Pick the good twin in the ${charName(waitsFor.actingAs)}’s box and confirm it.` : `Confirm the ${charName(waitsFor.actingAs)}’s step.`}
+          {' '}Then you can start the day.
+        </p>
+      )}
 
       {/* Dawn waits for these, so one without a row of its own must still be releasable. */}
       {night.held.filter(h => !night.rows.some(r => r.kind === 'character' && r.seatId === h.seatId)).map(h => (
