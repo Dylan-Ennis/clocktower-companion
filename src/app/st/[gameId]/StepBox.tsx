@@ -41,7 +41,7 @@ function learns(draft: StepResult['infoFor'][number]['draft'], { nameOf, charNam
     case 'players': {
       const who = draft.playerSeatIds.length ? listed(draft.playerSeatIds.map(nameOf)) : 'nobody';
       if (draft.characterId && moduleOrNull(draft.characterId)?.hasTwin) {
-        return isGood(draft.playerSeatIds[0]) ? `learns at dawn that ${who} is the ${charName(draft.characterId)} but is good, and that they are the evil one of the pair`
+        return isGood(draft.playerSeatIds[0]) ? `learns at dawn that ${who}, the ${charName(draft.characterId)}, is their twin and is good`
           : `learns at dawn that ${who} is the ${charName(draft.characterId)}, and that they are the good twin`;
       }
       if (!draft.characterId) return `learns these names at dawn: ${who}`;
@@ -253,7 +253,7 @@ function Choice({ choice, result, victim, twin, goodHolder, nameOf, group, onPic
     case 'pick_twin':
       return (
         <label className="mt-3 block max-w-xs text-sm text-gold">
-          {goodHolder ? 'You pick their evil twin (any evil player)' : 'You pick the good twin (any good player)'}
+          {goodHolder ? 'You pick their twin (any evil player)' : 'You pick the good twin (any good player)'}
           <Select value={twin ?? ''} onChange={e => onPick({ twin: e.target.value || undefined })}>
             <option value="">Choose a player…</option>
             {choice.twins.map(t => <option key={t.seatId} value={t.seatId}>{nameOf(t.seatId)}</option>)}

@@ -60,10 +60,10 @@ test('the Pit-Hag makes a good player the Evil Twin: a new pair, with the sides 
     const { prompt } = await (await hag.get(api + '/prompt')).json();
     await expect(await hag.post(api + '/prompt', { data: { promptId: prompt.promptId, targetSeatIds: [seatOf('Basil')], characterId: 'eviltwin' } })).toBeOK();
     await becomes('N2', 'Basil', 'eviltwin', 'good');
-    await pick('Basil').getByLabel('Evil twin').selectOption({ label: 'Indra' });
+    await pick('Basil').getByLabel('You pick their twin').selectOption({ label: 'Indra' });
     await page.screenshot({ path: info.outputPath('1-pick.png'), fullPage: true });
     await pick('Basil').getByRole('button', { name: 'Confirm', exact: true }).click();
-    await expect(pick('Basil')).toContainText('Indra learns at dawn that Basil is the Evil Twin but is good, and that they are the evil one of the pair.');
+    await expect(pick('Basil')).toContainText('Indra learns at dawn that Basil, the Evil Twin, is their twin and is good.');
     await expect(grimoire.getByText('Good twin · paired with Indra')).toBeVisible();
     await expect(grimoire.getByText('Was the good twin · with Hollis')).toBeVisible();
     await understandAll(page);
@@ -83,8 +83,8 @@ test('the Pit-Hag makes a good player the Evil Twin: a new pair, with the sides 
       await expect(phone.getByText(words)).toBeVisible();
       await phone.screenshot({ path: info.outputPath(`3-phone-${i}.png`) });
     };
-    await told(8, 'Basil is the Evil Twin, but is good. You are the evil one of the pair.');
-    await told(1, 'Your evil twin is Indra, the Pit-Hag. You are the good twin.', 1); // after the card with the new role
+    await told(8, 'Your twin is Basil, the Evil Twin. Basil is good and you are evil.');
+    await told(1, 'Your twin is Indra, the Pit-Hag. Indra is evil and you are good.', 1); // after the card with the new role
   } finally {
     await Promise.all(contexts.map(context => context.close()));
   }

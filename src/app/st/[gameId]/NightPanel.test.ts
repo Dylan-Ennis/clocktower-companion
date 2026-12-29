@@ -245,10 +245,10 @@ describe('the Evil Twin and the Fang Gu', () => {
   it('says the sides the right way round when the Evil Twin is a good player', () => {
     const sides = { seats: Object.entries(NAMES).map(([id, displayName]) => ({ id, displayName, alignment: id === 's4' ? 'good' : 'evil' })) } as unknown as Partial<StView>;
     const picking = renderNight(nightOf(row({ step: step({ prefill: result({ outcome: 'recorded' }), choices: [{ kind: 'pick_twin', twins }] }) })), sides);
-    expect(picking).toContain('You pick their evil twin');
+    expect(picking).toContain('You pick their twin');
     expect(picking).not.toContain('You pick the good twin');
     const done = renderNight(nightOf(row({ step: step({ confirmed: result({ outcome: 'recorded', infoFor: twins[0].infoFor }) }) })), sides);
-    expect(done).toContain('Ann learns at dawn that Di is the Evil Twin but is good, and that they are the evil one of the pair.');
+    expect(done).toContain('Ann learns at dawn that Di, the Evil Twin, is their twin and is good.');
     expect(done).not.toContain('that they are the good twin');
   });
 

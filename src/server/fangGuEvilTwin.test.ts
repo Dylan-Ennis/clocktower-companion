@@ -187,9 +187,9 @@ describe('Evil Twin', () => {
       await dawn(db, game.gameId);
       expect((await stView(db, game.gameId)).day!.twins)
         .toEqual({ evilSeatId: idOf('pithag'), goodSeatId: idOf('savant'), holderSeatId: idOf('savant'), sameSide: false });
-      expect(await textOf('savant')).toContain(`Your evil twin is ${nameOf('pithag')}, the Pit-Hag. You are the good twin.`);
+      expect(await textOf('savant')).toContain(`Your twin is ${nameOf('pithag')}, the Pit-Hag. ${nameOf('pithag')} is evil and you are good.`);
       const evil = await textOf('pithag');
-      expect(evil).toContain(`${nameOf('savant')} is the Evil Twin, but is good. You are the evil one of the pair.`);
+      expect(evil).toContain(`Your twin is ${nameOf('savant')}, the Evil Twin. ${nameOf('savant')} is good and you are evil.`);
       expect(evil).not.toContain('You are the good twin');
     });
   });
