@@ -1,6 +1,7 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import type { StView } from '../src/server/stView';
 import type { PromptView } from '../src/server/nightPhone';
+import { understandAllByApi } from './night';
 
 const configs = [
   { script: 'trouble-brewing', cast: ['chef', 'empath', 'monk', 'poisoner', 'imp'], type: 'bureaucrat' },
@@ -48,6 +49,7 @@ for (const config of configs) {
     const base = '/api/games/' + gameId + '/st';
     const read = async (): Promise<StView> => (await page.request.get(base)).json();
     const st = async (action: string, data: object = {}) => {
+      if (action === 'dawn') await understandAllByApi(page.request, base.replace(/\/st$/, ''));
       const response = await page.request.post(base + '/' + action, { data });
       await expect(response).toBeOK();
       return response.json();

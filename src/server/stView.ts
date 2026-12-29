@@ -1,6 +1,6 @@
 import type { Db } from '@/server/db';
 import { charactersForScript, getScript, type Character } from '@/lib/characters';
-import { allModules, moduleFor } from '@/lib/characters/abilities/registry';
+import { moduleFor } from '@/lib/characters/abilities/registry';
 import { effectCounts, liveEffects } from '@/lib/characters/abilities/health';
 import type { SetupDraft } from '@/lib/rules/validateSetup';
 import { AppError } from '@/server/errors';
@@ -102,10 +102,11 @@ export async function stView(db: Db, gameId: string): Promise<StView> {
     red_herring_player_id: string | null; drunk_shown_character_id: string | null; baron_in_play: boolean;
   }>('select * from game_setup where game_id = $1', [gameId]);
   const s = setupRows[0];
-  const { rows: twins } = await db.query<{ good: string; evil: string }>(
+  const pairing = charactersForScript(g.script_id, g.custom_role_ids).filter(c => moduleFor(c.id).hasTwin).map(c => c.id);
+  const { rows: twins } = !pairing.length ? { rows: [] } : await db.query<{ good: string; evil: string }>(
     `select i.player_id as good, i.shown_player_ids[1] as evil from info_given i join night_actions a on a.id = i.step_action_id
      where i.game_id = $1 and a.character_id_used = any($2::text[]) and i.shown_character_id = a.character_id_used order by i.sent_at`,
-    [gameId, allModules().filter(m => m.hasTwin).map(m => m.id)]);
+    [gameId, pairing]);
   const goodTwinOf = new Map(twins.map(t => [t.good, seatRows.find(seat => seat.player_id === t.evil)?.id]));
   const departedSeats = seatRows.filter(seat => seat.departed).map(seat => ({ id: seat.id, displayName: seat.display_name }));
   const storytellerRulings = g.status === 'in_progress' && g.current_phase && getScript(g.script_id).storytellerRulings

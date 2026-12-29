@@ -4,6 +4,7 @@
 import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import data from '../src/data/characters/trouble-brewing.json' with { type: 'json' };
 import { expectCharacterPdf } from './characterPdf';
+import { understandAllByApi } from './night';
 
 const NAMES = ['Ann', 'Bo', 'Cy', 'Di', 'Ed'];
 const ROLES = ['chef', 'empath', 'monk', 'poisoner', 'imp'];
@@ -120,6 +121,7 @@ test('the table, the timer and notes', async ({ browser }) => {
   // ---------------------------------------------------------------- night 1: nobody dies
   expect((await stApi('dusk')).ok()).toBe(true);
   for (const page of phones) await answer(page);
+  await understandAllByApi(st, `/api/games/${game.gameId}`);
   expect((await stApi('dawn')).ok()).toBe(true);
   for (const page of phones) {
     await expect(page.getByRole('button', { name: 'Tap to reveal' })).toBeVisible();
@@ -139,6 +141,7 @@ test('the table, the timer and notes', async ({ browser }) => {
   await expect(seat(1)).toHaveAttribute('data-dead', 'false');
   await expect(seat(1)).toHaveAttribute('data-ghost', 'none');
 
+  await understandAllByApi(st, `/api/games/${game.gameId}`);
   expect((await stApi('dawn')).ok()).toBe(true);
   await expect(tablePage.getByText('Day 2').first()).toBeVisible();
   await expect(seat(1)).toHaveAttribute('data-dead', 'true');

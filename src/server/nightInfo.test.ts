@@ -106,7 +106,7 @@ describe('Fortune Teller readings', () => {
     expect(await revealNext(db, teller)).toMatchObject({ kind: 'info', text: expect.stringMatching(/^No/) });
   });
 
-  it('updates a previously accurate reading when the chosen Minion becomes the Imp that night', async () => {
+  it('keeps the saved reading when the chosen Minion becomes the Imp that night, and says it is no longer true', async () => {
     const game = await startedGame(db, ['fortuneteller', 'chef', 'empath', 'monk', 'soldier', 'poisoner', 'imp']);
     const { gameId, seatOf } = game;
     await openNight(db, gameId);
@@ -121,8 +121,10 @@ describe('Fortune Teller readings', () => {
     const attack = (await openPrompt(db, imp))!;
     await submitPrompt(db, imp, { promptId: attack.promptId, targetSeatIds: [imp.id] });
     await confirmKill(db, gameId, { outcome: 'kill_succeeded', diedSeatId: imp.id, newImpSeatId: seatOf('poisoner').id });
+    const row = (await nightView(db, gameId)).rows.find(r => r.kind === 'character' && r.seatId === teller.id);
+    expect(row).toMatchObject({ info: { outdated: true, trueText: expect.stringMatching(/^Yes/) }, review: { done: false } });
     await dawn(db, gameId);
-    expect(await revealNext(db, teller)).toMatchObject({ kind: 'info', text: expect.stringMatching(/^Yes/) });
+    expect(await revealNext(db, teller)).toMatchObject({ kind: 'info', text: expect.stringMatching(/^No/) });
   });
 });
 

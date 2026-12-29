@@ -29,11 +29,8 @@ export function reviewKey(row: NightRowCharacter): string {
   ])).digest('hex').slice(0, 24);
 }
 
-export async function readKeys(db: Db, gameId: string, phase: string): Promise<Set<string>> {
-  const { rows } = await db.query<{ key: string }>(
-    `select payload->>'key' as key from events where game_id = $1 and phase = $2 and type = 'night_read'`, [gameId, phase]);
-  return new Set(rows.map(r => r.key));
-}
+/** The keys read in the current phase, as a column of a query on `games g`: the screen refreshes often, so this costs no query of its own. */
+export const READ_KEYS = `array(select e.payload->>'key' from events e where e.game_id = g.id and e.phase = g.current_phase and e.type = 'night_read')`;
 
 export async function saveRead(tx: Db, r: { gameId: string; phase: string; seatId: string; key: string }): Promise<void> {
   await logEvent(tx, { gameId: r.gameId, phase: r.phase, actor: 'st', type: 'night_read', payload: { seatId: r.seatId, key: r.key } });

@@ -19,7 +19,7 @@ import {
 } from '@/server/nightLoad';
 import { releaseWaiting, syncRevivedPrompts, writePrompt } from '@/server/nightPrompts';
 import { answersOnTrigger, dropOwnNightInfo, hasInfoTurn, loadInfoGrimoire, sentInfoFor, startingInfoRevival, untoldChoices, type SentInfo } from '@/server/nightInfo';
-import { isRead, readKeys, reviewKey, saveRead, type Review } from '@/server/nightReview';
+import { isRead, READ_KEYS, reviewKey, saveRead, type Review } from '@/server/nightReview';
 import { isUuid } from '@/server/sql';
 import { applyResolution, genericStep, pendingImmediateChoice, requireKillUnlocked, resolvesImmediately, stepResults, toStepResult, undoStep } from '@/server/steps';
 
@@ -175,8 +175,8 @@ function killActionOf(night: LoadedNight): LoadedAction | undefined {
 
 /** The Storyteller's live night: the checklist in official order, built from the dusk snapshot. */
 export async function nightView(db: Db, gameId: string): Promise<NightView> {
-  const { rows: [game] } = await db.query<{ current_phase: string; script_id: string }>(
-    'select current_phase, script_id from games where id = $1', [gameId]);
+  const { rows: [game] } = await db.query<{ current_phase: string; script_id: string; read: string[] }>(
+    `select current_phase, script_id, ${READ_KEYS} as read from games g where id = $1`, [gameId]);
   const phase = game.current_phase;
   const empty = { submitted: 0, total: 0, waitingOnSeatIds: [] };
   if (!phase.startsWith('N')) {
@@ -246,7 +246,7 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
   };
 
   const untold = await untoldChoices(db, gameId, phase, tonight, snapshot);
-  const read = await readKeys(db, gameId, phase);
+  const read = new Set(game.read);
   const { storytellerRulings: toldByHand } = getScript(tonight.scriptId);
   const day = toldByHand && night > 1 ? await dayRecord(db, gameId, `D${night - 1}`) : null;
   const atDusk = buildNightState(tonight, 0).seats;
