@@ -12,6 +12,7 @@ import { nightView, type NightView } from '@/server/nightSt';
 import { isUuid } from '@/server/sql';
 import { storytellerRulingsView, type RulingsView } from '@/server/storytellerRulings';
 import { abilityGrants, type AbilityGrant } from '@/server/travellerAbilityState';
+import { twinPairs } from '@/server/twinPairs';
 
 export interface StSeat extends AbilityGrant {
   id: string;
@@ -104,10 +105,7 @@ export async function stView(db: Db, gameId: string): Promise<StView> {
   }>('select * from game_setup where game_id = $1', [gameId]);
   const s = setupRows[0];
   const pairing = charactersForScript(g.script_id, g.custom_role_ids).filter(c => moduleFor(c.id).hasTwin).map(c => c.id);
-  const { rows: twins } = !pairing.length ? { rows: [] } : await db.query<{ other: string; holder: string }>(
-    `select i.player_id as other, i.shown_player_ids[1] as holder from info_given i join night_actions a on a.id = i.step_action_id
-     where i.game_id = $1 and a.character_id_used = any($2::text[]) and i.shown_character_id = a.character_id_used order by i.sent_at`,
-    [gameId, pairing]);
+  const twins = !pairing.length ? [] : await twinPairs(db, gameId, pairing);
   const goodTwins = new Map(twins.flatMap((t, i) => {
     const [holder, other] = [t.holder, t.other].map(id => seatRows.find(seat => seat.player_id === id));
     if (!holder || !other) return [];

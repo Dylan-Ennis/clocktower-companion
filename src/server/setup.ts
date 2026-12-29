@@ -209,8 +209,8 @@ export async function startGame(db: Db, gameId: string, opts: { fakeDemonInfo?: 
   await db.transaction(async tx => {
     const game = await lockGame(tx, gameId);
     if (game.status !== 'setup') throw new AppError('INVALID_STATE', 'Save a valid setup before starting');
-    const { rows: seats } = await tx.query<{ player_id: string; seat_number: number; current_character_id: string | null; drunk_shown_character_id: string | null }>(
-      'select player_id, seat_number, current_character_id, drunk_shown_character_id from seats where game_id = $1',
+    const { rows: seats } = await tx.query<{ player_id: string; seat_number: number; is_alive: boolean; current_character_id: string | null; drunk_shown_character_id: string | null }>(
+      'select player_id, seat_number, is_alive, current_character_id, drunk_shown_character_id from seats where game_id = $1',
       [gameId],
     );
     if (seats.length !== game.player_count || seats.some(s => !s.current_character_id)) {
@@ -221,7 +221,10 @@ export async function startGame(db: Db, gameId: string, opts: { fakeDemonInfo?: 
       throw new AppError('INVALID_STATE', 'The seating changed. Save the character setup again before starting.');
     }
     await tx.query(`update games set status = 'in_progress', started_at = now(), current_phase = 'N1' where id = $1`, [gameId]);
-    await tx.query(`insert into phases (game_id, phase, alive_count_at_start) values ($1, 'N1', $2)`, [gameId, seats.length]);
+    await tx.query(`insert into phases (game_id, phase, alive_count_at_start) values ($1, 'N1', $2)`, [gameId, seats.filter(s => s.is_alive).length]);
+    // Marked dead by the Storyteller during setup (`saveOverride`): the death counts from the start.
+    await tx.query(`insert into deaths (game_id, phase, player_id, cause) select game_id, 'N1', player_id, 'other' from seats where game_id = $1 and not is_alive`, [gameId]);
+    await tx.query(`update seats set died_in_phase = 'N1', death_cause = 'other' where game_id = $1 and not is_alive`, [gameId]);
     for (const s of seats) {
       const hasShownRole = showsAnother(s.current_character_id!);
       await tx.query(

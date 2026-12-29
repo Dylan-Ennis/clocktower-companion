@@ -25,6 +25,7 @@ import { EndGamePanel } from './EndGamePanel';
 import { showsWhoSawRole } from './grimoire';
 import { LobbyPlayers } from './LobbyPlayers';
 import { NightPanel } from './NightPanel';
+import { OverrideBox, SetupLifePanel } from './OverridePanel';
 import { PlayingPlayers } from './PlayingPlayers';
 import { TravellerAbilitiesPanel } from './TravellerAbilitiesPanel';
 import { RulingsPanel } from './RulingsPanel';
@@ -141,6 +142,7 @@ export function StGame() {
           <div className="grid min-w-0 gap-5">
             <LobbyScriptPicker key={`${game.scriptId}:${game.customRoleIds?.join(',') ?? ''}`} game={game} act={act} />
             <LobbyPlayers view={view} act={act} />
+            <SetupLifePanel view={view} act={act} />
           </div>
           <SetupPanel key={`${game.scriptId}:${game.playerCount}:${game.customRoleIds?.join(',') ?? ''}`} view={view} act={act} />
         </div>
@@ -542,6 +544,7 @@ function Grimoire({ view, act }: { view: StView; act: (fn: () => Promise<unknown
   const chip = 'min-h-11 rounded-full border border-gold/25 px-3 text-sm text-mist hover:border-gold/60 hover:text-parchment';
   // "Mark dead" by day asks how they died, inside the seat's own card.
   const [marking, setMarking] = useState<string | null>(null);
+  const [overriding, setOverriding] = useState<string | null>(null);
   const [swTakes, setSwTakes] = useState(true);
   const automatic = view.game.scriptId === 'trouble-brewing';
   const post = (path: string, body: unknown) => api(`/api/games/${view.game.id}/st/${path}`, { method: 'POST', body });
@@ -562,7 +565,7 @@ function Grimoire({ view, act }: { view: StView; act: (fn: () => Promise<unknown
           // The only screen that knows of a player who looks dead but isn't. The table treats them as dead, ghost vote and all.
           const votesAsDead = !s.isAlive || s.looksDead;
           return (
-            <li key={s.id} className={`rounded-xl border p-3 ${s.isAlive ? 'border-gold/20 bg-dusk/50' : 'border-mist/15 bg-ink/40'}`}>
+            <li key={s.id} className={`rounded-xl border p-3 ${overriding === s.id ? 'col-span-full ' : ''}${s.isAlive ? 'border-gold/20 bg-dusk/50' : 'border-mist/15 bg-ink/40'}`}>
               <div className="flex items-center justify-between gap-2">
                 <span className="flex min-w-0 items-baseline gap-2 text-lg">
                   <span className="font-display text-gold">{s.seatNumber}</span>
@@ -639,7 +642,12 @@ function Grimoire({ view, act }: { view: StView; act: (fn: () => Promise<unknown
                     Release seat
                   </button>
                 )}
+                <button className={chip} aria-label={`Override ${s.displayName}`} aria-expanded={overriding === s.id}
+                  onClick={() => setOverriding(overriding === s.id ? null : s.id)}>
+                  {overriding === s.id ? 'Close override' : 'Override'}
+                </button>
               </div>}
+              {view.game.status === 'in_progress' && overriding === s.id && <OverrideBox seat={s} view={view} act={act} />}
               {view.day && s.isAlive && marking === s.id && (() => {
                 const swSeatId = swFor(view, s.id);
                 const mark = (demonKill: boolean) => {

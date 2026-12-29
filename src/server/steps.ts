@@ -14,7 +14,7 @@ import { buildNightState, exorcisedIn, sourceCharacterOf, turnOf, type Turn } fr
 import type { ActionInput, CharacterModule, NightState, Resolution, StepResult } from '@/lib/characters/abilities/types';
 import { choosesByPrompt } from '@/lib/rules/prompts';
 import type { Db } from '@/server/db';
-import { stepOrder, writeEffect } from '@/server/effects';
+import { DEATH_STANDS_SQL, stepOrder, writeEffect } from '@/server/effects';
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
 import { actionPhaseColumn, loadNight, loadSnapshot, lockNightGame, placeWithoutStep, requireNight, usesKillBox, type LoadedNight, type LoadedStep, type Rings, type SnapshotSeat } from '@/server/nightLoad';
@@ -61,13 +61,13 @@ function hasOldRows(action: { character_id_used: string } | null): boolean {
 export async function settleSeats(tx: Db, gameId: string, playerIds: string[]): Promise<void> {
   if (playerIds.length === 0) return;
   const { rows: saved } = await tx.query<{
-    player_id: string; phase: string; cause: string | null; source: string | null; acting: string | null; step: string | null;
+    player_id: string; phase: string; cause: string | null; source: string | null; acting: string | null; step: string | null; stands: boolean;
   }>(
     `select d.player_id, d.phase, d.cause::text as cause, d.source_character_id as source, a.character_id_used as acting, d.step_action_id as step,
-            d.created_at, d.id
+            ${DEATH_STANDS_SQL} as stands, d.created_at, d.id
      from deaths d left join night_actions a on a.id = d.step_action_id where d.game_id = $1 and d.player_id = any($2::uuid[])
      union all
-     select r.player_id, r.phase, null, null, a.character_id_used, r.step_action_id, null, r.id
+     select r.player_id, r.phase, null, null, a.character_id_used, r.step_action_id, r.source_character_id is not null, null, r.id
      from revivals r left join night_actions a on a.id = r.step_action_id where r.game_id = $1 and r.player_id = any($2::uuid[])
      order by created_at, id`,
     [gameId, playerIds]);
@@ -79,7 +79,8 @@ export async function settleSeats(tx: Db, gameId: string, playerIds: string[]): 
   const real = new Set(realDeaths(
     saved.filter(r => r.cause !== null).map(row => ({ ...together(row), row })), seeming.map(e => ({ ...together(e), effect: 'appears_dead' as const })),
   ).map(d => d.row));
-  const rows = saved.filter(r => r.cause === null || real.has(r));
+  // A revival by hand has done its work once the deaths before it no longer stand.
+  const rows = saved.filter(r => r.stands && (r.cause === null || real.has(r)));
   const { rows: [game] } = await tx.query<{ script_id: string }>('select script_id from games where id = $1', [gameId]);
   const { rows: atDusk } = await tx.query<{ phase: string; character_id: string; acting_character_id: string }>(
     `select np.phase, np.character_id, np.acting_character_id from night_prompts np join seats s on s.id = np.seat_id

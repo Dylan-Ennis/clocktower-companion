@@ -9,8 +9,8 @@ import type { Condition, DayRecord, Resolution, StepChoice, StepResult } from '@
 import { checkInfo, infoGivenOnNight, infoKindFor, infoNote, startInfoKindFor, renderInfo, suggestInfo, type InfoContext, type InfoDraft, type InfoKind, type RavenPreset } from '@/lib/rules/info';
 import { canRegister } from '@/lib/rules/infoHelpers';
 import { triggeredPromptFor } from '@/lib/rules/prompts';
-import { extraDayOn } from '@/server/day';
-import { appearsDeadSql } from '@/server/effects';
+import { daySeats, extraDayOn } from '@/server/day';
+import { appearsDeadSql, DEATH_STANDS_SQL } from '@/server/effects';
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
 import {
@@ -185,7 +185,10 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
   }
   const snapshot = await loadSnapshot(db, gameId, phase);
   if (snapshot.length === 0 && !await duskWasSent(db, gameId, phase)) {
-    return { phase, isNight: true, promptsOpen: false, canDusk: true, canDawn: false, progress: empty, held: [], rows: [], impairedSeatIds: [] };
+    // Before Dusk only the Storyteller's own overrides can have put anything on a player.
+    const seats = await daySeats(db, gameId, nightNumber(phase));
+    const conditions = conditionsBySeat({ seats, effects: seats[0]?.effects ?? [] });
+    return { phase, isNight: true, promptsOpen: false, canDusk: true, canDawn: false, progress: empty, held: [], rows: [], impairedSeatIds: [], conditions };
   }
 
   const night = nightNumber(phase);
@@ -194,7 +197,7 @@ export async function nightView(db: Db, gameId: string): Promise<NightView> {
   const { facts, actions, overrides } = tonight;
   const { rows: died } = await db.query<{ seat_id: string; is_alive: boolean; cause: string; by_player_id: string | null }>(
     `select s.id as seat_id, s.is_alive, d.cause, d.caused_by_player_id as by_player_id from deaths d join seats s on s.game_id = d.game_id and s.player_id = d.player_id
-     where d.game_id = $1 and d.phase = $2 and not ${appearsDeadSql('s')}`, [gameId, phase]);
+     where d.game_id = $1 and d.phase = $2 and not ${appearsDeadSql('s')} and ${DEATH_STANDS_SQL}`, [gameId, phase]);
   const diedTonight = new Set(died.map(d => d.seat_id));
   const killedByDemon = new Set(died.filter(d => d.cause === 'demon_kill' && !d.is_alive).map(d => d.seat_id));
   const stillDead = new Set(died.filter(d => !d.is_alive).map(d => d.seat_id));

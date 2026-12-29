@@ -9,7 +9,7 @@ import { buildNightState, conditionsBySeat, effectsInPlay } from '@/lib/characte
 import type { Condition, DeathCause, NightState } from '@/lib/characters/abilities/types';
 import { demonSuccessor, masterVotesFor, onTheBlock, scriptExtendsGame, slayerShot, virginTrigger, voteThreshold, type DaySeat, type MasterVote } from '@/lib/rules/day';
 import { twinSides } from '@/lib/rules/twins';
-import { loadActiveEffects, publiclyAliveSql, writeEffect } from '@/server/effects';
+import { DEATH_STANDS_SQL, loadActiveEffects, publiclyAliveSql, writeEffect } from '@/server/effects';
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
 import { cancelOpenExile, exilesOn, type ExileView } from '@/server/exileRows';
@@ -19,6 +19,7 @@ import { isUuid } from '@/server/sql';
 import { phoneVoteState, raisedHands, supportsHandSignals, type Ballot } from '@/server/phoneVoteState';
 import { settleSeats } from '@/server/steps';
 import { abilityGrants, activeTraveller, ballotEffects, mayCastBallot, type AbilityGrant } from '@/server/travellerAbilityState';
+import { twinPairs } from '@/server/twinPairs';
 
 /** A nomination of a player whose ability reacts to it (the Virgin): what should happen and what was recorded. */
 export interface VirginView { triggers: boolean; registrationPossible: boolean; recorded: 'virgin_triggered' | 'no_effect' | null }
@@ -309,10 +310,10 @@ async function twinsFor(db: Db, gameId: string, seats: DaySeatRow[]): Promise<No
   const holder = (s: DaySeatRow) => s.alive && !!moduleOrNull(s.characterId)?.hasTwin;
   const twinIds = [...new Set(seats.filter(holder).map(s => s.characterId))];
   if (!twinIds.length) return null;
-  const { rows } = await db.query<{ other: string; holder: string }>(
-    `select i.player_id as other, i.shown_player_ids[1] as holder from info_given i join night_actions a on a.id = i.step_action_id
-     where i.game_id = $1 and a.character_id_used = any($2::text[]) and i.shown_character_id = a.character_id_used order by i.sent_at desc`, [gameId, twinIds]);
-  for (const pair of rows) {
+  const ended = new Set<string>();
+  for (const pair of (await twinPairs(db, gameId, twinIds)).reverse()) {
+    if (pair.other === null) ended.add(pair.holder);
+    if (ended.has(pair.holder)) continue;
     const mine = seats.find(s => s.playerId === pair.holder && holder(s));
     const other = seats.find(s => s.playerId === pair.other);
     if (!mine || !other) continue;
@@ -392,7 +393,7 @@ export async function dayView(db: Db, gameId: string): Promise<DayView | null> {
   }
 
   const { rows: deaths } = await db.query<{ id: string; player_id: string; cause: string; phase: string }>(
-    `select id, player_id, cause::text as cause, phase from deaths where game_id = $1 and phase in ($2, $3)`,
+    `select id, player_id, cause::text as cause, phase from deaths d where game_id = $1 and phase in ($2, $3) and ${DEATH_STANDS_SQL}`,
     [gameId, phase, `N${day}`]);
   const diedLastNight = deaths.filter(d => d.phase === `N${day}`).flatMap(d => {
     const seat = seatByPlayer.get(d.player_id);
@@ -929,13 +930,17 @@ export async function undoSlayerShot(db: Db, gameId: string, abilityId: string):
  * Which deaths undoDeath takes back, as SQL over a `deaths` row `d` in the current phase. A Demon
  * kill counts only when it was saved by day (marked late by the Storyteller): a kill made during
  * the night is undone in the kill box. A death by an ability counts when no night step saved it
- * (the Tinker's own); one a step saved goes with that step.
+ * (the Tinker's own); one a step saved goes with that step. A death the Storyteller has overridden,
+ * or made by override at night (dead since dusk, so to speak), is changed by another override.
  */
-export const UNDOABLE_DEATH_SQL = `(d.cause in ('execution', 'slayer_shot', 'virgin_trigger', 'exile', 'other') or (d.cause = 'demon_kill' and d.phase like 'D%')
+export const UNDOABLE_DEATH_SQL = `(${DEATH_STANDS_SQL} and not (d.step_action_id is null and exists (
+    select 1 from night_prompts np join seats ns on ns.id = np.seat_id where np.game_id = d.game_id and np.phase = d.phase
+      and np.kind = 'dusk' and not np.alive_at_dusk and ns.player_id = d.player_id)
+    and not exists (select 1 from revivals r where r.game_id = d.game_id and r.player_id = d.player_id and r.phase = d.phase)) and (d.cause in ('execution', 'slayer_shot', 'virgin_trigger', 'exile', 'other') or (d.cause = 'demon_kill' and d.phase like 'D%')
   or (d.cause = 'ability' and d.step_action_id is null)
   or (d.cause = 'demon_kill' and d.step_action_id is null and exists (
     select 1 from events e where e.game_id = d.game_id and e.phase = d.phase and e.type = 'storyteller_death'
-      and e.payload->>'deathId' = d.id::text)))`;
+      and e.payload->>'deathId' = d.id::text))))`;
 
 /** Records a resolved death or an execution outside nominations. The caller holds the game lock. */
 export async function recordRuledDeath(

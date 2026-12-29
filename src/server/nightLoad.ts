@@ -15,7 +15,7 @@ import type { InfoDraft } from '@/lib/rules/info';
 import { starpassCandidates, suggestKill } from '@/lib/rules/kill';
 import { buildNightChecklist, gainedOrder, nightOrderFor, type ChecklistStep, type GainedTurn, type WakeFacts } from '@/lib/rules/nightChecklist';
 import { nightFacts, type FactAction, type FactSeat, type NightFacts } from '@/lib/rules/nightFacts';
-import { appearsDeadSql, loadCarriedEffects, stepOrder } from '@/server/effects';
+import { appearsDeadSql, DEATH_STANDS_SQL, loadCarriedEffects, stepOrder } from '@/server/effects';
 import { AppError } from '@/server/errors';
 import { isUuid } from '@/server/sql';
 
@@ -471,12 +471,17 @@ async function savedResults(tx: Db, gameId: string, phase: string, actions: Load
   const byHand = resolution('recorded');
   const resultOf = (stepActionId: string | null) => (stepActionId === null ? byHand : ofAction.get(stepActionId));
 
+  const deadAtDusk = new Set(snapshot.filter(s => !s.aliveAtDusk).map(s => s.playerId));
   const { rows: deaths } = await tx.query<{
-    player_id: string; cause: DeathCause; caused_by_player_id: string | null; source_character_id: string | null; step_action_id: string | null;
+    player_id: string; cause: DeathCause; caused_by_player_id: string | null; source_character_id: string | null; step_action_id: string | null; revived: boolean;
   }>(
-    `select player_id, cause::text as cause, caused_by_player_id, source_character_id, step_action_id
-     from deaths where game_id = $1 and phase = $2 order by created_at, id`, [gameId, phase]);
+    `select player_id, cause::text as cause, caused_by_player_id, source_character_id, step_action_id,
+            exists (select 1 from revivals r where r.game_id = d.game_id and r.phase = d.phase and r.player_id = d.player_id
+                    and r.source_character_id is not null) as revived
+     from deaths d where game_id = $1 and phase = $2 and ${DEATH_STANDS_SQL} order by created_at, id`, [gameId, phase]);
   for (const d of deaths) {
+    // Overridden to dead: they were dead from dusk, so this is no death of tonight.
+    if (d.step_action_id === null && deadAtDusk.has(d.player_id) && !d.revived) continue;
     resultOf(d.step_action_id)?.deaths.push({
       seatId: seatOf(d.player_id)!, cause: d.cause, sourceCharacterId: d.source_character_id ?? '', sourceSeatId: seatOf(d.caused_by_player_id),
     });

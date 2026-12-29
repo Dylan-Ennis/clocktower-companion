@@ -79,15 +79,19 @@ export type OnlineTable = {
  * only looks dead is dead for the room, with the same timing.
  */
 export function publiclyAlive(phase: string | null, s: PublicLifeRow): boolean {
-  return phase?.startsWith('N') ? (s.alive_at_dusk ?? true) && !s.looked_dead_at_dusk : s.is_alive && !s.looks_dead;
+  return phase?.startsWith('N') ? (s.alive_at_dusk ?? s.is_alive) && !s.looked_dead_at_dusk : s.is_alive && !s.looks_dead;
 }
 
 /** What `publiclyAlive` goes by. `is_alive` is the truth: never send it, or which of these decided. */
 export interface PublicLifeRow { is_alive: boolean; alive_at_dusk: boolean | null; looks_dead: boolean; looked_dead_at_dusk: boolean }
 
-/** The columns of a `seats` row `s` that make a `PublicLifeRow`. `$2` is the current phase (or ''). */
+/**
+ * The columns of a `seats` row `s` that make a `PublicLifeRow`. `$2` is the current phase (or '').
+ * `alive_at_dusk` is null only until Dusk: someone who sat down during the night counts as alive.
+ */
 export const PUBLIC_LIFE_SQL = `s.is_alive, ${appearsDeadSql('s')} as looks_dead, ${appearsDeadSql('s', 'at_dusk')} as looked_dead_at_dusk,
-            (select np.alive_at_dusk from night_prompts np where np.seat_id = s.id and np.phase = $2 and np.kind = 'dusk') as alive_at_dusk`;
+            coalesce((select np.alive_at_dusk from night_prompts np where np.seat_id = s.id and np.phase = $2 and np.kind = 'dusk'),
+              case when exists (select 1 from night_prompts np where np.game_id = s.game_id and np.phase = $2 and np.kind = 'dusk') then true end) as alive_at_dusk`;
 
 const iso = (v: Date | string) => new Date(v).toISOString();
 

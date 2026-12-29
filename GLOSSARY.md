@@ -59,3 +59,6 @@ Terms that came up while building this project, one line each.
 - **Acknowledgement:** a tap that says "I have seen this", without doing anything else. Hospitals and airports use them for alarms, so nobody can say they missed one.
 - **Hash:** a short code worked out from some text. If the text changes, so does the code, so the app can tell that what the Storyteller read is no longer what is on the screen.
 - **Human in the loop:** a design where the app works out a result, and a person decides whether it happens.
+- **Override:** a manual correction that wins over what the app worked out by itself.
+- **Audit log:** a record you only add to and never edit, saying who changed what, when, and what it was before.
+- **Nullable column:** a database column that may be left empty. Empty has to mean something: here, "no character did this, the Storyteller did".

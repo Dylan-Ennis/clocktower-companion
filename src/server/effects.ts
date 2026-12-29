@@ -1,5 +1,5 @@
 import { characterNightOrder, getCharacter, TRAVELLER_ID } from '@/lib/characters';
-import { effectActiveIn, phaseRank } from '@/lib/characters/abilities/effects';
+import { effectActiveIn, HAND_CONDITIONS, phaseRank } from '@/lib/characters/abilities/effects';
 import { endedByRevival } from '@/lib/characters/abilities/health';
 import { moduleOrNull } from '@/lib/characters/abilities/registry';
 import { sourceNeeds } from '@/lib/characters/abilities/state';
@@ -17,11 +17,19 @@ export async function loadActiveEffects(tx: Db, gameId: string, phase: string): 
   return (await activeRows(tx, gameId, phase, phaseRank(phase))).map(r => r.effect);
 }
 
-/** The active effects made before this phase: what a night starts with, without the rows its own steps wrote. */
+/** The active effects made before this phase, or by the Storyteller's hand in it: what a night starts with, without the rows its own steps wrote. */
 export async function loadCarriedEffects(tx: Db, gameId: string, phase: string): Promise<ActiveEffect[]> {
   return (await activeRows(tx, gameId, phase, phaseRank(phase) - 1))
-    .filter(r => phaseRank(r.phase) < phaseRank(phase) || r.effect.effect === 'sober').map(r => r.effect);
+    .filter(r => phaseRank(r.phase) < phaseRank(phase) || r.effect.effect === 'sober' || r.byHand).map(r => r.effect);
 }
+
+/**
+ * SQL: whether the `deaths` row `d` still stands, that is, the Storyteller has not since brought the
+ * player back by hand. Such a revival has no source and no step. A character's own revival is no
+ * part of this: the night's steps say what came after what.
+ */
+export const DEATH_STANDS_SQL = `not exists (select 1 from revivals hr where hr.game_id = d.game_id and hr.player_id = d.player_id
+  and hr.source_character_id is null and hr.step_action_id is null and hr.created_at > d.created_at)`;
 
 const PLAIN_ALIAS = /^[a-z_][a-z0-9_]*$/;
 
@@ -78,8 +86,9 @@ export function stepOrder(phase: string, actingCharacterId: string | null, scrip
  * A row saved before sources were recorded has a source player but no source character: its source
  * is the character that player had at that night's dusk. Revivals count through phase rank
  * `revivedBy` (the state builder handles tonight's own), and only for effects made before them.
+ * One the Storyteller made by hand ends nothing: it corrects who is alive, and no more.
  */
-async function activeRows(tx: Db, gameId: string, phase: string, revivedBy: number): Promise<{ phase: string; effect: ActiveEffect }[]> {
+async function activeRows(tx: Db, gameId: string, phase: string, revivedBy: number): Promise<{ phase: string; effect: ActiveEffect; byHand: boolean }[]> {
   const { rows } = await tx.query<{
     phase: string; effect: EffectKind; ends_phase: string | null; seat_id: string; source_seat_id: string | null; source_character_id: string | null;
     acting: string | null; step_action_id: string | null;
@@ -97,7 +106,7 @@ async function activeRows(tx: Db, gameId: string, phase: string, revivedBy: numb
                                                        'step_action_id', r.step_action_id)), '[]'::json)
              from revivals r join seats rs on rs.game_id = r.game_id and rs.player_id = r.player_id
              left join night_actions ra on ra.id = r.step_action_id
-             where r.game_id = e.game_id and r.player_id in (e.player_id, e.source_player_id)) as revivals
+             where r.game_id = e.game_id and r.source_character_id is not null and r.player_id in (e.player_id, e.source_player_id)) as revivals
      from (
        select e.id, e.game_id, e.phase, e.player_id, e.effect::text as effect, e.ends_phase,
               e.source_player_id, e.source_character_id, e.step_action_id, false as intrinsic_sober
@@ -137,5 +146,8 @@ async function activeRows(tx: Db, gameId: string, phase: string, revivedBy: numb
     }))
     .filter(({ row, effect }) => row.intrinsic_sober
       || !row.revivals.some(v => phaseRank(v.phase) <= revivedBy && madeBefore(row, v, row.script_id) && endedByRevival(effect, v.seat_id)))
-    .map(({ row, effect }) => ({ phase: row.phase, effect }));
+    .map(({ row, effect }) => ({
+      phase: row.phase, effect,
+      byHand: HAND_CONDITIONS.some(c => c === row.effect) && !row.source_character_id && !row.source_seat_id && !row.step_action_id,
+    }));
 }

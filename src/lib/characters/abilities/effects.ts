@@ -9,6 +9,13 @@ import type { ActiveEffect, EffectKind } from './types';
 /** Effects that last for the rest of the game. */
 export const PERMANENT_EFFECTS: readonly EffectKind[] = ['used', 'grandchild', 'appears_dead', 'red_herring'];
 
+/** What the Storyteller can put on a player, or take off, by hand. */
+export const HAND_CONDITIONS = ['poisoned', 'drunk'] as const;
+export type HandCondition = (typeof HAND_CONDITIONS)[number];
+
+/** The `ends_phase` of an effect that lasts until the Storyteller takes it off: later than any game goes. */
+export const UNTIL_REMOVED = 'D99';
+
 const numberOf = (phase: string): number => Number(phase.slice(1));
 
 /** Order of phases: N1 < D1 < N2 < D2 … */

@@ -155,7 +155,8 @@ it and is empty for effects like the Storyteller's own poisoning. For older rows
 For a timed effect, `ends_phase` is the last phase in its window, including that phase. A Courtier's
 `drunk` row from `N2` with `ends_phase = 'D4'` covers `N2` through `D4`. If the end is empty, most
 effects last only their own phase. Night poison with an empty end also covers the day immediately
-after it. The `used`, `grandchild`, `appears_dead` and `red_herring` marks have no phase cutoff in
+after it. `ends_phase = 'D99'` is poison or drunkenness the Storyteller set by override: it lasts until
+they take it off, which moves `ends_phase` back. The `used`, `grandchild`, `appears_dead` and `red_herring` marks have no phase cutoff in
 the effect rules. The Mastermind's `used` row also uses `ends_phase` to name its extra day.
 
 Some effects stop counting if their source dies, changes character, or becomes drunk or poisoned.
@@ -186,7 +187,7 @@ single-value fields empty. Real `demon_info` has neither list.
 
 `player_id` changed from `from_character_id` to `to_character_id` in `phase`; `cause` is
 `starpass` (the Demon passed itself on: the Imp's self-kill, or the Fang Gu's jump to an Outsider), `scarlet_woman`, `other` or, for more scripts, `ability` (a character's own ability changed them).
-`source_character_id` is the character whose ability caused the change (filled in for older games too: `imp` for a `starpass`, `scarletwoman` for `scarlet_woman`; empty for `other`), and `step_action_id` the confirmed night step that wrote the row.
+`source_character_id` is the character whose ability caused the change (filled in for older games too: `imp` for a `starpass`, `scarletwoman` for `scarlet_woman`; empty for `other`, which includes a Storyteller's override), and `step_action_id` the confirmed night step that wrote the row.
 
 ### `deaths.csv`
 
@@ -221,6 +222,9 @@ end of the game, after any later real death or revival.
 ### `revivals.csv`: players brought back to life
 
 `player_id` was revived in `phase` by `source_character_id`'s ability; `step_action_id` is the confirmed night step that wrote the row.
+Both are empty when the Storyteller brought the player back by override. That row cancels the
+player's deaths saved before `created_at` (which is empty for revivals saved before the column existed).
+The cancelled `deaths.csv` rows stay in the export, so leave them out when counting deaths.
 
 ### `nominations.csv`: one row per nomination
 
@@ -296,6 +300,23 @@ for their `source_character_id` and `caused_by_player_id`.
 One row for everything that happened, in order: `at`, `phase`, `actor` (`st` or `seat:<id>`),
 `type`, and `payload` (details as JSON). Use it when the other files don't answer a question,
 e.g. timer use (`type = timer`) or the Storyteller overriding poison (`poison_set`).
+
+`type = storyteller_override` is a manual change by the Storyteller, not something the game did. The
+row's `at` and `phase` say when (`phase` is empty before the start). Its `payload` holds `seatId` and
+`playerId` (whom), `field` (what), and `old` and `new`:
+
+| `field` | `old` and `new` |
+|---|---|
+| `life` | `alive`, `dead` or `looks_dead` |
+| `role` | `characterId`, `alignment` and `shownCharacterId` (who they think they are, or null) |
+| `twin` | the other twin's seat id, or null for no pair; `seatId` is the player whose character makes the pair |
+| `poisoned`, `drunk` | true or false |
+| `red_herring` | the seat id of the red herring |
+| `ghost_vote` | `ready` or `used` |
+
+A death by override also has a `deaths.csv` row with `cause = 'other'`, in the same phase. One set
+before the start is saved in `N1`. To study only what the game did, leave out games or players with
+an override row.
 
 ### `players.csv`, `characters.csv`, `scripts.csv`, `script_characters.csv`
 
