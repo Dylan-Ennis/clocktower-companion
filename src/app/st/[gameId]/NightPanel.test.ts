@@ -242,6 +242,16 @@ describe('the Evil Twin and the Fang Gu', () => {
     expect(out).toContain('Ann learns at dawn that Di is the Evil Twin, and that they are the good twin.');
   });
 
+  it('says the sides the right way round when the Evil Twin is a good player', () => {
+    const sides = { seats: Object.entries(NAMES).map(([id, displayName]) => ({ id, displayName, alignment: id === 's4' ? 'good' : 'evil' })) } as unknown as Partial<StView>;
+    const picking = renderNight(nightOf(row({ step: step({ prefill: result({ outcome: 'recorded' }), choices: [{ kind: 'pick_twin', twins }] }) })), sides);
+    expect(picking).toContain('Which evil player is their twin?');
+    expect(picking).not.toContain('Who is the good twin?');
+    const done = renderNight(nightOf(row({ step: step({ confirmed: result({ outcome: 'recorded', infoFor: twins[0].infoFor }) }) })), sides);
+    expect(done).toContain('Ann learns at dawn that Di is the Evil Twin but is good, and that they are the evil one of the pair.');
+    expect(done).not.toContain('that they are the good twin');
+  });
+
   it('says who dies and who becomes the Demon when it jumps', () => {
     const out = html(row({ step: step({ prefill: result({
       deaths: [{ seatId: 's4', cause: 'starpass_self_kill' }], effects: [{ seatId: 's4', effect: 'used', endsPhase: null }],
@@ -253,9 +263,9 @@ describe('the Evil Twin and the Fang Gu', () => {
   });
 
   it('warns by day about executing the good twin, and when the twins are on the same side', () => {
-    const day = (sameSide: boolean, impairedSeatIds: string[] = []) => ({
+    const day = (sameSide: boolean, impairedSeatIds: string[] = [], goodHolder = false) => ({
       phase: 'D2', playMode: 'in_person', loggingLevel: 'light', aliveCount: 2, threshold: 1, nominations: [], exiles: [], diedLastNightSeatIds: [],
-      deathsToday: [], shotsToday: [], executionDone: false, impairedSeatIds, slayerUsedSeatIds: [], twins: { evilSeatId: 's4', goodSeatId: 's1', sameSide },
+      deathsToday: [], shotsToday: [], executionDone: false, impairedSeatIds, slayerUsedSeatIds: [], twins: { evilSeatId: goodHolder ? 's1' : 's4', goodSeatId: goodHolder ? 's4' : 's1', holderSeatId: 's4', sameSide },
     });
     const render = (d: object) => {
       const view = {
@@ -267,6 +277,10 @@ describe('the Evil Twin and the Fang Gu', () => {
     expect(render(day(false))).toContain('If Ann is executed, evil wins.');
     expect(render(day(false, ['s4']))).not.toContain('evil wins');
     expect(render(day(true))).toContain('are on the same side now');
+    const swapped = render(day(false, [], true));
+    expect(swapped).toContain('Twins: Di (');
+    expect(swapped).toContain('If Di is executed, evil wins.');
+    expect(render(day(false, ['s4'], true))).not.toContain('evil wins');
   });
 });
 

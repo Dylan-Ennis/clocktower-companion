@@ -31,16 +31,19 @@ function until(endsPhase: string | null, night: string): string {
   return ` until the end of ${endsPhase.startsWith('N') ? 'night' : 'day'} ${endsPhase.slice(1)}`;
 }
 
-interface Names { nameOf: (seatId: string | null) => string; charName: (characterId: string) => string; night: string }
+interface Names { nameOf: (seatId: string | null) => string; charName: (characterId: string) => string; isGood: (seatId: string) => boolean; night: string }
 
 type Survivors = NonNullable<NightRowCharacter['step']>['survivors'];
 
 /** What someone learns at dawn from another player's step. */
-function learns(draft: StepResult['infoFor'][number]['draft'], nameOf: Names['nameOf'], charName: Names['charName']): string {
+function learns(draft: StepResult['infoFor'][number]['draft'], { nameOf, charName, isGood }: Omit<Names, 'night'>): string {
   switch (draft.type) {
     case 'players': {
       const who = draft.playerSeatIds.length ? listed(draft.playerSeatIds.map(nameOf)) : 'nobody';
-      if (draft.characterId && moduleOrNull(draft.characterId)?.hasTwin) return `learns at dawn that ${who} is the ${charName(draft.characterId)}, and that they are the good twin`;
+      if (draft.characterId && moduleOrNull(draft.characterId)?.hasTwin) {
+        return isGood(draft.playerSeatIds[0]) ? `learns at dawn that ${who} is the ${charName(draft.characterId)} but is good, and that they are the evil one of the pair`
+          : `learns at dawn that ${who} is the ${charName(draft.characterId)}, and that they are the good twin`;
+      }
       if (!draft.characterId) return `learns these names at dawn: ${who}`;
       return `learns at dawn that ${who} ${draft.playerSeatIds.length === 1 ? 'is' : 'are'} the ${charName(draft.characterId)}`;
     }
@@ -53,7 +56,7 @@ function learns(draft: StepResult['infoFor'][number]['draft'], nameOf: Names['na
 }
 
 /** A step's result as plain sentences: "Ann is drunk until dusk." `survivors`: those it leaves alive, if known. `worked`: whether their ability works at this point of the night. */
-function sentences(r: StepResult, actor: string, { nameOf, charName, night }: Names, survivors: Survivors = [], worked = true): string[] {
+function sentences(r: StepResult, actor: string, { nameOf, charName, isGood, night }: Names, survivors: Survivors = [], worked = true): string[] {
   const saved = survivors.flatMap(s => (s.savedBy ? [`${nameOf(s.seatId)} survives: the ${charName(s.savedBy)}’s ability stops the kill.`] : []));
   const spared = survivors.filter(s => !s.savedBy).map(s => nameOf(s.seatId));
   // A death that only seems to happen comes with this effect on the same player.
@@ -68,7 +71,7 @@ function sentences(r: StepResult, actor: string, { nameOf, charName, night }: Na
     ...r.roleChanges.map(c => (c.alignmentOnly ? `${nameOf(c.seatId)}, the ${charName(c.toCharacterId)}, is now ${c.toAlignment}. They learn it at dawn.`
       : `${nameOf(c.seatId)} becomes the ${charName(c.toCharacterId)}${jumps ? `, on the ${c.toAlignment} team. They learn it at dawn` : ''}.`)),
     ...r.effects.filter(e => e.effect !== 'appears_dead' && !(jumps && e.effect === 'used')).map(e => `${nameOf(e.seatId)} ${EFFECT[e.effect]}${until(e.endsPhase, night)}.`),
-    ...r.infoFor.map(i => `${nameOf(i.seatId)} ${learns(i.draft, nameOf, charName)}.`),
+    ...r.infoFor.map(i => `${nameOf(i.seatId)} ${learns(i.draft, { nameOf, charName, isGood })}.`),
   ];
   // A poisoned or drunk player may still use up an ability, so there can be more to say.
   if (r.outcome === 'poisoned_no_effect' || (r.outcome === 'recorded' && !worked && !said.length)) said.unshift(`The ${actor} is poisoned or drunk: ${said.length ? 'the ability fails' : 'nothing happens'}.`);
@@ -165,6 +168,8 @@ function StepForm({ row, actor, names, act, post }: { row: NightRowCharacter; ac
   const revived = picks.revived?.[0];
   const preview = revived === undefined ? undefined : revivalPreviews?.[revived];
   const result = withPicks(preview?.result ?? prefill, choices, picks);
+  // The Evil Twin's own side: a good player can become them.
+  const goodHolder = names.isGood(row.seatId);
   const noTwin = choices.some(c => c.kind === 'pick_twin') && picks.twin === undefined;
   const toPick = noTwin || (choices.some(c => c.kind === 'pick_victim') && picks.victim === undefined);
   const pick = (p: Picks) => setPicks({ ...picks, ...p });
@@ -177,8 +182,8 @@ function StepForm({ row, actor, names, act, post }: { row: NightRowCharacter; ac
       {outOfDate && confirmed && (
         <p className="mt-1 text-sm text-mist">Something has changed since. You confirmed: {sentences(confirmed, actor, names).join(' ')}</p>
       )}
-      <Lines lines={noTwin ? ['Pick the good twin. Both twins learn at dawn who the other is, and their character.'] : toPick ? [`The ${actor}’s ability kills someone tonight: you say who.`] : withNotes(sentences(result, actor, names, preview?.survivors ?? survivors, row.worked), row, names)} />
-      {choices.map(c => <Choice key={c.kind} choice={c} result={result} victim={picks.victim} twin={picks.twin} nameOf={names.nameOf} group={`${row.seatId}-${c.kind}`} onPick={pick} />)}
+      <Lines lines={noTwin ? [`${goodHolder ? 'This player is good, so pick an evil player as their twin' : 'Pick the good twin'}. Both twins learn at dawn who the other is, and their character.`] : toPick ? [`The ${actor}’s ability kills someone tonight: you say who.`] : withNotes(sentences(result, actor, names, preview?.survivors ?? survivors, row.worked), row, names)} />
+      {choices.map(c => <Choice key={c.kind} choice={c} result={result} victim={picks.victim} twin={picks.twin} goodHolder={goodHolder} nameOf={names.nameOf} group={`${row.seatId}-${c.kind}`} onPick={pick} />)}
       <div className="mt-3 flex flex-wrap items-center gap-x-4">
         <Button block={false} disabled={toPick} onClick={() => act(() => post('step', { seatId: row.seatId, result, repeat: row.repeat, afterSwap: row.afterSwap }))}>
           {outOfDate ? 'Confirm again' : 'Confirm'}
@@ -193,8 +198,8 @@ function Lines({ lines }: { lines: string[] }) {
   return <div className="mt-1">{lines.map(l => <p key={l}>{l}</p>)}</div>;
 }
 
-function Choice({ choice, result, victim, twin, nameOf, group, onPick }: {
-  choice: StepChoice; result: StepResult; victim: string | undefined; twin: string | undefined; nameOf: (seatId: string | null) => string; group: string; onPick: (p: Picks) => void;
+function Choice({ choice, result, victim, twin, goodHolder, nameOf, group, onPick }: {
+  choice: StepChoice; result: StepResult; victim: string | undefined; twin: string | undefined; goodHolder: boolean; nameOf: (seatId: string | null) => string; group: string; onPick: (p: Picks) => void;
 }) {
   switch (choice.kind) {
     case 'pick_drunk': {
@@ -248,8 +253,8 @@ function Choice({ choice, result, victim, twin, nameOf, group, onPick }: {
     case 'pick_twin':
       return (
         <div className="mt-2 max-w-xs">
-          <Select aria-label="Good twin" value={twin ?? ''} onChange={e => onPick({ twin: e.target.value || undefined })}>
-            <option value="">Who is the good twin?</option>
+          <Select aria-label={goodHolder ? 'Evil twin' : 'Good twin'} value={twin ?? ''} onChange={e => onPick({ twin: e.target.value || undefined })}>
+            <option value="">{goodHolder ? 'Which evil player is their twin?' : 'Who is the good twin?'}</option>
             {choice.twins.map(t => <option key={t.seatId} value={t.seatId}>{nameOf(t.seatId)}</option>)}
           </Select>
         </div>

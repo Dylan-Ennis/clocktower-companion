@@ -204,7 +204,7 @@ function CharacterRow({ row, nameOf, charName, teamOf, post, act, view }: {
 
       {row.kill && <KillBox row={row} nameOf={nameOf} view={view} act={act} post={post} />}
       {row.toldAtDawn.map(id => <p key={id} className="mt-2 text-sm text-mist">{nameOf(id)} learns this choice at dawn.</p>)}
-      {row.step && <StepBox row={row} actor={charName(row.actingAs)} names={{ nameOf, charName, night: night.phase }} act={act} post={post} />}
+      {row.step && <StepBox row={row} actor={charName(row.actingAs)} names={{ nameOf, charName, isGood: id => view.seats.find(s => s.id === id)?.alignment === 'good', night: night.phase }} act={act} post={post} />}
       {!row.step && !!row.happens?.length && <HappensBox row={row} nameOf={nameOf} />}
       {row.diedTonight && !row.kill && !row.raven && !(row.demonDeathReading && row.happens) && (
         <p className="mt-2 rounded-lg border border-blood-bright/40 bg-ink/60 px-3 py-2 text-sm text-parchment">

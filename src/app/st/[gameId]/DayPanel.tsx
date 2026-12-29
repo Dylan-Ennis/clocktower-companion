@@ -42,7 +42,11 @@ export function DayPanel({ view, act, offsetMs }: { view: StView; act: Act; offs
   const needsChoice = day.execution?.needsChoice === 'survives';
   const shotCharacter = view.characters.find(c => moduleOrNull(c.id)?.dayShot)?.name;
   const nominationCharacter = view.characters.find(c => moduleOrNull(c.id)?.onNominated)?.name;
-  const twinName = characterForSeat(view, day.twins?.evilSeatId ?? '')?.name;
+  const twinName = characterForSeat(view, day.twins?.holderSeatId ?? '')?.name;
+  const twinHolder = day.twins?.holderSeatId;
+  const twinIds = day.twins ? [day.twins.evilSeatId, day.twins.goodSeatId] : [];
+  const twinNames = [...twinIds].sort((a, b) => Number(b === twinHolder) - Number(a === twinHolder)).map(id => (id === twinHolder ? `${nameOf(id)} (${twinName})` : nameOf(id))).join(' and ');
+  const bothTwinsLive = twinIds.every(id => alive.some(s => s.id === id));
   const causeLabels: Record<string, string> = {
     ...CAUSE,
     ...(view.storytellerRulings ? { ability: 'died to an ability', demon_kill: 'killed by the Demon' } : {}),
@@ -87,8 +91,8 @@ export function DayPanel({ view, act, offsetMs }: { view: StView; act: Act; offs
       {day.twins && (day.twins.sameSide || alive.some(s => s.id === day.twins!.goodSeatId)) && (
         <p className={`mt-3 rounded-lg border p-3 ${day.twins.sameSide ? 'border-ember/50 bg-ember/10' : 'border-gold/25'}`}>
           {day.twins.sameSide
-            ? `${nameOf(day.twins.evilSeatId)} (${twinName}) and ${nameOf(day.twins.goodSeatId)} are on the same side now. Choose a new twin and message them both.`
-            : `Twins: ${nameOf(day.twins.evilSeatId)} (${twinName}) and ${nameOf(day.twins.goodSeatId)}. ${goodTwinWarning(day, day.twins.goodSeatId, nameOf) || 'The ability does not work now: the evil twin is drunk or poisoned.'}${day.impairedSeatIds.includes(day.twins.evilSeatId) ? '' : 'Good cannot win while both live.'}`}
+            ? `${twinNames} are on the same side now. Choose a new twin and message them both.`
+            : `Twins: ${twinNames}. ${goodTwinWarning(day, day.twins.goodSeatId, nameOf) || `The ability does not work now: the ${twinName} is drunk or poisoned.`}${day.impairedSeatIds.includes(day.twins.holderSeatId) || !bothTwinsLive ? '' : 'Good cannot win while both live.'}`}
         </p>
       )}
       {day.nightChoices?.map((choice, i) => {
@@ -238,7 +242,7 @@ export function DayPanel({ view, act, offsetMs }: { view: StView; act: Act; offs
 
 /** What executing this player does if they are the good twin, or ''. */
 function goodTwinWarning(day: DayView, seatId: string, nameOf: (id: string) => string): string {
-  return day.twins?.goodSeatId === seatId && !day.twins.sameSide && !day.impairedSeatIds.includes(day.twins.evilSeatId) ? `If ${nameOf(seatId)} is executed, evil wins. ` : '';
+  return day.twins?.goodSeatId === seatId && !day.twins.sameSide && !day.impairedSeatIds.includes(day.twins.holderSeatId) ? `If ${nameOf(seatId)} is executed, evil wins. ` : '';
 }
 
 function NewNomination({ nominators, nominees, onNominate, storytellerOnly }: {

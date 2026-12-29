@@ -123,7 +123,7 @@ describe('Evil Twin', () => {
   it('marks the good twin in the grimoire from the pick on, and keeps the mark when the Evil Twin dies', async () => {
     await play();
     await choose('philosopher', []);
-    const marks = async () => (await stView(db, game.gameId)).seats.flatMap(s => (s.goodTwinOf ? [[s.id, s.goodTwinOf]] : []));
+    const marks = async () => (await stView(db, game.gameId)).seats.flatMap(s => (s.goodTwin?.current ? [[s.id, s.goodTwin.withSeatId]] : []));
     expect(await marks()).toEqual([]);
     await pairTwins('mutant');
     await undoGenericStep(db, game.gameId, idOf('eviltwin'));
@@ -155,6 +155,45 @@ describe('Evil Twin', () => {
     expect(await row('eviltwin')).toBeUndefined();
   });
 
+  describe('when the Pit-Hag makes a new Evil Twin', () => {
+    const ten = ['clockmaker', 'savant', 'artist', 'oracle', 'seamstress', 'flowergirl', 'mutant', 'eviltwin', 'pithag', 'fanggu'];
+    /** Night 1: the Evil Twin is paired with the Clockmaker. By day they become the Witch. Night 2: the Savant becomes the Evil Twin. */
+    async function newEvilTwin(alignment: 'good' | 'evil') {
+      await play(ten);
+      await pairTwins('clockmaker');
+      await dawn(db, game.gameId);
+      for (const s of ten) await cards(s);
+      await saveRuling(db, game.gameId, { kind: 'roles', changes: [{ seatId: idOf('eviltwin'), characterId: 'witch', alignment: 'evil' }] });
+      await openNight(db, game.gameId);
+      await choose('pithag', ['savant'], 'eviltwin');
+      await saveRuling(db, game.gameId, { kind: 'roles', changes: [{ seatId: idOf('savant'), characterId: 'eviltwin', alignment }] });
+    }
+    const pair = async (twin: string) => confirmStep(db, game.gameId, { seatId: idOf('savant'), result: await twinResult(twin, 'savant'), afterSwap: true });
+    const marks = async () => Object.fromEntries((await stView(db, game.gameId)).seats.flatMap(s => (s.goodTwin ? [[s.id, s.goodTwin]] : [])));
+
+    it('marks the first good twin as past and the new one as current', async () => {
+      await newEvilTwin('evil');
+      const first = { withSeatId: idOf('eviltwin'), current: false };
+      expect(await marks()).toEqual({ [idOf('clockmaker')]: first });
+      await pair('artist');
+      expect(await marks()).toEqual({ [idOf('clockmaker')]: first, [idOf('artist')]: { withSeatId: idOf('savant'), current: true } });
+    });
+
+    it('treats a good player who becomes the Evil Twin as the good twin', async () => {
+      await newEvilTwin('good');
+      await pair('pithag');
+      expect((await marks())[idOf('savant')]).toEqual({ withSeatId: idOf('pithag'), current: true });
+      await saveRuling(db, game.gameId, { kind: 'death', cause: 'other', seatId: idOf('fanggu') });
+      await dawn(db, game.gameId);
+      expect((await stView(db, game.gameId)).day!.twins)
+        .toEqual({ evilSeatId: idOf('pithag'), goodSeatId: idOf('savant'), holderSeatId: idOf('savant'), sameSide: false });
+      expect(await textOf('savant')).toContain(`Your evil twin is ${nameOf('pithag')}, the Pit-Hag. You are the good twin.`);
+      const evil = await textOf('pithag');
+      expect(evil).toContain(`${nameOf('savant')} is the Evil Twin, but is good. You are the evil one of the pair.`);
+      expect(evil).not.toContain('You are the good twin');
+    });
+  });
+
   it('gives a player the Pit-Hag turns into the Evil Twin their pick, and undo takes it back', async () => {
     await play(['clockmaker', 'artist', 'seamstress', 'mutant', 'savant', 'pithag', 'fanggu']);
     await dawn(db, game.gameId);
@@ -175,7 +214,7 @@ describe('Evil Twin', () => {
     await choose('philosopher', []);
     await pairTwins();
     await dawn(db, game.gameId);
-    expect((await stView(db, game.gameId)).day!.twins).toEqual({ evilSeatId: idOf('eviltwin'), goodSeatId: idOf('philosopher'), sameSide: false });
+    expect((await stView(db, game.gameId)).day!.twins).toEqual({ evilSeatId: idOf('eviltwin'), goodSeatId: idOf('philosopher'), holderSeatId: idOf('eviltwin'), sameSide: false });
     await saveRuling(db, game.gameId, { kind: 'roles', changes: [{ seatId: idOf('philosopher'), characterId: 'philosopher', alignment: 'evil' }] });
     expect((await stView(db, game.gameId)).day!.twins).toMatchObject({ sameSide: true });
     await saveRuling(db, game.gameId, { kind: 'roles', changes: [{ seatId: idOf('eviltwin'), characterId: 'witch', alignment: 'evil' }] });

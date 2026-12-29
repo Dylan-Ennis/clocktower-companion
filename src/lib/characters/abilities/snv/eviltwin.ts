@@ -28,6 +28,12 @@ export const eviltwin: CharacterModule = {
   stepInfoText(draft, ctx) {
     if (draft.type !== 'players' || !draft.characterId) return renderDraft(draft, ctx);
     const other = nameOf(ctx, draft.playerSeatIds[0]);
+    // The Evil Twin can be good (made by the Pit-Hag): then the other player is the evil one of the pair.
+    const holder = draft.characterId === 'eviltwin' ? draft.playerSeatIds[0] : ctx.receiverSeatId;
+    if (ctx.seats.find(s => s.seatId === holder)?.alignment === 'good') {
+      return draft.characterId === 'eviltwin' ? `${other} is the Evil Twin, but is good. You are the evil one of the pair.`
+        : `Your evil twin is ${other}, the ${getCharacter(draft.characterId).name}. You are the good twin.`;
+    }
     return draft.characterId === 'eviltwin' ? `${other} is the Evil Twin. You are the good twin.`
       : `Your good twin is ${other}, the ${getCharacter(draft.characterId).name}.`;
   },

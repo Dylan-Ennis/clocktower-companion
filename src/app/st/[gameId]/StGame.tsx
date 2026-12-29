@@ -586,7 +586,11 @@ function Grimoire({ view, act }: { view: StView; act: (fn: () => Promise<unknown
                 {shown && <span className="basis-full text-sm text-mist">(thinks {shown.name})</span>}
                 {borrowed && <span className="basis-full text-sm text-gold">Ability · {borrowed.name}</span>}
                 {s.retainedBy && <span className="basis-full text-sm text-gold">Keeps ability</span>}
-                {s.goodTwinOf && <span className="basis-full text-sm text-gold">Good twin · paired with {view.seats.find(o => o.id === s.goodTwinOf)?.displayName ?? '?'}</span>}
+                {s.goodTwin && (
+                  <span className={`basis-full text-sm ${s.goodTwin.current ? 'text-gold' : 'text-mist'}`}>
+                    {s.goodTwin.current ? 'Good twin · paired with' : 'Was the good twin · with'} {view.seats.find(o => o.id === s.goodTwin!.withSeatId)?.displayName ?? '?'}
+                  </span>
+                )}
                 {conditions[s.id]?.map(x => (
                   <span key={`${x.kind}-${x.by}`} className="rounded-full border border-ember/60 bg-ember/30 px-3 py-0.5 text-sm text-parchment">{conditionLabel(x, s.id, { charName: id => byId.get(id)?.name ?? id })}</span>
                 ))}

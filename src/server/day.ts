@@ -8,6 +8,7 @@ import { moduleFor, moduleOrNull } from '@/lib/characters/abilities/registry';
 import { buildNightState, conditionsBySeat, effectsInPlay } from '@/lib/characters/abilities/state';
 import type { Condition, DeathCause, NightState } from '@/lib/characters/abilities/types';
 import { demonSuccessor, masterVotesFor, onTheBlock, scriptExtendsGame, slayerShot, virginTrigger, voteThreshold, type DaySeat, type MasterVote } from '@/lib/rules/day';
+import { twinSides } from '@/lib/rules/twins';
 import { loadActiveEffects, publiclyAliveSql, writeEffect } from '@/server/effects';
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
@@ -64,7 +65,7 @@ export interface DayView {
   masterVotes?: MasterVote[];
   noExecutionWarning?: string;
   /** The Evil Twin's pair, while the Evil Twin lives. `sameSide`: they no longer oppose each other, so the Storyteller picks a new twin. */
-  twins?: { evilSeatId: string; goodSeatId: string; sameSide: boolean };
+  twins?: { evilSeatId: string; goodSeatId: string; /** Whose character makes the pair: usually the evil one. */ holderSeatId: string; sameSide: boolean };
   nightChoices?: { kind: 'curse' | 'claim'; seatId: string; targetSeatId: string; characterId?: string }[];
   execution: { needsChoice: 'survives' | null };
   executionScarletWomanSeatId: string | null;
@@ -303,18 +304,20 @@ export async function extraDayOn(tx: Db, gameId: string, phase: string, scriptId
   return active ? { endsOnPhase: active.ends_phase } : null;
 }
 
-/** The latest pair the Storyteller picked, read from what the good twin was told. Null once the Evil Twin is dead or someone else. */
+/** The latest pair the Storyteller picked, read from what the other twin was told. Null once the Evil Twin is dead or someone else. */
 async function twinsFor(db: Db, gameId: string, seats: DaySeatRow[]): Promise<NonNullable<DayView['twins']> | null> {
   const holder = (s: DaySeatRow) => s.alive && !!moduleOrNull(s.characterId)?.hasTwin;
   const twinIds = [...new Set(seats.filter(holder).map(s => s.characterId))];
   if (!twinIds.length) return null;
-  const { rows } = await db.query<{ good: string; evil: string }>(
-    `select i.player_id as good, i.shown_player_ids[1] as evil from info_given i join night_actions a on a.id = i.step_action_id
+  const { rows } = await db.query<{ other: string; holder: string }>(
+    `select i.player_id as other, i.shown_player_ids[1] as holder from info_given i join night_actions a on a.id = i.step_action_id
      where i.game_id = $1 and a.character_id_used = any($2::text[]) and i.shown_character_id = a.character_id_used order by i.sent_at desc`, [gameId, twinIds]);
   for (const pair of rows) {
-    const evil = seats.find(s => s.playerId === pair.evil && holder(s));
-    const good = seats.find(s => s.playerId === pair.good);
-    if (evil && good) return { evilSeatId: evil.seatId, goodSeatId: good.seatId, sameSide: evil.alignment === good.alignment };
+    const mine = seats.find(s => s.playerId === pair.holder && holder(s));
+    const other = seats.find(s => s.playerId === pair.other);
+    if (!mine || !other) continue;
+    const { good, evil } = twinSides(mine, other);
+    return { evilSeatId: evil.seatId, goodSeatId: good.seatId, holderSeatId: mine.seatId, sameSide: good.alignment === evil.alignment };
   }
   return null;
 }
