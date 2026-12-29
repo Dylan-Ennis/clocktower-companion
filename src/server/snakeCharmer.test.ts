@@ -217,7 +217,7 @@ it('keeps both Barista choices and the new Imp’s separate attack when the seco
   await dawn(db, game.gameId);
   await endGame(db, game.gameId, { winningTeam: 'evil', winReason: 'other', notes: null });
   const csv = (await exportGroup(db, game.groupId))['night_actions.csv'];
-  const [header, ...rows] = csv.trimEnd().split(/\r?\n/).map(line => line.split(','));
+  const [header, ...rows] = csv.trimEnd().split(/\r?\n/).map(line => line.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/)); // commas inside quotes belong to the value
   const actions = rows.map(row => Object.fromEntries(header.map((column, i) => [column, row[i]])));
   expect(actions.filter(a => a.phase === 'N2')).toEqual(expect.arrayContaining([
     expect.objectContaining({ character_id_used: 'snakecharmer', ability_repeat: 'false', after_swap: 'false' }),

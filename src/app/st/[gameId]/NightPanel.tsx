@@ -322,17 +322,17 @@ function KillBox({ row, nameOf, view, act, post }: {
 
   if (kill.confirmed && !editing) {
     const c = kill.confirmed;
+    const woken = view.night?.rows.find(r => r.kind === 'character' && (r.trigger?.state === 'sent' || r.trigger?.state === 'submitted'));
+    const wokenName = woken?.kind === 'character' ? charName(woken.actingAs) : undefined;
     if (kill.saveAtDawn) {
       const victim = kill.saveAtDawn.diedSeatId;
       return (
         <p className="mt-2 text-gold">
           {victim ? `Dawn will record ${nameOf(victim)} as the victim, ` : 'The attack was stopped. Dawn will '}
-          keep {nameOf(c.diedSeatId)} alive and cancel their Ravenkeeper reading.
+          keep {nameOf(c.diedSeatId)} alive and cancel their {wokenName ? `${wokenName} ` : ''}reading.
         </p>
       );
     }
-    const woken = view.night?.rows.find(r => r.kind === 'character' && (r.trigger?.state === 'sent' || r.trigger?.state === 'submitted'));
-    const wokenName = woken?.kind === 'character' ? charName(woken.actingAs) : undefined;
     return (
       <div className="mt-3 rounded-lg border border-gold/30 bg-ink/50 p-3">
         <p className="font-display text-xs uppercase tracking-[0.2em] text-gold">{kill.outOfDate ? 'Check the kill again' : 'Kill confirmed'}</p>

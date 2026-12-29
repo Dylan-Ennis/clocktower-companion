@@ -1087,7 +1087,8 @@ describe('Trouble Brewing keeps its kill box', () => {
   it('Review Focus 2: a kill confirmed without a prefill_key never goes out of date and never blocks dawn', async () => {
     await submit('imp', 'empath');
     await confirmKill(db, g.gameId, { outcome: 'kill_succeeded', diedSeatId: id('empath'), newImpSeatId: null });
-    expect((await action('imp')).prefill_key).toBeNull();
+    // Kills confirmed before the app saved what each one was based on have no prefill_key.
+    await db.query('update night_actions set prefill_key = null where id = $1', [(await action('imp')).id]);
     await setPoisonOverride(db, g.gameId, id('imp'), true); // today's suggestion is now "no kill"
     const imp = await row('imp');
     expect(imp.step).toBeNull();

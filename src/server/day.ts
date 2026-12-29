@@ -688,7 +688,7 @@ export async function stateNow(tx: Db, gameId: string, phase: string, seats: Day
 async function scarletWomanTakeover(
   tx: Db, gameId: string, phase: string, seats: DaySeatRow[], deadDemon: DaySeatRow, requested: boolean, scriptId?: string,
 ): Promise<boolean> {
-  if (!requested && (scriptId !== 'trouble-brewing' || deadDemon.characterId !== 'imp')) return false;
+  if (!requested && (scriptId !== 'trouble-brewing' || moduleOrNull(deadDemon.characterId)?.stepBox !== 'kill')) return false;
   const next = demonSuccessor(seats, deadDemon.seatId, seats.filter(s => s.alive).length);
   const sw = seats.find(s => s.seatId === next?.seatId);
   if (!next || !sw || getCharacter(deadDemon.characterId).team !== 'demon') {

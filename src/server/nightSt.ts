@@ -13,7 +13,7 @@ import { appearsDeadSql } from '@/server/effects';
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
 import {
-  actionPhaseColumn, duskWasSent, impKillPlan, loadNight, loadSnapshot, lockNightGame, needsImpRuling, nightNumber, requireNight, usesKillBox,
+  actionPhaseColumn, duskWasSent, impKillPlan, loadNight, loadSnapshot, lockNightGame, needsImpRuling, nightNumber, requireNight, usesKillBox, wakesOnDeath,
   type LoadedAction, type LoadedNight, type NightGame, type PromptKind, type Rings, type SnapshotSeat,
 } from '@/server/nightLoad';
 import { releaseWaiting, syncRevivedPrompts, writePrompt } from '@/server/nightPrompts';
@@ -415,7 +415,7 @@ export async function reopenPrompt(db: Db, gameId: string, seatId: string, kind:
     const refreshed = kind === 'dusk' || kind === 'after_swap'
       ? await releaseWaiting(tx, gameId, phase, p.waits_for_seat_id ? seatIn(snapshot, p.waits_for_seat_id) : seat, snapshot, 'st', false) : [];
     const revived = await syncRevivedPrompts(tx, gameId, phase);
-    const changed = p.acting_character_id === 'poisoner' ? await reconcileRavenkeeper(tx, game, phase, snapshot) : [];
+    const changed = moduleFor(p.acting_character_id).autoEffect?.effect === 'poisoned' ? await reconcileRavenkeeper(tx, game, phase, snapshot) : [];
     await logEvent(tx, { gameId, phase, actor: 'st', type: 'prompt_reopened', payload: { seatId, kind } });
     return { ring: [...new Set([seat.channelKey, game.st_channel_key, ...refreshed, ...revived, ...changed])] };
   });
@@ -524,7 +524,7 @@ async function saveImpKill(
 export async function reconcileRavenkeeper(
   tx: Db, game: NightGame, phase: string, snapshot: SnapshotSeat[], loaded?: LoadedNight,
 ): Promise<string[]> {
-  if (game.script_id !== 'trouble-brewing' || !snapshot.some(s => s.actingAs === 'ravenkeeper' && s.aliveAtDusk)) return [];
+  if (game.script_id !== 'trouble-brewing' || !snapshot.some(s => wakesOnDeath(s.actingAs) && s.aliveAtDusk)) return [];
   const { rows: [prompt] } = await tx.query<{ id: string; seat_id: string }>(
     `select id, seat_id from night_prompts where game_id = $1 and phase = $2 and kind = 'triggered'
        and acting_character_id = 'ravenkeeper' and closed_at is null`, [game.id, phase]);

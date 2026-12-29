@@ -286,6 +286,11 @@ export function usesKillBox(characterId: string): boolean {
   return moduleOrNull(characterId)?.stepBox === 'kill';
 }
 
+/** Whether this character is woken to choose because they died tonight (the Ravenkeeper). */
+export function wakesOnDeath(characterId: string): boolean {
+  return !!characterId && getCharacter(characterId).trigger === 'died_tonight'; // '' is a step of nobody's
+}
+
 // ---------------------------------------------------------------- the night as the state builder reads it
 export interface LoadedStep extends NightStep {
   action: LoadedAction | null;
@@ -308,7 +313,7 @@ export interface LoadedNight extends NightInput {
 /** A death already recorded by hand resolves the attack on that seat. */
 export function needsImpRuling(night: LoadedNight): boolean {
   if (night.scriptId !== 'trouble-brewing') return false;
-  const imp = night.actions.find(a => a.actingAs === 'imp' && !a.outcome);
+  const imp = night.actions.find(a => usesKillBox(a.actingAs) && !a.outcome);
   return !!imp && !night.steps.some(s => s.confirmed?.deaths.some(d => d.seatId === imp.targetSeatIds[0]));
 }
 
@@ -326,7 +331,7 @@ export function impKillPlan(night: LoadedNight, snapshot: SnapshotSeat[], action
   const result = redirected ?? suggestion;
   const victim = outOfDate && night.scriptId === 'trouble-brewing'
     ? night.steps.find(s => s.action?.id === action.id)?.confirmed?.deaths[0]?.seatId : undefined;
-  const raven = snapshot.find(s => s.seatId === victim && s.actingAs === 'ravenkeeper' && s.seatId !== result.diedSeatId);
+  const raven = snapshot.find(s => s.seatId === victim && wakesOnDeath(s.actingAs) && s.seatId !== result.diedSeatId);
   const ravenkeeperCorrection = raven && {
     raven,
     kill: {
@@ -344,7 +349,7 @@ export async function loadNight(tx: Db, gameId: string, phase: string, snapshot:
   const { rows: [game] } = await tx.query<{ script_id: string; player_count: number; custom_role_ids: string[] | null }>(
     'select script_id, player_count, custom_role_ids from games where id = $1', [gameId]);
   const saved = await savedResults(tx, gameId, phase, actions, snapshot, game.script_id);
-  const imp = actions.find(a => a.actingAs === 'imp' && a.outcome && a.kind !== 'repeat');
+  const imp = actions.find(a => usesKillBox(a.actingAs) && a.outcome && a.kind !== 'repeat');
   if (imp?.outcome === 'mayor_redirect') {
     imp.redirectSeatId = saved.ofAction.get(imp.id)?.deaths[0]?.seatId;
   } else if (imp && !saved.ofAction.get(imp.id)?.deaths.length && imp.outcome !== 'poisoned_no_effect') {

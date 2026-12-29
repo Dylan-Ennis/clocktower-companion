@@ -200,7 +200,9 @@ export async function submitPrompt(db: Db, seat: SeatRow, input: {
     const released = me && p.kind === 'dusk'
       ? await releaseWaiting(tx, seat.gameId, p.phase, me, snapshot, `seat:${seat.id}`) : [];
     const changed = p.record_as === 'night_action' ? await resolveImmediateChoices(tx, seat.gameId, p.phase, snapshot) : [];
-    const saved = p.acting_character_id === 'monk' || p.acting_character_id === 'poisoner'
+    // A late protection or poison can change who the Demon's attack kills.
+    const effect = moduleOrNull(p.acting_character_id)?.autoEffect?.effect;
+    const saved = effect === 'protected' || effect === 'poisoned'
       ? await reconcileRavenkeeper(tx, game, p.phase, snapshot) : [];
     return { ring: [game.st_channel_key, ...released, ...changed, ...saved] };
   });

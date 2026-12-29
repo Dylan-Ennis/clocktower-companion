@@ -187,6 +187,8 @@ export interface InfoHooks {
   firstNightOnly?: true;
   /** Give this starting information again when the player returns to life. */
   repeatOnRevival?: true;
+  /** A true reading saved before the night was final is worked out again at dawn, so a later kill can't leave it wrong (Empath, Fortune Teller). */
+  followsNight?: true;
   suggest(ctx: InfoContext): InfoDraft | null;
   check(draft: InfoDraft, ctx: InfoContext): { truth: 'true' | 'false' | 'n_a'; involvesRegistration: boolean };
   valid(draft: InfoDraft, ctx: InfoContext): boolean;

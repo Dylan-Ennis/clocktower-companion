@@ -8,7 +8,7 @@ import type { NightRowCharacter, NightView, StView } from './types';
 
 // The night panel rendered once on the server (no browser, so nothing is clicked).
 const NAMES: Record<string, string> = { s1: 'Ann', s2: 'Bo', s3: 'Cy', s4: 'Di' };
-const CHARACTERS = { eviltwin: 'Evil Twin', gossip: 'Gossip', tealady: 'Tea Lady', fool: 'Fool', po: 'Po', pukka: 'Pukka', poisoner: 'Poisoner', tinker: 'Tinker', goon: 'Goon' };
+const CHARACTERS = { ravenkeeper: 'Ravenkeeper', eviltwin: 'Evil Twin', gossip: 'Gossip', tealady: 'Tea Lady', fool: 'Fool', po: 'Po', pukka: 'Pukka', poisoner: 'Poisoner', tinker: 'Tinker', goon: 'Goon' };
 type Step = NonNullable<NightRowCharacter['step']>;
 const result = (more: Partial<Step['prefill']> = {}): Step['prefill'] => ({ outcome: 'kill_succeeded', deaths: [], effects: [], revivals: [], roleChanges: [], infoFor: [], ...more });
 const step = (more: Partial<Step> = {}): Step => ({ prefill: result(), choices: [], confirmed: null, outOfDate: false, survivors: [], ...more });
@@ -33,14 +33,18 @@ const die = (...seatIds: string[]) => seatIds.map(seatId => ({ seatId, cause: 'd
 
 it('shows the Mayor as the victim at dawn when an old Ravenkeeper redirect has been invalidated', () => {
   const kill = { outcome: 'kill_succeeded' as const, diedSeatId: 's1', newImpSeatId: null };
-  const out = html(row({
+  const woken = row({
+    seatId: 's2', actingAs: 'ravenkeeper', characterId: 'ravenkeeper', realPrompt: false, submission: null,
+    trigger: { state: 'sent', submission: null },
+  });
+  const out = renderNight(nightOf(row({
     actingAs: 'imp', characterId: 'imp', submission: { targetSeatIds: ['s1'], at: '' },
     kill: {
       suggestion: { ...kill, mayorTargeted: false },
       confirmed: { outcome: 'mayor_redirect', diedSeatId: 's2', newImpSeatId: null },
       locked: true, outOfDate: true, saveAtDawn: kill,
     },
-  }));
+  }), woken));
   expect(out).toContain('Dawn will record Ann as the victim');
   expect(out).toContain('keep Bo alive');
   expect(out).toContain('cancel their Ravenkeeper reading');

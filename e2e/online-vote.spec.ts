@@ -39,6 +39,9 @@ test('nominating and voting on the phone, in turn', async ({ browser }) => {
   }
   const [ann, bo, cy, di, ed] = pages;
 
+  // The dev server builds a route on its first use, which can outlast a 10-second turn: build these two now.
+  for (const path of ['vote', 'vote/hand']) await phones[0].request.post(`/api/games/${game.gameId}/${path}`, { data: {} });
+
   // Cy nominates Ed from the phone.
   await cy.getByRole('button', { name: 'Nominations' }).click();
   await cy.getByRole('button', { name: 'Ed', exact: true }).click();

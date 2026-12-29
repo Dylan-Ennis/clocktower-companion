@@ -62,6 +62,7 @@ describe('day abilities through the character modules', () => {
     });
 
     it('a Demon kill saved by day has no source when no single Demon is alive', async () => {
+      await markDeath(db, g.gameId, id('scarletwoman')); // or she becomes the Demon when the Imp dies
       await markDeath(db, g.gameId, id('imp'));
       await markDeath(db, g.gameId, id('chef'), { demonKill: true });
       expect(await deathSource('chef')).toEqual([{ cause: 'demon_kill', source_character_id: null }]);

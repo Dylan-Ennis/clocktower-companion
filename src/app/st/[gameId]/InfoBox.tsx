@@ -110,6 +110,7 @@ function InfoForm({ row, start, view, act, post }: { row: NightRowCharacter; sta
   useEffect(() => { if (touched) queue.want(wanted); }, [touched, wanted, queue]);
   const seatOptions = view.seats.map(s => <option key={s.id} value={s.id}>{s.seatNumber}. {s.displayName}</option>);
 
+  const receiverName = view.characters.find(c => c.id === row.actingAs)?.name ?? 'player';
   return (
     <div className="mt-3 rounded-lg border border-azure/40 bg-azure/10 p-3">
       <p className="font-display text-xs uppercase tracking-[0.2em] text-gold">Their info</p>
@@ -209,11 +210,11 @@ function InfoForm({ row, start, view, act, post }: { row: NightRowCharacter; sta
       )}
 
       {draft.type === 'grimoire' && !row.worked && view.game.scriptId === 'trouble-brewing' && (
-        <PoisonedSpy view={view} draft={draft} onChange={setDraft} />
+        <PoisonedGrimoire view={view} name={receiverName} draft={draft} onChange={setDraft} />
       )}
       {draft.type === 'grimoire'
         ? <p className="mt-2 text-parchment">{draft.playerSeatIds?.length && !row.worked
-          ? 'The Spy sees your substitutions at dawn if still poisoned.' : 'The whole grimoire, as it stands at dawn.'}</p>
+          ? `The ${receiverName} sees your substitutions at dawn if still poisoned.` : 'The whole grimoire, as it stands at dawn.'}</p>
         : <p className="mt-2 italic text-parchment">&ldquo;{preview}&rdquo;</p>}
 
       {registrationPossible && (
@@ -236,8 +237,8 @@ function InfoForm({ row, start, view, act, post }: { row: NightRowCharacter; sta
 }
 
 /** Pick any number of items: a wrapping row of tick boxes, large enough to tap. */
-function PoisonedSpy({ view, draft, onChange }: {
-  view: StView; draft: Extract<InfoDraft, { type: 'grimoire' }>; onChange: (d: InfoDraft) => void;
+function PoisonedGrimoire({ view, name, draft, onChange }: {
+  view: StView; name: string; draft: Extract<InfoDraft, { type: 'grimoire' }>; onChange: (d: InfoDraft) => void;
 }) {
   const shown = new Map(draft.playerSeatIds?.map((id, i) => [id, draft.characterIds![i]]));
   const change = (id: string, role: string, actual: string) => {
@@ -249,7 +250,7 @@ function PoisonedSpy({ view, draft, onChange }: {
   };
   return (
     <details className="mt-2">
-      <summary className="cursor-pointer text-gold">Change roles shown to the poisoned Spy</summary>
+      <summary className="cursor-pointer text-gold">Change roles shown to the poisoned {name}</summary>
       {view.seats.map(s => s.currentCharacterId && (
         <label key={s.id} className="mt-2 grid items-center gap-2 sm:grid-cols-2">
           <span>{s.seatNumber}. {s.displayName}</span>

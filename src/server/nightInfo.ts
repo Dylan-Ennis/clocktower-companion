@@ -621,7 +621,7 @@ export async function recheckInfoAtDawn(tx: Db, gameId: string, phase: string): 
     // Preserve deliberate misinformation and registration calls, including a poisoned player's answer.
     const receiver = ctx.seats.find(s => s.seatId === r.seat_id);
     if (r.truth === 'true' && check.truth === 'false' && !check.involvesRegistration && receiver
-      && (kind === 'empath' || kind === 'fortuneteller') && isHealthy(receiver, ctx.effects)) {
+      && moduleOrNull(kind)?.info?.followsNight && isHealthy(receiver, ctx.effects)) {
       const fresh = suggestInfo(kind, ctx);
       if (fresh?.type === 'number') {
         await tx.query('update info_given set shown_number = $2, info_text = $3 where id = $1',

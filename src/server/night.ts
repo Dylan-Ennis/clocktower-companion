@@ -13,7 +13,7 @@ import { logEvent } from '@/server/events';
 import { exileIsOpen } from '@/server/exileRows';
 import { abilityGrants } from '@/server/travellerAbilityState';
 import { autoSendInfoAtDawn, dropInfoForTheDeadAtDawn, recheckInfoAtDawn, tellChoicesAtDawn } from '@/server/nightInfo';
-import { duskWasSent, impKillPlan, loadNight, loadSnapshot, loadWakeFacts, lockNightGame, needsImpRuling, nightNumber, requireNight, usesKillBox, type NightGame, type Rings } from '@/server/nightLoad';
+import { duskWasSent, impKillPlan, loadNight, loadSnapshot, loadWakeFacts, lockNightGame, needsImpRuling, nightNumber, requireNight, usesKillBox, wakesOnDeath, type NightGame, type Rings } from '@/server/nightLoad';
 import { HIDDEN_PROMPT } from '@/server/nightPhone';
 import { reconcileRavenkeeper } from '@/server/nightSt';
 import { loadPromptHistory, writePrompt, writeRepeatPrompt } from '@/server/nightPrompts';
@@ -170,7 +170,7 @@ export async function dawn(db: Db, gameId: string): Promise<Rings> {
     if (unsettled) throw new AppError('INVALID_STATE', `Finish the ${getCharacter(unsettled.step.actingAs).name}’s step before dawn.`);
     if (hasOutOfDateStep(night)) throw new AppError('INVALID_STATE', 'Check the steps marked out of date');
     if (game.script_id === 'trouble-brewing') {
-      const raven = night.steps.find(s => s.actingAs === 'ravenkeeper' && !s.action);
+      const raven = night.steps.find(s => wakesOnDeath(s.actingAs) && !s.action);
       if (raven && buildNightState(night, night.steps.length).deaths?.some(d => d.seatId === raven.seatId)) {
         throw new AppError('INVALID_STATE', 'Wake the Ravenkeeper and finish their choice before dawn.');
       }
