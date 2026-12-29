@@ -9,8 +9,11 @@ export async function POST(req: Request, ctx: { params: Promise<{ gameId: string
     const { gameId } = await ctx.params;
     const db = await getDb();
     await requireStoryteller(db, req, gameId);
-    const { seatId, repeat } = await readJson(req, v => ({ seatId: str(obj(v), 'seatId', 64), repeat: bool(obj(v), 'repeat') }));
-    const r = await undoGenericStep(db, gameId, seatId, repeat);
+    const { seatId, ...which } = await readJson(req, v => {
+      const o = obj(v);
+      return { seatId: str(o, 'seatId', 64), repeat: bool(o, 'repeat'), afterSwap: bool(o, 'afterSwap') };
+    });
+    const r = await undoGenericStep(db, gameId, seatId, which);
     await ring(r.ring);
     return json({ ok: true });
   });

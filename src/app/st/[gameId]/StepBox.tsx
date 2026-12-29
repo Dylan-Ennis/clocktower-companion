@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { Button, Select } from '@/components/ui';
+import { moduleOrNull } from '@/lib/characters/abilities/registry';
 import type { EffectKind, NightRowCharacter, StepChoice, StepResult } from './types';
 import { listed } from './words';
 
@@ -39,6 +40,7 @@ function learns(draft: StepResult['infoFor'][number]['draft'], nameOf: Names['na
   switch (draft.type) {
     case 'players': {
       const who = draft.playerSeatIds.length ? listed(draft.playerSeatIds.map(nameOf)) : 'nobody';
+      if (draft.characterId && moduleOrNull(draft.characterId)?.hasTwin) return `learns at dawn that ${who} is the ${charName(draft.characterId)}, and that they are the good twin`;
       if (!draft.characterId) return `learns these names at dawn: ${who}`;
       return `learns at dawn that ${who} ${draft.playerSeatIds.length === 1 ? 'is' : 'are'} the ${charName(draft.characterId)}`;
     }
@@ -56,14 +58,16 @@ function sentences(r: StepResult, actor: string, { nameOf, charName, night }: Na
   const spared = survivors.filter(s => !s.savedBy).map(s => nameOf(s.seatId));
   // A death that only seems to happen comes with this effect on the same player.
   const seems = (seatId: string) => r.effects.some(e => e.effect === 'appears_dead' && e.seatId === seatId);
+  // The Demon dies in place of the player it passes itself on to (the Fang Gu).
+  const jumps = r.deaths.some(d => d.cause === 'starpass_self_kill');
   const said = [
     ...(r.blockedBy && !saved.length ? [`The ${charName(r.blockedBy)}’s ability stops ${r.deaths.length ? 'a' : 'the'} kill.`] : saved),
     ...r.deaths.map(d => (seems(d.seatId) ? `${nameOf(d.seatId)} seems to die, but is still alive. Announce it as a death.` : `${nameOf(d.seatId)} dies.`)),
     ...(spared.length ? [`The ${actor} died, or is now drunk or poisoned, before the rest: ${listed(spared)} ${spared.length === 1 ? 'survives' : 'survive'}.`] : []),
     ...r.revivals.map(id => `${nameOf(id)} comes back to life.`),
     ...r.roleChanges.map(c => (c.alignmentOnly ? `${nameOf(c.seatId)}, the ${charName(c.toCharacterId)}, is now ${c.toAlignment}. They learn it at dawn.`
-      : `${nameOf(c.seatId)} becomes the ${charName(c.toCharacterId)}.`)),
-    ...r.effects.filter(e => e.effect !== 'appears_dead').map(e => `${nameOf(e.seatId)} ${EFFECT[e.effect]}${until(e.endsPhase, night)}.`),
+      : `${nameOf(c.seatId)} becomes the ${charName(c.toCharacterId)}${jumps ? `, on the ${c.toAlignment} team. They learn it at dawn` : ''}.`)),
+    ...r.effects.filter(e => e.effect !== 'appears_dead' && !(jumps && e.effect === 'used')).map(e => `${nameOf(e.seatId)} ${EFFECT[e.effect]}${until(e.endsPhase, night)}.`),
     ...r.infoFor.map(i => `${nameOf(i.seatId)} ${learns(i.draft, nameOf, charName)}.`),
   ];
   // A poisoned or drunk player may still use up an ability, so there can be more to say.
@@ -78,6 +82,8 @@ interface Picks {
   /** Who dies. 'nobody' is a pick too: until there is one, the step can't be confirmed. */
   victim?: string;
   revived?: string[];
+  /** The good twin. */
+  twin?: string;
 }
 const NOBODY = 'nobody';
 
@@ -97,6 +103,7 @@ function withPicks(prefill: StepResult, choices: StepChoice[], picks: Picks): St
         effects: [...r.effects, ...v.effects.map(({ seatId, effect, endsPhase }) => ({ seatId, effect, endsPhase: endsPhase ?? null }))],
       } : r;
     }
+    if (c.kind === 'pick_twin') return { ...r, infoFor: [...r.infoFor, ...(c.twins.find(t => t.seatId === picks.twin)?.infoFor ?? [])] };
     if (c.kind === 'may_revive' && picks.revived) return { ...r, revivals: [...r.revivals.filter(id => !c.seatIds.includes(id)), ...picks.revived] };
     return r;
   }, prefill);
@@ -117,7 +124,7 @@ export function StepBox({ row, actor, names, act, post }: { row: NightRowCharact
         {row.gainedAbility
           ? <p className="mt-1">{names.nameOf(row.seatId)} gains the {names.charName(row.gainedAbility)} ability.</p>
           : <Lines lines={sentences(step.confirmed, actor, names, survivors, row.worked)} />}
-        {!step.automatic && !step.locked && <ChangeButton seatId={row.seatId} repeat={row.repeat} act={act} post={post} />}
+        {!step.automatic && !step.locked && <ChangeButton row={row} act={act} post={post} />}
       </div>
     );
   }
@@ -126,10 +133,10 @@ export function StepBox({ row, actor, names, act, post }: { row: NightRowCharact
 }
 
 /** Takes the confirmed result back. */
-function ChangeButton({ seatId, repeat, act, post }: { seatId: string; repeat?: boolean; act: Act; post: Post }) {
+function ChangeButton({ row, act, post }: { row: NightRowCharacter; act: Act; post: Post }) {
   return (
     <button className="min-h-12 text-sm text-mist underline-offset-4 hover:text-parchment hover:underline"
-      onClick={() => act(() => post('step-undo', { seatId, repeat }))}>
+      onClick={() => act(() => post('step-undo', { seatId: row.seatId, repeat: row.repeat, afterSwap: row.afterSwap }))}>
       Change
     </button>
   );
@@ -141,7 +148,8 @@ function StepForm({ row, actor, names, act, post }: { row: NightRowCharacter; ac
   const revived = picks.revived?.[0];
   const preview = revived === undefined ? undefined : revivalPreviews?.[revived];
   const result = withPicks(preview?.result ?? prefill, choices, picks);
-  const toPick = choices.some(c => c.kind === 'pick_victim') && picks.victim === undefined;
+  const noTwin = choices.some(c => c.kind === 'pick_twin') && picks.twin === undefined;
+  const toPick = noTwin || (choices.some(c => c.kind === 'pick_victim') && picks.victim === undefined);
   const pick = (p: Picks) => setPicks({ ...picks, ...p });
   return (
     <div className={`mt-3 rounded-lg border p-3 ${outOfDate ? 'border-ember/60 bg-ember/10' : 'border-azure/40 bg-azure/10'}`}>
@@ -152,13 +160,13 @@ function StepForm({ row, actor, names, act, post }: { row: NightRowCharacter; ac
       {outOfDate && confirmed && (
         <p className="mt-1 text-sm text-mist">Something has changed since. You confirmed: {sentences(confirmed, actor, names).join(' ')}</p>
       )}
-      <Lines lines={toPick ? [`The ${actor}’s ability kills someone tonight: you say who.`] : sentences(result, actor, names, preview?.survivors ?? survivors, row.worked)} />
-      {choices.map(c => <Choice key={c.kind} choice={c} result={result} victim={picks.victim} nameOf={names.nameOf} group={`${row.seatId}-${c.kind}`} onPick={pick} />)}
+      <Lines lines={noTwin ? ['Pick the good twin. Both twins learn at dawn who the other is, and their character.'] : toPick ? [`The ${actor}’s ability kills someone tonight: you say who.`] : sentences(result, actor, names, preview?.survivors ?? survivors, row.worked)} />
+      {choices.map(c => <Choice key={c.kind} choice={c} result={result} victim={picks.victim} twin={picks.twin} nameOf={names.nameOf} group={`${row.seatId}-${c.kind}`} onPick={pick} />)}
       <div className="mt-3 flex flex-wrap items-center gap-x-4">
-        <Button block={false} disabled={toPick} onClick={() => act(() => post('step', { seatId: row.seatId, result, repeat: row.repeat }))}>
+        <Button block={false} disabled={toPick} onClick={() => act(() => post('step', { seatId: row.seatId, result, repeat: row.repeat, afterSwap: row.afterSwap }))}>
           {outOfDate ? 'Confirm again' : 'Confirm'}
         </Button>
-        {outOfDate && <ChangeButton seatId={row.seatId} repeat={row.repeat} act={act} post={post} />}
+        {outOfDate && <ChangeButton row={row} act={act} post={post} />}
       </div>
     </div>
   );
@@ -168,8 +176,8 @@ function Lines({ lines }: { lines: string[] }) {
   return <div className="mt-1">{lines.map(l => <p key={l}>{l}</p>)}</div>;
 }
 
-function Choice({ choice, result, victim, nameOf, group, onPick }: {
-  choice: StepChoice; result: StepResult; victim: string | undefined; nameOf: (seatId: string | null) => string; group: string; onPick: (p: Picks) => void;
+function Choice({ choice, result, victim, twin, nameOf, group, onPick }: {
+  choice: StepChoice; result: StepResult; victim: string | undefined; twin: string | undefined; nameOf: (seatId: string | null) => string; group: string; onPick: (p: Picks) => void;
 }) {
   switch (choice.kind) {
     case 'pick_drunk': {
@@ -220,6 +228,15 @@ function Choice({ choice, result, victim, nameOf, group, onPick }: {
         </fieldset>
       );
     }
+    case 'pick_twin':
+      return (
+        <div className="mt-2 max-w-xs">
+          <Select aria-label="Good twin" value={twin ?? ''} onChange={e => onPick({ twin: e.target.value || undefined })}>
+            <option value="">Who is the good twin?</option>
+            {choice.twins.map(t => <option key={t.seatId} value={t.seatId}>{nameOf(t.seatId)}</option>)}
+          </Select>
+        </div>
+      );
     case 'pick_victim':
       return (
         <div className="mt-2 max-w-xs">

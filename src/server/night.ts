@@ -17,7 +17,7 @@ import { duskWasSent, impKillPlan, loadNight, loadSnapshot, loadWakeFacts, lockN
 import { HIDDEN_PROMPT } from '@/server/nightPhone';
 import { reconcileRavenkeeper } from '@/server/nightSt';
 import { loadPromptHistory, writePrompt, writeRepeatPrompt } from '@/server/nightPrompts';
-import { genericStep, hasOutOfDateStep, pendingImmediateChoice, resolvesImmediately } from '@/server/steps';
+import { genericStep, hasOutOfDateStep, pendingImmediateChoice, resolvesImmediately, unsettledStep } from '@/server/steps';
 
 // The rest of the server reads these from here.
 export {
@@ -100,8 +100,8 @@ export async function openNight(db: Db, gameId: string): Promise<Rings> {
 }
 
 /**
- * The dawn release: every seat gets its card at the same moment. A Minion who became the Imp
- * tonight learns it, and so does a player whose side an ability changed (the Goon), dead or alive;
+ * The dawn release: every seat gets its card at the same moment. A player the Demon passed itself
+ * on to tonight (the Imp's Minion, the Fang Gu's Outsider) learns it, and so does a player whose side an ability changed (the Goon), dead or alive;
  * sent info is released; everyone else gets "Nothing new for you tonight".
  */
 async function releaseDawnCards(tx: Db, gameId: string, phase: string): Promise<void> {
@@ -109,7 +109,8 @@ async function releaseDawnCards(tx: Db, gameId: string, phase: string): Promise<
   await tx.query(
     `insert into info_given (game_id, phase, player_id, info_type, shown_character_id, info_text, info_is_true, released_at)
      select rc.game_id, rc.phase, rc.player_id, 'role_reminder', rc.to_character_id,
-            'You are now the ' || c.name || '. ' || c.ability_text, 'true', now()
+            'You are now the ' || c.name || '. '
+              || case when rc.from_alignment <> rc.to_alignment then 'You are ' || rc.to_alignment || ' now. ' else '' end || c.ability_text, 'true', now()
      from role_changes rc join characters c on c.id = rc.to_character_id
      where rc.game_id = $1 and rc.phase = $2 and rc.cause = 'starpass'`,
     [gameId, phase]);
@@ -165,6 +166,8 @@ export async function dawn(db: Db, gameId: string): Promise<Rings> {
       }
       night = await loadNight(tx, gameId, phase, snapshot);
     }
+    const unsettled = unsettledStep(night);
+    if (unsettled) throw new AppError('INVALID_STATE', `Finish the ${getCharacter(unsettled.step.actingAs).name}’s step before dawn.`);
     if (hasOutOfDateStep(night)) throw new AppError('INVALID_STATE', 'Check the steps marked out of date');
     if (game.script_id === 'trouble-brewing') {
       const raven = night.steps.find(s => s.actingAs === 'ravenkeeper' && !s.action);
@@ -175,7 +178,7 @@ export async function dawn(db: Db, gameId: string): Promise<Rings> {
     const players = new Map(snapshot.map(s => [s.seatId, s.playerId]));
 
     const judgedActions = night.actions.filter(action => {
-      if (resolvesImmediately(action.actingAs) || moduleFor(action.actingAs).dayChoice) return true;
+      if (resolvesImmediately(action.actingAs) || moduleFor(action.actingAs).dayChoice || moduleFor(action.actingAs).resolve) return true;
       const script = game.script_id === CUSTOM_SCRIPT_ID ? sourceScriptForCharacter(action.actingAs) : getScript(game.script_id);
       return !script?.storytellerRulings;
     });

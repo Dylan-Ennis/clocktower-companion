@@ -185,7 +185,7 @@ single-value fields empty. Real `demon_info` has neither list.
 ### `role_changes.csv`
 
 `player_id` changed from `from_character_id` to `to_character_id` in `phase`; `cause` is
-`starpass`, `scarlet_woman`, `other` or, for more scripts, `ability` (a character's own ability changed them).
+`starpass` (the Demon passed itself on: the Imp's self-kill, or the Fang Gu's jump to an Outsider), `scarlet_woman`, `other` or, for more scripts, `ability` (a character's own ability changed them).
 `source_character_id` is the character whose ability caused the change (filled in for older games too: `imp` for a `starpass`, `scarletwoman` for `scarlet_woman`; empty for `other`), and `step_action_id` the confirmed night step that wrote the row.
 
 ### `deaths.csv`

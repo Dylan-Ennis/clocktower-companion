@@ -54,3 +54,5 @@ Terms that came up while building this project, one line each.
 - **Exile:** the table's way to remove a Traveller. Everyone may support it, the dead too, and half of all players is enough. It isn't an execution.
 - **Partial unique index:** a database rule that allows only one row of a kind, but only among rows that match a condition (one *open* exile per game, any number of closed ones). It holds even when two phones tap at the same moment.
 - **Race condition:** a bug that appears only when two things happen at nearly the same time, such as two players calling an exile at once.
+- **Reproduce (repro):** to make a reported bug happen again on purpose, step by step, so you can prove what causes it and later prove it is fixed.
+- **Precondition check (guard):** a test at the start of an action that refuses to go on until something is done, such as Dawn waiting for the good twin to be picked.

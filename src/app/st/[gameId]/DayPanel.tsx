@@ -42,6 +42,7 @@ export function DayPanel({ view, act, offsetMs }: { view: StView; act: Act; offs
   const needsChoice = day.execution?.needsChoice === 'survives';
   const shotCharacter = view.characters.find(c => moduleOrNull(c.id)?.dayShot)?.name;
   const nominationCharacter = view.characters.find(c => moduleOrNull(c.id)?.onNominated)?.name;
+  const twinName = characterForSeat(view, day.twins?.evilSeatId ?? '')?.name;
   const causeLabels: Record<string, string> = {
     ...CAUSE,
     ...(view.storytellerRulings ? { ability: 'died to an ability', demon_kill: 'killed by the Demon' } : {}),
@@ -81,6 +82,13 @@ export function DayPanel({ view, act, offsetMs }: { view: StView; act: Act; offs
       {day.noExecutionWarning && (
         <p className="mt-3 rounded-lg border border-ember/50 bg-ember/10 p-3 text-parchment">
           The {view.characters.find(c => c.id === day.noExecutionWarning)?.name} is active. Evil wins if today ends without an execution. Exile does not count.
+        </p>
+      )}
+      {day.twins && (day.twins.sameSide || alive.some(s => s.id === day.twins!.goodSeatId)) && (
+        <p className={`mt-3 rounded-lg border p-3 ${day.twins.sameSide ? 'border-ember/50 bg-ember/10' : 'border-gold/25'}`}>
+          {day.twins.sameSide
+            ? `${nameOf(day.twins.evilSeatId)} (${twinName}) and ${nameOf(day.twins.goodSeatId)} are on the same side now. Choose a new twin and message them both.`
+            : `Twins: ${nameOf(day.twins.evilSeatId)} (${twinName}) and ${nameOf(day.twins.goodSeatId)}. ${goodTwinWarning(day, day.twins.goodSeatId, nameOf) || 'The ability does not work now: the evil twin is drunk or poisoned.'}${day.impairedSeatIds.includes(day.twins.evilSeatId) ? '' : 'Good cannot win while both live.'}`}
         </p>
       )}
       {day.nightChoices?.map((choice, i) => {
@@ -135,7 +143,7 @@ export function DayPanel({ view, act, offsetMs }: { view: StView; act: Act; offs
       )}
 
       {block && (
-        <ExecuteBox key={`${block.id}:${needsChoice}`} n={block} view={view} nameOf={nameOf}
+        <ExecuteBox key={`${block.id}:${needsChoice}`} n={block} day={day} view={view} nameOf={nameOf}
           needsChoice={needsChoice}
           scapegoat={day.scapegoatSeatId}
           swSeatId={day.executionScarletWomanSeatId === undefined ? swFor(block.nomineeSeatId) : day.executionScarletWomanSeatId}
@@ -226,6 +234,11 @@ export function DayPanel({ view, act, offsetMs }: { view: StView; act: Act; offs
       </div>
     </Card>
   );
+}
+
+/** What executing this player does if they are the good twin, or ''. */
+function goodTwinWarning(day: DayView, seatId: string, nameOf: (id: string) => string): string {
+  return day.twins?.goodSeatId === seatId && !day.twins.sameSide && !day.impairedSeatIds.includes(day.twins.evilSeatId) ? `If ${nameOf(seatId)} is executed, evil wins. ` : '';
 }
 
 function NewNomination({ nominators, nominees, onNominate, storytellerOnly }: {
@@ -382,8 +395,8 @@ function NominationRow({ n, onBlock, view, day, nameOf, act, post }: {
   );
 }
 
-function ExecuteBox({ n, view, nameOf, swSeatId, needsChoice, scapegoat, onExecute }: {
-  n: NominationView; view: StView; nameOf: (id: string) => string; swSeatId: string | null; needsChoice: boolean;
+function ExecuteBox({ n, day, view, nameOf, swSeatId, needsChoice, scapegoat, onExecute }: {
+  n: NominationView; day: DayView; view: StView; nameOf: (id: string) => string; swSeatId: string | null; needsChoice: boolean;
   scapegoat?: string;
   onExecute: (sw: boolean, survives?: boolean, substituteSeatId?: string) => void;
 }) {
@@ -418,7 +431,7 @@ function ExecuteBox({ n, view, nameOf, swSeatId, needsChoice, scapegoat, onExecu
       )}
       <Button className="mt-2" block={false} disabled={needsChoice && survives === undefined && !replace}
         onClick={async () => {
-          if (await confirm(`Execute ${nameOf(subject)}?`)) onExecute(!replace && swSeatId !== null && (automatic || sw) && survives !== true,
+          if (await confirm(`${goodTwinWarning(day, subject, nameOf)}Execute ${nameOf(subject)}?`)) onExecute(!replace && swSeatId !== null && (automatic || sw) && survives !== true,
             replace ? undefined : survives, replace ? scapegoat : undefined);
         }}>
         Execute {nameOf(subject)}

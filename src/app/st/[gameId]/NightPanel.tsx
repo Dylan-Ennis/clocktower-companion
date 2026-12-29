@@ -109,7 +109,7 @@ export function NightPanel({ view, act }: { view: StView; act: Act }) {
                 )}
               </li>
             ) : (
-              <CharacterRow key={`${row.seatId}-${row.actingAs}-${!!row.repeat}`} row={row} nameOf={nameOf} charName={charName}
+              <CharacterRow key={`${row.seatId}-${row.actingAs}-${!!row.repeat}-${!!row.afterSwap}`} row={row} nameOf={nameOf} charName={charName}
                 teamOf={id => view.characters.find(c => c.id === id)?.team ?? ''} post={post} act={act} view={view} />
             ),
           )}

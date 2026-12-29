@@ -17,7 +17,7 @@ import type { Db } from '@/server/db';
 import { stepOrder, writeEffect } from '@/server/effects';
 import { AppError } from '@/server/errors';
 import { logEvent } from '@/server/events';
-import { loadNight, loadSnapshot, lockNightGame, placeWithoutStep, requireNight, usesKillBox, type LoadedNight, type LoadedStep, type Rings, type SnapshotSeat } from '@/server/nightLoad';
+import { actionPhaseColumn, loadNight, loadSnapshot, lockNightGame, placeWithoutStep, requireNight, usesKillBox, type LoadedNight, type LoadedStep, type Rings, type SnapshotSeat } from '@/server/nightLoad';
 import { writeStepInfo } from '@/server/nightInfo';
 import { syncRevivedPrompts, writeGainedPrompt, writeNewDemonPrompt } from '@/server/nightPrompts';
 import { notifyRoleChange } from '@/server/roleChanges';
@@ -396,6 +396,19 @@ export function hasOutOfDateStep(night: LoadedNight): boolean {
   return night.steps.some((_, i) => genericStep(night, i)?.outOfDate);
 }
 
+/** The first step dawn may not pass over (`mustConfirm`), or null. One whose player to die, or whose killer, is marked dead tonight by hand is settled. */
+export function unsettledStep(night: LoadedNight): GenericStep | null {
+  const byHand = new Set(night.steps.flatMap(s => (s.seatId === '' ? s.confirmed?.deaths.map(d => d.seatId) ?? [] : [])));
+  for (const index of night.steps.keys()) {
+    const { seatId, actingAs, confirmed, action } = night.steps[index];
+    if (confirmed || !moduleOrNull(actingAs)?.mustConfirm) continue;
+    if ([seatId, ...(action?.targetSeatIds ?? [])].some(id => byHand.has(id))) continue;
+    const step = genericStep(night, index);
+    if (step && (step.suggestion.deaths.length || step.suggestion.choices.length)) return step;
+  }
+  return null;
+}
+
 export function resolvesImmediately(actingAs: string): boolean {
   const ability = moduleOrNull(actingAs);
   return !!(ability?.swapsWithDemon || ability?.borrowsAbility);
@@ -482,8 +495,11 @@ export async function resolveImmediateChoices(tx: Db, gameId: string, phase: str
   return ring;
 }
 
+/** Which of a seat's turns tonight: its own when nothing is said, its second use, or the one it gained during the night. */
+export interface WhichTurn { repeat?: boolean; afterSwap?: boolean }
+
 /** Locks the night and finds a seat's generic step in it, or refuses. */
-async function lockStep(tx: Db, gameId: string, seatId: string, repeat = false) {
+async function lockStep(tx: Db, gameId: string, seatId: string, { repeat = false, afterSwap = false }: WhichTurn) {
   const game = await lockNightGame(tx, gameId);
   const phase = requireNight(game);
   const snapshot = await loadSnapshot(tx, gameId, phase);
@@ -491,7 +507,7 @@ async function lockStep(tx: Db, gameId: string, seatId: string, repeat = false) 
   const seat = snapshot.find(s => s.seatId === seatId);
   if (!seat) throw new AppError('NOT_FOUND', 'Seat not found');
   const night = await loadNight(tx, gameId, phase, snapshot);
-  const mine = night.steps.flatMap((s, i) => (s.seatId === seatId && !!s.repeat === repeat ? [i] : []));
+  const mine = night.steps.flatMap((s, i) => (s.seatId === seatId && !!s.repeat === repeat && (!afterSwap || s.afterSwap) ? [i] : []));
   const found = mine.map(i => genericStep(night, i)).find(s => s !== null);
   if (!found) {
     const waiting = mine.some(i => night.steps[i].waiting);
@@ -500,7 +516,10 @@ async function lockStep(tx: Db, gameId: string, seatId: string, repeat = false) 
   if (resolvesImmediately(found.step.actingAs) || (moduleOrNull(found.step.actingAs)?.changesCharacter && found.confirmed)) {
     throw new AppError('INVALID_STATE', 'This choice resolves automatically.');
   }
-  return { phase, ring: [game.st_channel_key], playerId: seat.playerId, chose: repeat ? !!found.step.action : seat.realPrompt && seat.answered,
+  // A gained turn may have nothing to choose (a new Evil Twin): then its action is only what confirming made.
+  const chose = found.step.afterSwap ? choosesByPrompt(getCharacter(found.step.actingAs))
+    : repeat ? !!found.step.action : seat.realPrompt && seat.answered;
+  return { phase, ring: [game.st_channel_key], playerId: seat.playerId, chose,
     found, pendingSwap: pendingImmediateChoice(night) };
 }
 
@@ -509,9 +528,9 @@ async function lockStep(tx: Db, gameId: string, seatId: string, repeat = false) 
  * made. Anything else is refused, so a screen that is behind can't save a result that no longer
  * fits. Confirming again replaces the earlier result.
  */
-export async function confirmStep(db: Db, gameId: string, input: { seatId: string; result: StepResult; repeat?: boolean }): Promise<Rings> {
+export async function confirmStep(db: Db, gameId: string, input: { seatId: string; result: StepResult } & WhichTurn): Promise<Rings> {
   return db.transaction(async tx => {
-    const { phase, ring, playerId, found, pendingSwap } = await lockStep(tx, gameId, input.seatId, input.repeat);
+    const { phase, ring, playerId, found, pendingSwap } = await lockStep(tx, gameId, input.seatId, input);
     const wanted = prefillKey(input.result);
     const chosen = allowedResults(found.suggestion, input.result).find(r => prefillKey(toStepResult(r)) === wanted);
     if (!chosen) throw new AppError('INVALID_INPUT', 'That does not fit this step as it stands now. Check it again.');
@@ -524,7 +543,7 @@ export async function confirmStep(db: Db, gameId: string, input: { seatId: strin
       await undoStep(tx, gameId, phase, actionId);
     } else {
       // The player chose nothing (a step the Storyteller runs alone, or a choice still open), so it has no action yet.
-      const phaseColumn = input.repeat ? 'repeat_phase' : 'phase';
+      const phaseColumn = actionPhaseColumn(input.repeat ? 'repeat' : found.step.afterSwap ? 'after_swap' : 'dusk');
       const { rows: [made] } = await tx.query<{ id: string }>(
         `insert into night_actions (game_id, ${phaseColumn}, player_id, character_id_used) values ($1, $2, $3, $4) returning id`,
         [gameId, phase, playerId, found.step.actingAs]);
@@ -558,9 +577,9 @@ export async function confirmStep(db: Db, gameId: string, input: { seatId: strin
 }
 
 /** Takes back a confirmed generic step. Later steps that relied on it keep their rows and go out of date. */
-export async function undoGenericStep(db: Db, gameId: string, seatId: string, repeat = false): Promise<Rings> {
+export async function undoGenericStep(db: Db, gameId: string, seatId: string, which: WhichTurn = {}): Promise<Rings> {
   return db.transaction(async tx => {
-    const { phase, ring, chose, found } = await lockStep(tx, gameId, seatId, repeat);
+    const { phase, ring, chose, found } = await lockStep(tx, gameId, seatId, which);
     const { action } = found.step;
     if (!action || action.outcome === null) throw new AppError('INVALID_STATE', 'There is nothing to undo');
     await undoStep(tx, gameId, phase, action.id);

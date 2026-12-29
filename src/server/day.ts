@@ -63,6 +63,8 @@ export interface DayView {
   executionDone: boolean;
   masterVotes?: MasterVote[];
   noExecutionWarning?: string;
+  /** The Evil Twin's pair, while the Evil Twin lives. `sameSide`: they no longer oppose each other, so the Storyteller picks a new twin. */
+  twins?: { evilSeatId: string; goodSeatId: string; sameSide: boolean };
   nightChoices?: { kind: 'curse' | 'claim'; seatId: string; targetSeatId: string; characterId?: string }[];
   execution: { needsChoice: 'survives' | null };
   executionScarletWomanSeatId: string | null;
@@ -299,6 +301,22 @@ export async function extraDayOn(tx: Db, gameId: string, phase: string, scriptId
   return active ? { endsOnPhase: active.ends_phase } : null;
 }
 
+/** The latest pair the Storyteller picked, read from what the good twin was told. Null once the Evil Twin is dead or someone else. */
+async function twinsFor(db: Db, gameId: string, seats: DaySeatRow[]): Promise<NonNullable<DayView['twins']> | null> {
+  const holder = (s: DaySeatRow) => s.alive && !!moduleOrNull(s.characterId)?.hasTwin;
+  const twinIds = [...new Set(seats.filter(holder).map(s => s.characterId))];
+  if (!twinIds.length) return null;
+  const { rows } = await db.query<{ good: string; evil: string }>(
+    `select i.player_id as good, i.shown_player_ids[1] as evil from info_given i join night_actions a on a.id = i.step_action_id
+     where i.game_id = $1 and a.character_id_used = any($2::text[]) and i.shown_character_id = a.character_id_used order by i.sent_at desc`, [gameId, twinIds]);
+  for (const pair of rows) {
+    const evil = seats.find(s => s.playerId === pair.evil && holder(s));
+    const good = seats.find(s => s.playerId === pair.good);
+    if (evil && good) return { evilSeatId: evil.seatId, goodSeatId: good.seatId, sameSide: evil.alignment === good.alignment };
+  }
+  return null;
+}
+
 /** Only the Storyteller sees the choices that still matter this morning. */
 async function choicesForDay(db: Db, gameId: string, day: number, seats: DaySeatRow[], aliveCount: number) {
   const actors = seats.filter(s => (s.alive || s.regainedAbility) && !s.impaired && moduleFor(s.characterId).dayChoice);
@@ -387,6 +405,7 @@ export async function dayView(db: Db, gameId: string): Promise<DayView | null> {
     ? demonSuccessor(seats, nominee.seatId, seats.filter(s => s.alive).length) : null;
   const survivor = today.find(a => a.result === 'execution_survived');
   const noExecutionWarning = !executionDone && seats.find(s => s.alive && !s.impaired && moduleFor(s.characterId).needsDailyExecution)?.characterId;
+  const twins = await twinsFor(db, gameId, seats);
   const nightChoices = await choicesForDay(db, gameId, day, seats, aliveCount);
   const masterVotes = masterVotesFor(seats);
 
@@ -403,6 +422,7 @@ export async function dayView(db: Db, gameId: string): Promise<DayView | null> {
     executionDone,
     ...(masterVotes.length ? { masterVotes } : {}),
     ...(noExecutionWarning ? { noExecutionWarning } : {}),
+    ...(twins ? { twins } : {}),
     ...(nightChoices.length ? { nightChoices } : {}),
     execution: { needsChoice: preview?.needsChoice ?? null },
     executionScarletWomanSeatId: scarletWoman?.seatId ?? null,

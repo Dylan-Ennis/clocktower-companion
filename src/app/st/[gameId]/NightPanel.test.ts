@@ -8,7 +8,7 @@ import type { NightRowCharacter, NightView, StView } from './types';
 
 // The night panel rendered once on the server (no browser, so nothing is clicked).
 const NAMES: Record<string, string> = { s1: 'Ann', s2: 'Bo', s3: 'Cy', s4: 'Di' };
-const CHARACTERS = { gossip: 'Gossip', tealady: 'Tea Lady', fool: 'Fool', po: 'Po', pukka: 'Pukka', poisoner: 'Poisoner', tinker: 'Tinker', goon: 'Goon' };
+const CHARACTERS = { eviltwin: 'Evil Twin', gossip: 'Gossip', tealady: 'Tea Lady', fool: 'Fool', po: 'Po', pukka: 'Pukka', poisoner: 'Poisoner', tinker: 'Tinker', goon: 'Goon' };
 type Step = NonNullable<NightRowCharacter['step']>;
 const result = (more: Partial<Step['prefill']> = {}): Step['prefill'] => ({ outcome: 'kill_succeeded', deaths: [], effects: [], revivals: [], roleChanges: [], infoFor: [], ...more });
 const step = (more: Partial<Step> = {}): Step => ({ prefill: result(), choices: [], confirmed: null, outOfDate: false, survivors: [], ...more });
@@ -216,5 +216,52 @@ describe('the question at dawn', () => {
     expect(ask(row({ step: step({ prefill: result({ deaths: die('s1') }) }) }))).toBe('Dawn now? (1 step is not confirmed: Ann is due to die.) Open prompts will close.');
     expect(ask(row({ step: step({ prefill: result({ deaths: die('s1', 's2') }) }) }), row({ step: step() })))
       .toBe('Dawn now? (2 steps are not confirmed: Ann and Bo are due to die.) Open prompts will close.');
+  });
+});
+
+describe('the Evil Twin and the Fang Gu', () => {
+  const tells = (to: string, about: string, characterId: string) => ({ seatId: to, draft: { type: 'players' as const, playerSeatIds: [about], characterId } });
+  const twins = [{ seatId: 's1', infoFor: [tells('s4', 's1', 'fool'), tells('s1', 's4', 'eviltwin')] }];
+  const button = (out: string, name: string) => out.match(new RegExp(`<button[^>]*>${name}</button>`))![0];
+
+  it('asks for the good twin, and cannot be confirmed without one', () => {
+    const r = row({ step: step({ prefill: result({ outcome: 'recorded' }), choices: [{ kind: 'pick_twin', twins }] }) });
+    const out = html(r);
+    expect(out).toContain('Who is the good twin?');
+    expect(button(out, 'Confirm')).toContain('disabled=""');
+    expect(dawnQuestion(nightOf(r), id => NAMES[id])).toContain('the good twin is still to be picked');
+  });
+
+  it('says what each twin learns once confirmed', () => {
+    const out = html(row({ step: step({ confirmed: result({ outcome: 'recorded', infoFor: twins[0].infoFor }) }) }));
+    expect(out).toContain('Di learns at dawn that Ann is the Fool.');
+    expect(out).toContain('Ann learns at dawn that Di is the Evil Twin, and that they are the good twin.');
+  });
+
+  it('says who dies and who becomes the Demon when it jumps', () => {
+    const out = html(row({ step: step({ prefill: result({
+      deaths: [{ seatId: 's4', cause: 'starpass_self_kill' }], effects: [{ seatId: 's4', effect: 'used', endsPhase: null }],
+      roleChanges: [{ seatId: 's1', toCharacterId: 'po', toAlignment: 'evil' }],
+    }) }) }));
+    expect(out).toContain('Di dies.');
+    expect(out).toContain('Ann becomes the Po, on the evil team. They learn it at dawn.');
+    expect(out).not.toContain('used their ability');
+  });
+
+  it('warns by day about executing the good twin, and when the twins are on the same side', () => {
+    const day = (sameSide: boolean, impairedSeatIds: string[] = []) => ({
+      phase: 'D2', playMode: 'in_person', loggingLevel: 'light', aliveCount: 2, threshold: 1, nominations: [], exiles: [], diedLastNightSeatIds: [],
+      deathsToday: [], shotsToday: [], executionDone: false, impairedSeatIds, slayerUsedSeatIds: [], twins: { evilSeatId: 's4', goodSeatId: 's1', sameSide },
+    });
+    const render = (d: object) => {
+      const view = {
+        game: { id: 'g', playMode: 'in_person', status: 'in_progress', now: new Date().toISOString(), timer: null }, characters: [], day: d,
+        seats: Object.entries(NAMES).map(([id, displayName]) => ({ id, displayName, isAlive: true, currentCharacterId: id === 's4' ? 'eviltwin' : 'artist', drunkShownCharacterId: null })),
+      } as unknown as StView;
+      return renderToStaticMarkup(createElement(ConfirmProvider, null, createElement(DayPanel, { view, act: async () => undefined, offsetMs: 0 })));
+    };
+    expect(render(day(false))).toContain('If Ann is executed, evil wins.');
+    expect(render(day(false, ['s4']))).not.toContain('evil wins');
+    expect(render(day(true))).toContain('are on the same side now');
   });
 });

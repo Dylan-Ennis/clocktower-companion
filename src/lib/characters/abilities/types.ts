@@ -93,7 +93,9 @@ export type StepChoice =
   | { kind: 'pick_drunk'; seatIds: string[] }   // which one is drunk (the first `drunk` effect on one of these seats)
   | { kind: 'may_revive'; seatIds: string[]; atMost?: number } // who may come back: any of them (at most this many), or nobody
   /** Who dies, or nobody: one of these, with what that death leaves. The suggestion itself kills nobody: the Storyteller picks (the Gossip). */
-  | { kind: 'pick_victim'; victims: { death: PlannedDeath; effects: ActiveEffect[] }[] };
+  | { kind: 'pick_victim'; victims: { death: PlannedDeath; effects: ActiveEffect[] }[] }
+  /** Who the good twin is, with what each twin then learns. One has to be picked: the suggestion itself is not a result (the Evil Twin). */
+  | { kind: 'pick_twin'; twins: { seatId: string; infoFor: Resolution['infoFor'] }[] };
 
 /** Someone becomes another character, or changes sides. */
 export interface RoleChange {
@@ -255,6 +257,10 @@ export interface CharacterModule {
   effectTraits?: Partial<Record<EffectKind, { needsLiveSource?: boolean; needsHealthySource?: boolean; untilNextStep?: true; permanent?: true }>>;
   /** The suggested result of this character's night step, which the Storyteller confirms. `state` is the night just before it. */
   resolve?(action: ActionInput, state: NightState): Resolution;
+  /** Dawn waits for the Storyteller to confirm this step whenever someone is due to die in it, or is still to be picked. */
+  mustConfirm?: true;
+  /** The Storyteller pairs this player with one on the other side, who loses the game for their team if executed (the Evil Twin). */
+  hasTwin?: true;
   /** Resolve this pick in night order and transfer the Demon's turn immediately on a successful trade. */
   swapsWithDemon?: true;
   /** The sentence someone else reads when this character's step sends them info (default: the plain one for that kind of info). */

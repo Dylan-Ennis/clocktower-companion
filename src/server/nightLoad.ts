@@ -289,6 +289,8 @@ export function usesKillBox(characterId: string): boolean {
 // ---------------------------------------------------------------- the night as the state builder reads it
 export interface LoadedStep extends NightStep {
   action: LoadedAction | null;
+  /** A turn gained during the night (`ChecklistStep.afterSwap`): its action has a place of its own. */
+  afterSwap?: true;
   /** The player has a choice to make tonight and has not made it yet. (A step confirmed without it has an action all the same.) */
   waiting: boolean;
 }
@@ -407,6 +409,7 @@ export async function loadNight(tx: Db, gameId: string, phase: string, snapshot:
       ...(action?.abilityWorked && action.targetCharacterId && moduleOrNull(step.actingAs)?.borrowsAbility
         ? { gainedAbility: action.targetCharacterId } : {}),
       ...(step.repeat ? { repeat: true } : {}),
+      ...(step.afterSwap ? { afterSwap: true as const } : {}),
       ...(action && saved.revivalEffects.has(action.id) ? { revivalEffects: saved.revivalEffects.get(action.id)! } : {}),
       waiting: step.repeat || step.afterSwap ? !!extra && !extra.submitted_at : !!seat?.realPrompt && !seat.answered,
     }];

@@ -3,6 +3,8 @@ import { nearestLiving } from '@/lib/rules/infoHelpers';
 import { isHealthy } from '../health';
 import { resolution } from '../resolution';
 import type { CharacterModule } from '../types';
+import { eviltwin } from './eviltwin';
+import { fanggu } from './fanggu';
 import { snakecharmer } from './snakecharmer';
 
 const SCRIPT = 'sects-and-violets';
@@ -13,6 +15,8 @@ function neighbours(seats: { seatId: string; characterId: string }[], seatId: st
 }
 
 const rules: Partial<Record<string, Omit<CharacterModule, 'id'>>> = {
+  eviltwin,
+  fanggu,
   snakecharmer,
   philosopher: {
     promptGoodCharacter: true,
@@ -37,7 +41,6 @@ const rules: Partial<Record<string, Omit<CharacterModule, 'id'>>> = {
   sweetheart: { drunkOnDeath: 'drunk' },
   cerenovus: { promptGoodCharacter: true, dayChoice: 'claim' },
   witch: { dayChoice: 'curse', wakes: ({ livingAtDusk }) => livingAtDusk === undefined || livingAtDusk > 3 },
-  fanggu: { outsiderShifts: [1] },
   pithag: { changesCharacter: true },
   vortox: { needsDailyExecution: true },
   vigormortis: { outsiderShifts: [-1], capsOutsiderReduction: true, retainsKilledMinions: neighbours },

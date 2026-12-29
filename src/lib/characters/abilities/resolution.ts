@@ -25,6 +25,8 @@ export function allowedResults(suggestion: Resolution, wanted: StepResult): Reso
         });
       case 'pick_victim':
         return results.flatMap(r => [r, ...choice.victims.map(v => ({ ...r, deaths: [...r.deaths, v.death], effects: [...r.effects, ...v.effects] }))]);
+      case 'pick_twin':
+        return results.flatMap(r => choice.twins.map(t => ({ ...r, infoFor: [...r.infoFor, ...t.infoFor] })));
       case 'may_revive': {
         const back = choice.seatIds.filter(id => wanted.revivals.includes(id)).map(seatId => ({ seatId }));
         if (choice.atMost !== undefined && back.length > choice.atMost) return [];
