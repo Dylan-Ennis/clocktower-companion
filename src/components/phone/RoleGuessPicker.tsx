@@ -16,6 +16,9 @@ export function RoleGuessPicker({ scriptId, groups, playerName, currentGuess, on
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
+  // A touch double-tap opens this dialog on pointerup. Some browsers then
+  // retarget that same tap's synthetic click to the button under the finger.
+  const pressedHere = useRef(false);
   const [search, setSearch] = useState('');
   const query = search.trim().toLowerCase();
   const results = groups.map(group => ({
@@ -43,6 +46,12 @@ export function RoleGuessPicker({ scriptId, groups, playerName, currentGuess, on
     <dialog
       ref={dialog}
       aria-labelledby={titleId}
+      onPointerDownCapture={()=>{pressedHere.current=true;}}
+      onPointerCancelCapture={()=>{pressedHere.current=false;}}
+      onClickCapture={event=>{
+        if (event.detail>0 && !pressedHere.current) {event.preventDefault();event.stopPropagation();}
+        pressedHere.current=false;
+      }}
       onCancel={event => { event.preventDefault(); dismiss(); }}
       className="fixed inset-x-0 bottom-0 top-auto mx-auto mb-0 w-full max-w-md overflow-hidden rounded-t-3xl border border-gold/35 bg-night p-0 text-parchment shadow-xl backdrop:bg-black/70 sm:inset-y-0 sm:my-auto sm:h-fit sm:rounded-2xl"
     >

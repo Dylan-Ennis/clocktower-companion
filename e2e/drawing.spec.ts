@@ -188,11 +188,14 @@ test('Traveller insertion preserves old seat centers and ink, including rotation
   view.table.seats = [...view.table.seats, { seatNumber: 9, name: 'Traveller', dead: false, ghostVoteUsed: false, travellerRole: 'Butcher' } as typeof view.table.seats[number]];
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(page.locator('[data-seat="9"]')).toBeVisible();
+  await expect(page.getByRole('button', {name:'Draw',exact:true})).toHaveAttribute('aria-pressed','true');
   expect((await centers()).slice(0, 8)).toEqual(original);
   await expect(page.locator('[data-drawing-stroke]')).toHaveAttribute('d', ink!);
   await page.setViewportSize({ width: 1133, height: 744 });
   expect((await centers()).slice(0, 8)).toEqual(original);
+  await page.getByRole('button', { name: 'Expand drawing', exact: true }).click();
   const board = page.locator('[data-table-svg]');
+  await board.scrollIntoViewIfNeeded();
   const box = (await board.boundingBox())!;
   const centerX = Math.round(box.x + box.width * .5), centerY = Math.round(box.y + box.height * .5);
   const cdp = await page.context().newCDPSession(page);

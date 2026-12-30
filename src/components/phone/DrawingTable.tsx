@@ -7,10 +7,11 @@ import { useConfirm } from '@/components/ui/Confirm';
 
 const COLORS = ['#efe6d2', '#d4453a', '#60a5fa', '#c9a227'];
 const LABELS = ['Parchment', 'Red', 'Blue', 'Gold'];
-const B = 'min-h-11 rounded-lg border border-gold/40 bg-ink/85 px-3 disabled:opacity-40 aria-pressed:border-gold aria-pressed:bg-gold/20 aria-pressed:ring-1 aria-pressed:ring-gold';
+const B = 'min-h-11 min-w-11 rounded-lg border border-gold/40 bg-ink/85 px-3 disabled:opacity-40 aria-pressed:border-gold aria-pressed:bg-ink aria-pressed:text-gold aria-pressed:ring-1 aria-pressed:ring-gold';
 
-export function DrawingTable({ book, phase, seats, onChange, guesses, onSeatPress }: {
+export function DrawingTable({ hidden,toggle,book, phase, seats, onChange, guesses, onSeatPress }: {
   book: DrawingBook; phase: string | null; seats: TableSeatView[]; onChange: (day: string, strokes: Stroke[]) => void;
+  hidden:boolean; toggle:()=>void;
   guesses: ReadonlyMap<number, TableRoleGuess>; onSeatPress: (seat: TableSeatView) => void;
 }) {
   const [selected, setSelected] = useState('latest');
@@ -23,7 +24,7 @@ export function DrawingTable({ book, phase, seats, onChange, guesses, onSeatPres
       <option value="latest">{phase?.startsWith('D') ? 'Current day' : 'Latest day'}</option>
       {days.map(d => <option key={d} value={d}>Day {d.slice(1)}</option>)}
     </select></label>;
-  return <Pad key={`${day}-${!!entry?.archived}`} strokes={entry?.strokes ?? []} seats={visibleSeats} seatFractions={slots} dayPicker={dayPicker}
+  return <Pad hidden={hidden} toggle={toggle} key={`${day}-${!!entry?.archived}`} strokes={entry?.strokes ?? []} seats={visibleSeats} seatFractions={slots} dayPicker={dayPicker}
       editable={!!entry && !entry.archived && day === phase && !!phase?.startsWith('D')}
       onChange={s => { if (day) onChange(day, s); }}
       guesses={guesses} onSeatPress={onSeatPress} />;
@@ -32,12 +33,13 @@ export function DrawingTable({ book, phase, seats, onChange, guesses, onSeatPres
 type Camera = { x: number; y: number; zoom: number };
 const FULL: Camera = { x: 0, y: 0, zoom: 1 };
 type Contact = { x: number; y: number };
-type InkGesture = { pointer: number; stroke: Stroke; erase: boolean };
+type InkGesture = { origin:Contact; start:number; moved:boolean; pointer: number; stroke: Stroke; erase: boolean };
 type Pinch = { distance: number; center: Contact; ix: number; iy: number; scale: number; camera: Camera };
 const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(high, value));
 
-function Pad({ strokes, seats, editable, seatFractions, dayPicker, onChange, guesses, onSeatPress }: {
+function Pad({ hidden,toggle,strokes, seats, editable, seatFractions, dayPicker, onChange, guesses, onSeatPress }: {
   strokes: Stroke[]; seats: TableSeatView[]; editable: boolean; seatFractions: SeatFractions; dayPicker: ReactNode; onChange: (s: Stroke[]) => void;
+  hidden:boolean; toggle:()=>void;
   guesses: ReadonlyMap<number, TableRoleGuess>; onSeatPress: (seat: TableSeatView) => void;
 }) {
   const [draw, setDraw] = useState(false), [erase, setErase] = useState(false);
@@ -48,10 +50,29 @@ function Pad({ strokes, seats, editable, seatFractions, dayPicker, onChange, gue
   const contacts = useRef(new Map<number, Contact>());
   const pinch = useRef<Pinch | null>(null);
   const navigation = useRef(false);
+  const [expanded, setExpanded] = useState(false);
   const [camera, setCamera] = useState<Camera>(FULL);
   const currentCamera = useRef<Camera>(FULL);
   const confirm = useConfirm();
-  const enabled = editable && draw;
+  const tap = useRef<{at:number;seat:number;point:Contact}|null>(null);
+  const enabled = editable && draw && !hidden;
+  // Measure the rendered seat (including its name), so zoom, scroll and
+  // non-uniform Traveller spacing use exactly the same hit targets.
+  function seatTap(e:PointerEvent<SVGRectElement>,g:InkGesture) {
+    const last=tap.current;
+    tap.current=null;
+    if (g.moved || e.timeStamp-g.start>350 || Math.hypot(e.clientX-g.origin.x,e.clientY-g.origin.y)>8) return false;
+    const hits=Array.from(e.currentTarget.ownerSVGElement!.querySelectorAll<SVGGElement>('g[data-seat]'))
+      .map(node=>({number:Number(node.dataset.seat),bounds:node.getBoundingClientRect()}))
+      .filter(({bounds:b})=>e.clientX>=b.left-3 && e.clientX<=b.right+3 && e.clientY>=b.top-3 && e.clientY<=b.bottom+3);
+    if (hits.length!==1) return false;
+    const seat=seats.find(s=>s.seatNumber===hits[0].number);
+    if (!seat) return false;
+    if (last && last.seat===seat.seatNumber && e.timeStamp-last.at<=400 &&
+      Math.hypot(e.clientX-last.point.x,e.clientY-last.point.y)<22) onSeatPress(seat);
+    else tap.current={seat:seat.seatNumber,at:e.timeStamp,point:g.origin};
+    return true;
+  }
   function commit(next: Stroke[]) { if (editable) { setUndo([...undo, strokes].slice(-30)); setRedo([]); onChange(next); } }
   function updateCamera(next: Camera) {
     const zoom = clamp(next.zoom, 1, 5);
@@ -88,11 +109,11 @@ function Pad({ strokes, seats, editable, seatFractions, dayPicker, onChange, gue
     try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* synthetic events or interrupted capture */ }
     contacts.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (contacts.current.size >= 2) {
-      cancelInk(); navigation.current = true; startPinch(e.currentTarget); return;
+      tap.current=null; cancelInk(); navigation.current = true; startPinch(e.currentTarget); return;
     }
     if (navigation.current) return;
     const stroke = { color, width, points: [point(e)] };
-    gesture.current = { pointer: e.pointerId, stroke, erase };
+    gesture.current = { origin:{x:e.clientX,y:e.clientY},start:e.timeStamp,moved:false,pointer: e.pointerId, stroke, erase };
     if (!erase) setDraft(stroke);
   }
   function move(e: PointerEvent<SVGRectElement>) {
@@ -112,6 +133,7 @@ function Pad({ strokes, seats, editable, seatFractions, dayPicker, onChange, gue
     }
     const g = gesture.current;
     if (!g || g.pointer !== e.pointerId || g.erase) return;
+    if (Math.hypot(e.clientX-g.origin.x,e.clientY-g.origin.y)>8) g.moved=true;
     const p = point(e), last = g.stroke.points[g.stroke.points.length - 1];
     if (Math.hypot(p[0] - last[0], p[1] - last[1]) < 0.5 || g.stroke.points.length >= 10000) return;
     g.stroke = { ...g.stroke, points: [...g.stroke.points, p] }; setDraft(g.stroke);
@@ -134,31 +156,42 @@ function Pad({ strokes, seats, editable, seatFractions, dayPicker, onChange, gue
       cancelInk();
       if (!cancel) {
         if (g.erase) eraseAt(point(e));
-        else commit([...strokes, g.stroke]);
+        else if (!seatTap(e,g)) commit([...strokes, g.stroke]);
       }
     }
     if (contacts.current.size === 0) resetGesture();
     else if (navigation.current && contacts.current.size >= 2) startPinch(e.currentTarget);
     else pinch.current = null;
   }
-  return <div className="drawing-layout">
+  return <div className={`drawing-layout${expanded ? " drawing-expanded" : ""}`}>
     <div className="drawing-controls flex flex-wrap items-center justify-center gap-2">
-    {dayPicker}
-    <button className={B} disabled={!editable} aria-pressed={draw} onClick={() => { resetGesture(); setDraw(!draw); }}>Draw</button>
+    <button className={B} aria-pressed={hidden} onClick={()=>{tap.current=null;resetGesture();updateCamera(FULL);toggle();}}>
+      {hidden?'Show private notes':'Hide ink & guesses'}
+    </button>
+    {!hidden && <>{dayPicker}
+    <button className={`${B} drawing-expand-toggle`} aria-pressed={expanded} onClick={() => { resetGesture(); setExpanded(!expanded); }}>{expanded ? 'Fit drawing' : 'Expand drawing'}</button>
+    <button className={B} disabled={!editable} aria-pressed={draw} onClick={() => { resetGesture(); tap.current=null;setDraw(!draw); }}>Draw</button>
     {camera.zoom > 1 && <button className={B} onClick={() => updateCamera(FULL)}>Reset view</button>}
     {enabled && <div className="flex flex-wrap justify-center gap-2" aria-label="Drawing tools">
-      {COLORS.map((c, i) => <button key={c} className={B} style={{ color: c }} aria-label={`${LABELS[i]} pen`} aria-pressed={!erase && color === c} onClick={() => { setColor(c); setErase(false); }}>{LABELS[i]}</button>)}
+      {COLORS.map((c, i) => <button key={c} className={B} style={{ color: c }} title={`${LABELS[i]} pen`} aria-label={`${LABELS[i]} pen`} aria-pressed={!erase && color === c} onClick={() => { setColor(c); setErase(false); }}><span aria-hidden className="inline-block h-4 w-4 rounded-full" style={{ backgroundColor: c }} /><span className="sr-only">{LABELS[i]}</span></button>)}
       <button className={B} aria-pressed={width === 3} onClick={() => setWidth(width === 3 ? 1.5 : 3)}>{width === 3 ? 'Thick' : 'Thin'}</button>
       <button className={B} aria-pressed={erase} onClick={() => setErase(!erase)}>Eraser</button>
       <button className={B} disabled={!undo.length} onClick={() => { setRedo([...redo, strokes]); onChange(undo[undo.length - 1]); setUndo(undo.slice(0, -1)); }}>Undo</button>
       <button className={B} disabled={!redo.length} onClick={() => { setUndo([...undo, strokes]); onChange(redo[redo.length - 1]); setRedo(redo.slice(0, -1)); }}>Redo</button>
       <button className={B} disabled={!strokes.length} onClick={async () => { if (await confirm('Clear this day’s drawing?', 'Clear')) commit([]); }}>Clear</button>
     </div>}
-    <span className="text-center text-sm rounded-full bg-ink/85 px-3 py-1 text-parchment" title="Drawings stay on this device">{enabled ? 'Private · Two fingers to zoom or pan' : 'Private notes · Tap a seat to guess'}</span>
+    {enabled && <select aria-label="Guess a role" className={B+' max-w-full'} value="" onChange={e=>{
+      const s=seats.find(s=>s.seatNumber===Number(e.target.value));
+      if (s) onSeatPress(s);
+    }}>
+      <option value="">Guess a role…</option>
+      {seats.map(s=><option key={s.seatNumber} value={s.seatNumber}>{s.seatNumber} · {s.name}</option>)}
+    </select>}
+    <span className="text-center text-sm rounded-full bg-ink/85 px-3 py-1 text-parchment" title="Drawings stay on this device">{enabled ? 'Double-tap a seat to guess · Two fingers to zoom or pan' : 'Private notes · Tap a seat to guess'}</span></>}
     </div>
     <TableCircle seats={seats} shape="tall" pill className="drawing-board w-full"
       seatFractions={seatFractions} viewBox={`${camera.x} ${camera.y} ${222 / camera.zoom} ${380 / camera.zoom}`}
-      drawingActive={enabled} guesses={guesses} onSeatPress={enabled ? undefined : onSeatPress} drawing={<>
+      drawingActive={enabled} guesses={hidden ? undefined : guesses} onSeatPress={hidden || enabled ? undefined : onSeatPress} drawing={hidden ? null : <>
       {[...strokes, ...(draft ? [draft] : [])].map((s, i) => <path data-drawing-stroke key={i} d={s.points.map((p, j) => `${j ? 'L' : 'M'}${p[0]} ${p[1]}`).join(' ') + (s.points.length === 1 ? ' l0.01 0' : '')} fill="none" stroke={s.color} strokeWidth={s.width} strokeLinecap="round" strokeLinejoin="round" pointerEvents="none" />)}
       <rect data-drawing-surface width="222" height="380" fill="transparent" pointerEvents={enabled ? 'all' : 'none'} style={{ touchAction: enabled ? 'none' : 'auto' }} onPointerDown={down} onPointerMove={move} onPointerUp={e => finish(e)} onPointerCancel={e => finish(e, true)} onLostPointerCapture={e => finish(e, true)} />
     </>} />

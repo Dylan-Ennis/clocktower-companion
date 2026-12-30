@@ -134,9 +134,15 @@ h1, h2, h3 {
    Only the draw surface owns touch gestures; page scrolling and browser zoom elsewhere remain intact. */
 .drawing-layout { display: flex; flex-direction: column; align-items: center; gap: .5rem; width: 100%; min-width: 0; }
 .drawing-board { height: clamp(320px, 55dvh, 660px); overflow: hidden; }
+.drawing-expand-toggle { display: none; }
 @media (orientation: landscape) and (min-width: 700px) {
-  main:has([data-table-sheet]) { max-width: 1100px; padding-top: max(.5rem, env(safe-area-inset-top)); padding-bottom: max(.5rem, env(safe-area-inset-bottom)); }
-  .drawing-layout { display: grid; grid-template-columns: minmax(170px, 1fr) minmax(0, 2fr); align-items: stretch; gap: 1rem; }
-  .drawing-controls { align-content: center; align-self: start; }
-  .drawing-board { height: clamp(260px, calc(100dvh - 12rem), 720px); }
+  main:has([data-table-sheet]) { max-width: 1440px; padding-top: max(.5rem, env(safe-area-inset-top)); padding-bottom: max(.5rem, env(safe-area-inset-bottom)); }
+  .drawing-layout { gap: .75rem; }
+  .drawing-controls { width: 100%; align-content: center; }
+  /* Keep the existing 222:380 world and circular markers intact. A taller page,
+     rather than a short letterboxed panel, gives saved ink real drawing space. */
+  .drawing-expand-toggle { display: inline-block; }
+  .drawing-board { height: clamp(320px, calc(100dvh - 10rem), 800px); }
+  .drawing-expanded .drawing-board { width: min(100%, 680px); height: auto; aspect-ratio: 222 / 380; flex: none; }
+  .drawing-expanded .drawing-board > svg { flex: none; height: 100%; }
 }

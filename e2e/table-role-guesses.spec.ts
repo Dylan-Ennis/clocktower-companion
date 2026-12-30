@@ -27,7 +27,7 @@ async function makeGame(browser: Browser, st: APIRequestContext, contexts: Brows
   const api = '/api/games/' + gameId;
   const gamePhones: BrowserContext[] = [];
   for (const name of NAMES.slice(0, roles.length)) {
-    const phone = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const phone = await browser.newContext({ hasTouch:true,viewport: { width: 390, height: 844 } });
     contexts.push(phone);
     gamePhones.push(phone);
     await expect(await phone.request.post('/api/join', { data: { roomCode, player: { newName: name } } })).toBeOK();
@@ -93,7 +93,35 @@ test('a private seat guess survives reload and can be changed or cleared without
     await ann.mouse.up();
     await expect(ann.locator('[data-drawing-stroke]')).toHaveCount(1);
     await expect(picker(ann)).toHaveCount(0);
-    await draw.click();
+    await ann.mouse.dblclick(x,y);
+    await expect(picker(ann)).toBeVisible();
+    await picker(ann).getByRole('button',{name:'Monk',exact:true}).click();
+    await expect(ann.locator('[data-drawing-stroke]')).toHaveCount(1);
+    await ann.setViewportSize({width:1180,height:820});
+    const circle=ann.locator('[data-seat="2"] circle').first();
+    await circle.scrollIntoViewIfNeeded();
+    await ann.evaluate(()=>document.fonts.ready);
+    await ann.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    const edge=(await circle.boundingBox())!;
+    for(let i=0;i<2;i++) await ann.touchscreen.tap(edge.x+edge.width/2,edge.y+edge.height/2);
+    await expect(picker(ann)).toBeVisible();
+    await picker(ann).getByRole('button',{name:'Monk',exact:true}).click();
+    await ann.getByLabel('Guess a role',{exact:true}).selectOption('2');
+    await expect(picker(ann)).toBeVisible();
+    await picker(ann).getByRole('button',{name:'Monk',exact:true}).click();
+    await ann.getByRole('button',{name:'Hide ink & guesses'}).scrollIntoViewIfNeeded();
+    await ann.screenshot({path:test.info().outputPath('landscape-private.png')});
+    await ann.getByRole('button',{name:'Hide ink & guesses'}).click();
+    await expect(ann.locator('[data-drawing-stroke],[data-seat] image,[data-seat] title,[data-seat][aria-label]')).toHaveCount(0);
+    expect(await ann.locator('[data-table-sheet]').innerHTML()).not.toMatch(/monk|your guess/i);
+    await ann.screenshot({path:test.info().outputPath('landscape-concealed.png')});
+    await ann.reload();
+    await table(ann).click();
+    await expect(ann.locator('[data-seat] image,[data-drawing-stroke]')).toHaveCount(0);
+    await ann.getByRole('button',{name:'Show private notes'}).click();
+    await expect(ann.locator('[data-drawing-stroke]')).toHaveCount(1);
+    await expect(seat(ann,'Bo')).toHaveAccessibleName(/your guess: Monk/i);
+    await ann.setViewportSize({width:390,height:844});
 
     await seat(ann, 'Bo').click();
     await picker(ann).getByRole('button', { name: 'Poisoner', exact: true }).click();

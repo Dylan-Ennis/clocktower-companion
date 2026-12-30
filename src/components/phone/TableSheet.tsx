@@ -1,5 +1,6 @@
 'use client';
 
+import { storage } from '@/lib/client/api';
 import { useEffect, useState } from 'react';
 import { TravellerHelpButton } from './TravellerHelp';
 import type { TableRoleGuess, TableSeatView } from '@/components/table/TableCircle';
@@ -46,6 +47,12 @@ export function TableSheet({ gameId, mySeatNumber, table, timer, onBack, onHelp,
   const scope = roleGuessScope(gameId, mySeatNumber);
   const [guesses, setGuesses] = useState(() => loadRoleGuesses(scope, table.seats));
   const [guessingSeat, setGuessingSeat] = useState<number | null>(null);
+  const [hidden,conceal]=useState(()=>storage.get<boolean>(scope+'hidden')===true);
+  function toggle() {
+    setGuessingSeat(null);
+    storage.set(scope+'hidden',!hidden);
+    conceal(!hidden);
+  }
   const [guessWarning, setGuessWarning] = useState(false);
   const player = table.seats.find(seat => seat.seatNumber === guessingSeat);
   const groups = scriptSheet(table.scriptId, table.customRoleIds);
@@ -58,6 +65,7 @@ export function TableSheet({ gameId, mySeatNumber, table, timer, onBack, onHelp,
 
   useEffect(() => {
     const onStorage = ({ key }: StorageEvent) => {
+      if (key===scope+'hidden') {conceal(storage.get<boolean>(key)===true);setGuessingSeat(null);}
       if (key === null || key.startsWith(scope)) setGuesses(loadRoleGuesses(scope, table.seats));
     };
     window.addEventListener('storage', onStorage);
@@ -80,15 +88,15 @@ export function TableSheet({ gameId, mySeatNumber, table, timer, onBack, onHelp,
   return (
     <div data-table-sheet className="flex flex-1 min-h-0 flex-col items-center gap-2">
       <SheetHeader phase={table.phase} title="The table" timer={timer} />
-      <DrawingTable book={book} phase={table.phase} seats={table.seats} onChange={onChange} guesses={markers}
+      <DrawingTable hidden={hidden} toggle={toggle} book={book} phase={table.phase} seats={table.seats} onChange={onChange} guesses={markers}
         onSeatPress={seat => setGuessingSeat(seat.seatNumber)} />
-      {warning && <p role="alert" className="text-center text-blood-bright">{warning}</p>}
-      {guessWarning && <p role="alert" className="text-center text-blood-bright">Your guess could not be saved on this phone.</p>}
+      {!hidden && warning && <p role="alert" className="text-center text-blood-bright">{warning}</p>}
+      {!hidden && guessWarning && <p role="alert" className="text-center text-blood-bright">Your guess could not be saved on this phone.</p>}
       <div className="flex min-h-16 shrink-0 w-full items-center justify-center gap-3">
         <button type="button" className={CHIP} onClick={onBack}>Back</button>
         {onHelp && <TravellerHelpButton onClick={onHelp} />}
       </div>
-      {player && (
+      {!hidden && player && (
         <RoleGuessPicker scriptId={table.scriptId} groups={groups} playerName={player.name}
           currentGuess={guesses[player.seatNumber]} onSelect={chooseRole} onDismiss={() => setGuessingSeat(null)} />
       )}
