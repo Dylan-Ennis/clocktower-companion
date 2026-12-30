@@ -78,13 +78,13 @@ export function TableSheet({ gameId, mySeatNumber, table, timer, onBack, onHelp,
   }
 
   return (
-    <div className="flex flex-1 flex-col items-center justify-between gap-2 pb-[6dvh]">
+    <div data-table-sheet className="flex flex-1 min-h-0 flex-col items-center gap-2">
       <SheetHeader phase={table.phase} title="The table" timer={timer} />
       <DrawingTable book={book} phase={table.phase} seats={table.seats} onChange={onChange} guesses={markers}
         onSeatPress={seat => setGuessingSeat(seat.seatNumber)} />
       {warning && <p role="alert" className="text-center text-blood-bright">{warning}</p>}
       {guessWarning && <p role="alert" className="text-center text-blood-bright">Your guess could not be saved on this phone.</p>}
-      <div className="flex min-h-16 w-full items-center justify-center gap-3">
+      <div className="flex min-h-16 shrink-0 w-full items-center justify-center gap-3">
         <button type="button" className={CHIP} onClick={onBack}>Back</button>
         {onHelp && <TravellerHelpButton onClick={onHelp} />}
       </div>

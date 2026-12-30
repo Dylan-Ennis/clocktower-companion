@@ -129,3 +129,14 @@ h1, h2, h3 {
   .sky-in > .sky-things, .sky-out > .sky-things { animation: none; }
   .sky-ink { transition-duration: 1.5s; }
 }
+
+/* Private tablet table: a single coordinate space, larger canvas and compact controls.
+   Only the draw surface owns touch gestures; page scrolling and browser zoom elsewhere remain intact. */
+.drawing-layout { display: flex; flex-direction: column; align-items: center; gap: .5rem; width: 100%; min-width: 0; }
+.drawing-board { height: clamp(320px, 55dvh, 660px); overflow: hidden; }
+@media (orientation: landscape) and (min-width: 700px) {
+  main:has([data-table-sheet]) { max-width: 1100px; padding-top: max(.5rem, env(safe-area-inset-top)); padding-bottom: max(.5rem, env(safe-area-inset-bottom)); }
+  .drawing-layout { display: grid; grid-template-columns: minmax(170px, 1fr) minmax(0, 2fr); align-items: stretch; gap: 1rem; }
+  .drawing-controls { align-content: center; align-self: start; }
+  .drawing-board { height: clamp(260px, calc(100dvh - 12rem), 720px); }
+}

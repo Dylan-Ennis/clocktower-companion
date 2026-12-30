@@ -45,3 +45,31 @@ describe('private drawing days', () => {
     expect(book.days.D1.archived).toBe(true);
   });
 });
+
+
+describe('sticky seats and legacy ink', () => {
+  const ring = Array.from({ length: 8 }, (_, i) => ({ ...seats[0], seatNumber: i + 1, name: 'Seat ' + (i + 1) }));
+  const traveller = { ...seats[0], seatNumber: 9, name: 'Traveller', travellerRole: 'Butcher' };
+  it('keeps every previous seat and stroke through addition, removal and the next day', () => {
+    // A version-one book without coordinates is the original shipped format.
+    const legacy = { ...emptyBook(), days: { D1: { seats: ring, strokes: [stroke], archived: false } } };
+    let book = observeTable(legacy, 'D1', [...ring, traveller]);
+    const slots = book.days.D1.seatFractions!;
+    expect(ring.every((s, i) => slots[s.seatNumber] === i / ring.length)).toBe(true);
+    expect(slots[9]).toBeGreaterThan(slots[8]);
+    expect(book.days.D1.strokes).toEqual([stroke]);
+    book = observeTable(book, 'D2', ring);
+    expect(book.days.D1.seatFractions).toEqual(slots);
+    expect(book.days.D2.seatFractions).toEqual(Object.fromEntries(ring.map((s, i) => [s.seatNumber, i / ring.length])));
+    expect(book.days.D2.strokes).toEqual([stroke]);
+  });
+  it('inserts between known neighbors without relocating either', () => {
+    const before = ring.filter(s => s.seatNumber !== 3);
+    const initial = observeTable(emptyBook(), 'D1', before);
+    const after = observeTable(initial, 'D1', ring);
+    const slots = after.days.D1.seatFractions!;
+    for (const seat of before) expect(slots[seat.seatNumber]).toBe(initial.days.D1.seatFractions![seat.seatNumber]);
+    expect(slots[3]).toBeGreaterThan(slots[2]);
+    expect(slots[3]).toBeLessThan(slots[4]);
+  });
+});

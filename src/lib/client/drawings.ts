@@ -1,7 +1,8 @@
+import { keepSeatFractions, type SeatFractions } from '@/components/table/layout';
 import type { TableSeatView } from '@/components/table/TableCircle';
 
 export type Stroke = { color: string; width: number; points: [number, number][] };
-export type DrawingDay = { seats: TableSeatView[]; strokes: Stroke[]; archived: boolean };
+export type DrawingDay = { seats: TableSeatView[]; strokes: Stroke[]; archived: boolean; seatFractions?: SeatFractions };
 export type DrawingBook = { version: 1; days: Record<string, DrawingDay> };
 export const emptyBook = (): DrawingBook => ({ version: 1, days: {} });
 
@@ -15,8 +16,14 @@ export function observeTable(book: DrawingBook, phase: string | null, seats: Tab
   if (phase.startsWith('D')) {
     const previous = Object.keys(days).sort((a, b) => Number(b.slice(1)) - Number(a.slice(1)))[0];
     const existing = days[phase];
-    if (!existing) days[phase] = { seats: structuredClone(seats), strokes: structuredClone(previous ? days[previous].strokes : []), archived: false };
-    else if (!existing.archived) days[phase] = { ...existing, seats: structuredClone(seats) };
+    if (!existing) {
+      const prior = previous ? days[previous] : undefined;
+      days[phase] = { seats: structuredClone(seats), strokes: structuredClone(prior?.strokes ?? []), archived: false,
+        seatFractions: keepSeatFractions(prior?.seats ?? [], seats, prior?.seatFractions) };
+    } else if (!existing.archived) {
+      days[phase] = { ...existing, seats: structuredClone(seats),
+        seatFractions: keepSeatFractions(existing.seats, seats, existing.seatFractions) };
+    }
   }
   return { version: 1, days };
 }

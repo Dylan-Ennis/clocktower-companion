@@ -1,4 +1,4 @@
-import { seatPositions, shortName } from './layout';
+import { seatPositions, shortName, type SeatFractions } from './layout';
 import type { ReactNode } from 'react';
 import type { OnlineTable, TableSeat } from '@/server/table';
 
@@ -62,15 +62,26 @@ const lifeLabel = (s: TableSeatView) => s.dead ? `dead, ghost vote ${ghostOf(s)}
  * Seats on an oval, seat 1 at the top, clockwise. Each seat keeps its public life and voting marks.
  * The player’s own Table can also supply local role guesses. `pill` backs the names on the day sky.
  */
-export function TableCircle({ seats, shape, pill, centre, votes, className, drawing, guesses, onSeatPress }: {
+export function TableCircle({ seats, shape, pill, centre, votes, className, drawing, guesses, onSeatPress, seatFractions, viewBox, drawingActive }: {
   seats: TableSeatView[]; shape: 'wide' | 'tall'; pill: boolean; centre?: TableCentre; votes?: TableVoteMarks; className?: string;
   drawing?: ReactNode;
+  seatFractions?: SeatFractions;
+  viewBox?: string;
+  drawingActive?: boolean;
   guesses?: ReadonlyMap<number, TableRoleGuess>;
   onSeatPress?: (seat: TableSeatView) => void;
 }) {
   const f = FRAME[shape];
-  const { r, fs, maxChars } = sizing(shape, seats.length);
-  const at = seatPositions(seats.length, f.rx / f.ry);
+  const base = sizing(shape, seats.length);
+  const at = seatPositions(seats.length, f.rx / f.ry, seatFractions ? seats.map(s => seatFractions[s.seatNumber]) : undefined);
+  // In a newly occupied gap keep both existing centers fixed and compact the seats if needed.
+  let minDistance = Infinity;
+  if (seatFractions) for (let i = 0; i < at.length; i++) for (let j = i + 1; j < at.length; j++) {
+    minDistance = Math.min(minDistance, Math.hypot((at[i].x - at[j].x) * f.rx, (at[i].y - at[j].y) * f.ry));
+  }
+  const r = Math.max(5, Math.min(base.r, Math.floor((minDistance - 3) / 2)));
+  const fs = Math.max(8, Math.min(base.fs, r));
+  const { maxChars } = base;
   const big = shape === 'wide' ? 58 : 30;
   // Digits and a room code get the large size; a phrase ("Time's up", "Good wins") a smaller one.
   const mainSize = centre?.main && centre.main.length > 5 ? Math.round(big * 0.6) : big;
@@ -85,8 +96,8 @@ export function TableCircle({ seats, shape, pill, centre, votes, className, draw
   return (
     // The box around the table: the app's card look (thin gold border, dark glass), kept light
     // enough for the sky to show through.
-    <div data-table-frame className={`rounded-3xl border-2 border-gold/50 bg-ink/35 p-1 shadow-[0_10px_40px_-12px_rgb(0_0_0/0.8)] ${className ?? ''}`}>
-      <svg viewBox={`0 0 ${f.w} ${f.h}`} className="h-full w-full" aria-hidden={!onSeatPress}>
+    <div data-table-frame className={`rounded-3xl border-2 border-gold/50 bg-ink/35 p-1 flex min-h-0 flex-col shadow-[0_10px_40px_-12px_rgb(0_0_0/0.8)] ${className ?? ''}`}>
+      <svg viewBox={viewBox ?? `0 0 ${f.w} ${f.h}`} data-table-svg className="h-full min-h-0 w-full flex-1" style={{ touchAction: drawingActive ? 'none' : undefined }} aria-hidden={!onSeatPress}>
         {centre && (
           <g>
             {pill && (centre.main || centre.label) && (
@@ -127,12 +138,12 @@ export function TableCircle({ seats, shape, pill, centre, votes, className, draw
           const mark = markOf(votes, s.seatNumber);
           const raised = votes?.raised?.includes(s.seatNumber);
           const guess = guesses?.get(s.seatNumber);
-          const hitRadius = Math.max(19, r + 5);
+          const hitRadius = seatFractions ? Math.min(Math.max(19, r + 5), Math.max(5, minDistance / 2)) : Math.max(19, r + 5);
           const badgeX = x + r * 0.72;
           const badgeY = y + r * 0.72;
           const seatColor = s.travellerRole ? '#c4b5fd' : GOLD;
           return (
-            <g key={s.seatNumber} data-seat={s.seatNumber} data-dead={s.dead ? 'true' : 'false'} data-ghost={ghost} data-vote={mark}
+            <g key={s.seatNumber} data-seat={s.seatNumber} data-seat-x={x} data-seat-y={y} data-dead={s.dead ? 'true' : 'false'} data-ghost={ghost} data-vote={mark}
               data-hand={raised ? 'raised' : undefined}
               opacity={mark === 'no' ? 0.55 : 1}
               role={onSeatPress ? 'button' : undefined}
@@ -225,7 +236,7 @@ export function TableCircle({ seats, shape, pill, centre, votes, className, draw
 
       {/* During a vote the circle has a fixed height. Keep the ability list on the regular table. */}
       {!votes && seats.some(s => s.travellerRole) && (
-        <ul aria-label="Travellers at the table" className="flex flex-wrap justify-center gap-2 text-sm">
+        <ul aria-label="Travellers at the table" className="max-h-28 shrink-0 overflow-y-auto flex flex-wrap justify-center gap-2 text-sm">
           {seats.filter(s => s.travellerRole).map(s => (
             <li key={s.seatNumber} className="max-w-full rounded-lg border border-violet-300/30 bg-ink/75 px-3 py-1 [overflow-wrap:anywhere]">
               <span className="text-violet-300">{s.name} · {s.travellerRole}</span>
